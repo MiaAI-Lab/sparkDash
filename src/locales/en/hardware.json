@@ -199,7 +199,7 @@
   "roce.pfcHint": "Priority flow control (mlnx_qos)",
   "roce.trustHint": "QoS trust mode",
   "roce.pauseHint": "Global pause (ethtool -a)",
-  "roce.ethDeltaHint": "Change over the last 30 s window",
+  "roce.ethDeltaHint": "Change since the last successful counter read",
   "roce.loss": "loss rising",
   "roce.noLoss": "no loss",
   "roce.pressure": "receiver pressure",

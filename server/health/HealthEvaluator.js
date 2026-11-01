@@ -348,15 +348,15 @@ const ROCE_COUNTER_NOTES = {
   rx_symbol_err_phy: "symbol errors on the wire",
   out_of_buffer: "the RDMA receiver had no receive buffer posted and answered RNR NAK, the peer retries",
   rnr_nak_retry_err: "this side retried after the peer's RNR NAK",
-  rx_out_of_buffer: "the host receive queue of the netdev had no free buffer; kernel traffic on the port, not RDMA",
+  rx_out_of_buffer: "frames were dropped because the host receive queue of the netdev had no free buffer; kernel traffic on the port, not RDMA",
 };
 
-/** "enp1: rx_out_of_buffer +52 in 30 s (...), out_of_buffer +4 (...)": the counters by name, with the last change. */
+/** "enp1: rx_out_of_buffer +52 since the last successful counter read (...), out_of_buffer +4 (...)": the counters by name, with the last change. */
 function describeRising(d, names) {
   const parts = names.map((name) => {
     const eth = ETH_COUNTER_NAMES.has(name);
     const delta = num(eth ? d.ethDeltas?.[name] : d.deltas?.[name]);
-    const change = delta != null && delta > 0 ? ` +${delta}${eth ? " in 30 s" : ""}` : "";
+    const change = delta != null && delta > 0 ? ` +${delta}${eth ? " since the last successful counter read" : ""}` : "";
     const note = ROCE_COUNTER_NOTES[name];
     return `${name}${change}${note ? ` (${note})` : ""}`;
   });
@@ -390,15 +390,19 @@ HealthEvaluator.prototype._roce = function roce(roce, out) {
       hint: "Sequence, ACK-timeout and retries-exceeded errors mean RDMA packets were lost or a transfer gave up; port discards and CRC or symbol errors mean the wire or the switch dropped or corrupted frames. Check the cable, the transceiver and the switch port, and compare the PFC and trust settings on every Spark and on the switch.",
     });
   }
-  // Receive buffers running out sample after sample: the receiver cannot keep up. Retried, not lost.
+  // Receive pressure: RDMA may retry RNR; kernel netdev queue exhaustion drops frames in the host.
   const pressured = sustained((d) => d.pressure);
   if (pressured.length > 0) {
+    const names = new Set(pressured.flatMap((d) => d.pressure.rising ?? []));
+    const advice = [];
+    if (names.has("out_of_buffer") || names.has("rnr_nak_retry_err")) advice.push("Check the receiving process and its RDMA receive-queue depth and buffer posting. RNR retries may recover, but req_rnr_retries_exceeded means a transfer failed; a flat failure counter alone does not prove completion.");
+    if (names.has("rx_out_of_buffer")) advice.push("Host receive-queue drops affect kernel network traffic, not RDMA. Compare softnet drops, IRQ placement and transport retransmits first. Consider receive-ring or MTU tuning only in a maintenance window after measuring the impact; Ethernet ring tuning does not provision RDMA receive buffers.");
     out.push({
       id: "roce-pressure",
       severity: "warn",
       title: "Receive buffers keep running out on a RoCE port",
       detail: pressured.map((d) => describeRising(d, d.pressure.rising ?? [])).join("; ") + ".",
-      hint: "Not a wire fault: the receiver takes frames in slower than they arrive. RDMA retries after RNR NAK are recoverable as long as req_rnr_retries_exceeded stays flat (its rise raises RoCE packet loss). Raise the receive ring (ethtool -G <netdev> rx 8192), use a larger MTU on the RoCE link, and make sure the receiver posts receive buffers fast enough.",
+      hint: advice.join(" "),
     });
   }
 };
