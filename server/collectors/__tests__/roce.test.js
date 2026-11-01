@@ -208,10 +208,16 @@ test("health: receiver pressure is its own finding on the same streaks, and neve
   assert.doesNotMatch(rdma[0].detail, /recovered|TCP/);
   // A transfer that gave up is req_rnr_retries_exceeded, which belongs to the loss finding.
   assert.match(rdma[0].hint, /req_rnr_retries_exceeded/);
+  assert.match(rdma[0].hint, /receiving process.*receive-queue depth/);
+  assert.doesNotMatch(rdma[0].hint, /ethtool|MTU|receive-ring/);
   const eth = ev.evaluate({ roce: { devices: [dev({ rising: ["rx_out_of_buffer"], streak: 0, ethStreak: 2 })] } });
   assert.deepEqual(eth.map((f) => f.id), ["roce-pressure"]);
-  assert.match(eth[0].detail, /enp1: rx_out_of_buffer \+52 in 30 s \(/);
+  assert.match(eth[0].detail, /enp1: rx_out_of_buffer \+52 since the last successful counter read \(/);
   assert.match(eth[0].detail, /not RDMA/);
+  assert.match(eth[0].detail, /frames were dropped/);
+  assert.match(eth[0].hint, /softnet drops, IRQ placement.*retransmits/);
+  assert.match(eth[0].hint, /maintenance window/);
+  assert.doesNotMatch(eth[0].hint, /ethtool -G/);
   assert.doesNotMatch(eth[0].detail, /port discards|TCP/);
   // Nothing known about the slow counters yet: no finding either way.
   assert.deepEqual(ids([dev({ rising: [], streak: 0, ethStreak: null })]), []);
@@ -255,7 +261,7 @@ test("port discards rising on two slow samples in a row do raise roce-loss", asy
   assert.deepEqual(dev.loss.rising, ["rx_discards_phy"]);
   assert.equal(dev.ethDeltas.rx_discards_phy, 10);
   const f = new HealthEvaluator().evaluate({ roce: last }).find((x) => x.id === "roce-loss");
-  assert.match(f.detail, /enp1s0f0np0: rx_discards_phy \+10 in 30 s \(/);
+  assert.match(f.detail, /enp1s0f0np0: rx_discards_phy \+10 since the last successful counter read \(/);
   assert.doesNotMatch(f.detail, /port discards/);
 });
 
@@ -293,7 +299,7 @@ test("rx_out_of_buffer rising on the netdev is receiver pressure, never roce-los
   assert.deepEqual(d.loss.rising, []);
   assert.deepEqual(d.pressure.rising, ["rx_out_of_buffer"]);
   const f = ev.evaluate({ roce: last }).find((x) => x.id === "roce-pressure");
-  assert.match(f.detail, /enp1s0f1np1: rx_out_of_buffer \+40 in 30 s \(/);
+  assert.match(f.detail, /enp1s0f1np1: rx_out_of_buffer \+40 since the last successful counter read \(/);
   assert.doesNotMatch(f.detail, /port discards/);
   // The other port saw nothing, and says so with a known zero.
   const quiet = last.devices.find((x) => x.netdev === "enp1s0f0np0");

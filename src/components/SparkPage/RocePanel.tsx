@@ -56,7 +56,7 @@ function PortRow({ d }: { d: RoceDevice }) {
   const { t } = useTranslation("hardware");
   const pfc = pfcLabel(d, t);
   const lossRising = d.loss.rising.length > 0;
-  const pressureRising = d.pressure.rising.length > 0;
+  const pressureRising = (d.pressure?.rising.length ?? 0) > 0;
   const speed = d.speedMbps != null ? `${d.speedMbps / 1000} Gb/s` : d.rateGbps != null ? `${d.rateGbps} Gb/s` : null;
   const dscp = d.qos?.dscpMap
     ? Object.entries(d.qos.dscpMap)
@@ -95,7 +95,7 @@ function PortRow({ d }: { d: RoceDevice }) {
           <Tag title={t("roce.pauseHint")}>{t("roce.pause")} {d.flowControl.rx ? "rx" : ""}{d.flowControl.rx && d.flowControl.tx ? "/" : ""}{d.flowControl.tx ? "tx" : ""}</Tag>
         )}
         {lossRising && <Tag tone="warn" title={d.loss.rising.join(", ")}>{t("roce.loss")}</Tag>}
-        {pressureRising && <Tag title={d.pressure.rising.join(", ")}>{t("roce.pressure")}</Tag>}
+        {pressureRising && <Tag title={d.pressure?.rising.join(", ")}>{t("roce.pressure")}</Tag>}
       </div>
       {dscp && <div className="sp-muted mono sp-roce-port__dscp">{dscp}</div>}
       <details className="sp-roce-port__more">
@@ -145,7 +145,7 @@ export function roceSummary(devices: RoceDevice[], t: TFunction): { text: string
   const up = devices.filter((d) => d.active);
   const down = devices.filter((d) => d.everActive && !d.active);
   const lossy = devices.filter((d) => d.loss.rising.length > 0);
-  const pressured = devices.filter((d) => d.pressure.rising.length > 0);
+  const pressured = devices.filter((d) => (d.pressure?.rising.length ?? 0) > 0);
   const speeds = [...new Set(up.map((d) => d.speedMbps ?? (d.rateGbps != null ? d.rateGbps * 1000 : null)).filter((v): v is number => v != null))];
   const pfcKnown = devices.filter((d) => d.qos?.pfcPriorities != null);
   const pfcOn = pfcKnown.filter((d) => (d.qos?.pfcPriorities?.length ?? 0) > 0).length;

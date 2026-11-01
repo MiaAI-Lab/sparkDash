@@ -199,7 +199,7 @@
   "roce.pfcHint": "优先级流控（mlnx_qos）",
   "roce.trustHint": "QoS 信任模式",
   "roce.pauseHint": "全局暂停（ethtool -a）",
-  "roce.ethDeltaHint": "最近 30 秒窗口内的变化",
+  "roce.ethDeltaHint": "自上次成功读取计数器以来的变化",
   "roce.loss": "丢包增加",
   "roce.noLoss": "无丢包",
   "roce.pressure": "接收端压力",
