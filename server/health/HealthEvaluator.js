@@ -9,6 +9,8 @@ import { healthI18n } from "../i18n/messages.js";
  * Rules never throw and never guess: a missing metric simply raises nothing.
  */
 
+import { ETH_LOSS_COUNTERS, ETH_PRESSURE_COUNTERS } from "../collectors/roce.js";
+
 /**
  * Samples the low-power condition must hold for. A stall that clears within a
  * couple of minutes is normal sync/pipeline overhead, not a stuck GPU, so the
@@ -331,8 +333,40 @@ export class HealthEvaluator {
 
 
 // RoCE rules (see collectors/roce.js). Kept out of the class body above for readability.
-const ROCE_LOSS_STREAK = 3;
-const ROCE_ETH_LOSS_STREAK = 2;
+/** Fast (~5 s) samples in a row with a rising RDMA counter before a finding. */
+const ROCE_STREAK = 3;
+/** Slow (30 s) samples in a row with a rising ethtool counter before a finding. */
+const ROCE_ETH_STREAK = 2;
+const ETH_COUNTER_NAMES = new Set([...ETH_LOSS_COUNTERS, ...ETH_PRESSURE_COUNTERS]);
+
+/** What each counter means, in the words of the finding. */
+const ROCE_COUNTER_NOTES = {
+  packet_seq_err: "RDMA packets missing or out of order",
+  local_ack_timeout_err: "RDMA acknowledgements timed out",
+  implied_nak_seq_err: "RDMA acknowledgements implied a lost packet",
+  req_transport_retries_exceeded: "an RDMA transfer gave up after its transport retries",
+  req_rnr_retries_exceeded: "an RDMA transfer gave up after its RNR retries",
+  rx_icrc_encapsulated: "RDMA packets with a bad ICRC",
+  rx_discards_phy: "frames discarded at the port for lack of port buffers",
+  tx_discards_phy: "frames discarded at the port on transmit",
+  rx_crc_errors_phy: "frames with CRC errors at the port",
+  rx_symbol_err_phy: "symbol errors on the wire",
+  out_of_buffer: "the RDMA receiver had no receive buffer posted and answered RNR NAK, the peer retries",
+  rnr_nak_retry_err: "this side retried after the peer's RNR NAK",
+  rx_out_of_buffer: "the host receive queue of the netdev had no free buffer; kernel traffic on the port, not RDMA",
+};
+
+/** "enp1: rx_out_of_buffer +52 in 30 s (...), out_of_buffer +4 (...)": the counters by name, with the last change. */
+function describeRising(d, names) {
+  const parts = names.map((name) => {
+    const eth = ETH_COUNTER_NAMES.has(name);
+    const delta = num(eth ? d.ethDeltas?.[name] : d.deltas?.[name]);
+    const change = delta != null && delta > 0 ? ` +${delta}${eth ? " in 30 s" : ""}` : "";
+    const note = ROCE_COUNTER_NOTES[name];
+    return `${name}${change}${note ? ` (${note})` : ""}`;
+  });
+  return `${d.netdev ?? d.name}: ${parts.join(", ") || "counters rising"}`;
+}
 
 HealthEvaluator.prototype._roce = function roce(roce, out) {
   const devices = Array.isArray(roce?.devices) ? roce.devices : [];
@@ -347,17 +381,29 @@ HealthEvaluator.prototype._roce = function roce(roce, out) {
       hint: "Check the cable, the transceiver and the switch port. Tensor-parallel and NCCL traffic over this port stalls or falls back to another path.",
     });
   }
-  // Loss counters that keep rising across several samples in a row.
-  const lossy = devices.filter(
-    (d) => d.active && ((num(d.loss?.streak) ?? 0) >= ROCE_LOSS_STREAK || (num(d.loss?.ethStreak) ?? 0) >= ROCE_ETH_LOSS_STREAK)
-  );
+  // A signal that kept rising for several samples in a row (an unknown streak is null, never a hit).
+  const sustained = (signal) =>
+    devices.filter((d) => d.active && ((num(signal(d)?.streak) ?? 0) >= ROCE_STREAK || (num(signal(d)?.ethStreak) ?? 0) >= ROCE_ETH_STREAK));
+  // Packets lost on the wire or transfers that gave up.
+  const lossy = sustained((d) => d.loss);
   if (lossy.length > 0) {
     out.push({
       id: "roce-loss",
       severity: "warn",
       title: "RoCE is dropping packets",
-      detail: lossy.map((d) => `${d.netdev ?? d.name}: ${(d.loss.rising ?? []).join(", ") || "counters rising"}`).join("; ") + ".",
-      hint: "Rising out_of_buffer, sequence or ack-timeout errors point at congestion or a lossless-network (PFC/ECN) misconfiguration. Compare the PFC and trust settings on every Spark and on the switch.",
+      detail: lossy.map((d) => describeRising(d, d.loss.rising ?? [])).join("; ") + ".",
+      hint: "Sequence, ACK-timeout and retries-exceeded errors mean RDMA packets were lost or a transfer gave up; port discards and CRC or symbol errors mean the wire or the switch dropped or corrupted frames. Check the cable, the transceiver and the switch port, and compare the PFC and trust settings on every Spark and on the switch.",
+    });
+  }
+  // Receive buffers running out sample after sample: the receiver cannot keep up. Retried, not lost.
+  const pressured = sustained((d) => d.pressure);
+  if (pressured.length > 0) {
+    out.push({
+      id: "roce-pressure",
+      severity: "warn",
+      title: "Receive buffers keep running out on a RoCE port",
+      detail: pressured.map((d) => describeRising(d, d.pressure.rising ?? [])).join("; ") + ".",
+      hint: "Not a wire fault: the receiver takes frames in slower than they arrive. RDMA retries after RNR NAK are recoverable as long as req_rnr_retries_exceeded stays flat (its rise raises RoCE packet loss). Raise the receive ring (ethtool -G <netdev> rx 8192), use a larger MTU on the RoCE link, and make sure the receiver posts receive buffers fast enough.",
     });
   }
 };

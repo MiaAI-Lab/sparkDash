@@ -40,6 +40,7 @@ export function useActivityLabels() {
     "health.link-speed": t("type.linkSpeed"),
     "health.roce-link": t("type.roceLink"),
     "health.roce-loss": t("type.roceLoss"),
+    "health.roce-pressure": t("type.rocePressure"),
     "health.cleared": t("type.healthOk"),
     "alert.notify.sent": t("type.notifySent"),
     "alert.notify.failed": t("type.notifyFailed"),
