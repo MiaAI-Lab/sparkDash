@@ -25,16 +25,19 @@ const device = (over: Partial<RoceDevice> = {}): RoceDevice => ({
   txErrors: 0,
   rxDropped: 3,
   txDropped: 0,
-  counters: { out_of_buffer: 12, packet_seq_err: 0, np_cnp_sent: 7 },
-  deltas: { out_of_buffer: 4 },
-  loss: { rising: ["out_of_buffer"], streak: 1 },
-  eth: { rx_discards_phy: 2, rx_crc_errors_phy: 0 },
+  counters: { out_of_buffer: 12, packet_seq_err: 1, rnr_nak_retry_err: 5, req_rnr_retries_exceeded: 0, np_cnp_sent: 7 },
+  deltas: { out_of_buffer: 4, packet_seq_err: 1 },
+  loss: { rising: ["packet_seq_err"], streak: 1, ethStreak: 0 },
+  pressure: { rising: [], streak: 0, ethStreak: 0 },
+  ethDeltas: { rx_discards_phy: 2, rx_out_of_buffer: 0 },
+  eth: { rx_discards_phy: 2, rx_crc_errors_phy: 0, rx_out_of_buffer: 35209 },
   flowControl: { rx: true, tx: true },
   qos: { trust: "pcp", pfcPriorities: [], cableLen: 7, dscpMap: null },
   ...over,
 });
 
 const metrics = (devices: RoceDevice[]): RoceMetrics => ({ available: true, sampledAt: 1, devices });
+const calm = { rising: [], streak: 0, ethStreak: 0 };
 
 const openPanel = (container: HTMLElement) => {
   const button = [...container.querySelectorAll("button")].find((b) => /show ports/i.test(b.textContent ?? ""));
@@ -62,8 +65,26 @@ describe("RocePanel", () => {
   });
 
   it("summarises a down link and a quiet fleet", () => {
-    expect(roceSummary([device({ loss: { rising: [], streak: 0 }, state: "DOWN", active: false })], i18n.getFixedT("en", "hardware")).tone).toBe("bad");
-    expect(roceSummary([device({ loss: { rising: [], streak: 0 } })], i18n.getFixedT("en", "hardware"))).toEqual({ text: "1/1 up · 200 Gb/s · PFC off · no loss", tone: "good" });
+    expect(roceSummary([device({ loss: calm, state: "DOWN", active: false })], i18n.getFixedT("en", "hardware")).tone).toBe("bad");
+    expect(roceSummary([device({ loss: calm })], i18n.getFixedT("en", "hardware"))).toEqual({ text: "1/1 up · 200 Gb/s · PFC off · no loss", tone: "good" });
+  });
+
+  it("tells receiver pressure apart from loss, naming the counters on the tag and the host RX drops in the table", () => {
+    const pressured = device({
+      loss: calm,
+      pressure: { rising: ["out_of_buffer", "rx_out_of_buffer"], streak: 3, ethStreak: 2 },
+      ethDeltas: { rx_discards_phy: 0, rx_out_of_buffer: 52 },
+    });
+    expect(roceSummary([pressured], i18n.getFixedT("en", "hardware"))).toEqual({ text: "1/1 up · 200 Gb/s · PFC off · receiver pressure", tone: "neutral" });
+    const { container } = render(<RocePanel roce={metrics([pressured])} />);
+    openPanel(container);
+    const text = container.textContent ?? "";
+    expect(text).toContain("receiver pressure");
+    expect(text).not.toContain("loss rising");
+    expect(container.querySelector(`.tag[title="out_of_buffer, rx_out_of_buffer"]`)?.textContent).toBe("receiver pressure");
+    expect(text).toContain("Host RX out of buffer");
+    expect(text).toContain("+52");
+    expect(text).toContain("RNR retries exceeded");
   });
 
   it("renders nothing without RDMA devices", () => {
