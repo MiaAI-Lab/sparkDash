@@ -1,0 +1,84 @@
+{
+  "error": {
+    "sparkNotFound": "Spark를 찾을 수 없습니다",
+    "invalidUrl": "잘못된 URL입니다",
+    "authenticationRequired": "인증이 필요합니다",
+    "remoteTokenRequired": "원격 접근에는 SPARKDASH_TOKEN이 필요합니다",
+    "hostRequired": "lanIp 또는 ssh.host가 필요합니다",
+    "passwordRequired": "password가 필요합니다",
+    "promptIdRequired": "promptId가 필요합니다",
+    "orderArray": "body.order는 Spark ID 배열이어야 합니다",
+    "disabledDevicesArray": "disabledDevices는 배열이어야 합니다",
+    "disabledInterfacesArray": "disabledInterfaces는 배열이어야 합니다",
+    "llmPortsArray": "llmPorts는 배열이어야 합니다",
+    "invalidPort": "잘못된 포트입니다",
+    "portRequired": "port가 필요합니다",
+    "portUnconfigured": "이 Spark에 설정되지 않은 포트입니다",
+    "primaryPort": "기본 LLM 포트는 제거할 수 없습니다",
+    "lastPort": "마지막 LLM 포트는 제거할 수 없습니다",
+    "workerApi": "워커 노드는 로컬 LLM API를 제공하지 않습니다",
+    "llmDisabled": "이 Spark의 LLM 모니터링이 비활성화되어 있습니다",
+    "comfyDisabled": "이 Spark의 ComfyUI 모니터링이 비활성화되어 있습니다",
+    "categoryRequired": "카테고리를 하나 이상 선택하세요",
+    "benchmarkNotFound": "벤치마크를 찾을 수 없습니다",
+    "showcaseNotFound": "쇼케이스 세션을 찾을 수 없습니다",
+    "modelNotFound": "모델을 찾을 수 없습니다",
+    "jobNotFound": "작업을 찾을 수 없습니다 (새 작업으로 대체되었을 수 있습니다)",
+    "cancelled": "취소됨"
+  },
+  "message": {
+    "shutdownInitiated": "종료를 시작했습니다",
+    "gpuCapRemoved": "GPU 클럭 제한을 해제했습니다"
+  },
+  "health": {
+    "lowPower": {
+      "title": "GPU 사용률은 높지만 전력 소모가 낮습니다",
+      "hint": "메모리 바운드 디코드 중에는 정상일 수 있습니다. 먼저 작업 진행 상황과 토큰 처리량을 확인하고, 진행이 멈췄다면 드라이버 로그와 전원 관리 설정을 점검하세요.",
+      "detail": "{{samples}}회 연속 사용률 {{util}}%, 전력 {{power}} W에 그쳤습니다."
+    },
+    "memory": {
+      "titleWarn": "통합 메모리가 부족해지고 있습니다",
+      "titleCritical": "통합 메모리가 거의 소진되었습니다",
+      "hint": "커널이 프로세스를 강제 종료할 수 있습니다. 사용하지 않는 모델을 중지하거나 컨텍스트 길이 또는 GPU 메모리 사용률을 낮추세요.",
+      "detail": "전체 {{total}} GB 중 {{available}} GB 사용 가능."
+    },
+    "xid": {
+      "title": "NVIDIA Xid 오류",
+      "hint": "NVIDIA Xid 목록에서 Xid 코드를 확인하세요. 드라이버 계열 Xid가 반복되면 하드웨어 또는 드라이버 버그일 가능성이 있습니다.",
+      "detail": "최근 1시간 이내에 커널이 GPU 또는 드라이버 오류를 기록했습니다 (부팅 이후 {{count}}회).",
+      "latest": " 최근: {{last}}."
+    },
+    "oom": {
+      "title": "커널이 프로세스를 종료했습니다 (메모리 부족)",
+      "hint": "메모리가 부족했습니다. 모델의 메모리 사용량을 줄이거나 다른 작업을 중지하세요.",
+      "detail": "최근 1시간 이내에 커널 OOM killer가 프로세스를 종료했습니다 (부팅 이후 {{count}}회)."
+    },
+    "concurrency": {
+      "title": "이 노드에 여러 모델이 로드되어 있습니다",
+      "hint": "무거운 백엔드들이 같은 통합 메모리를 두고 경쟁합니다. 메모리 부족으로 인한 강제 종료를 피하려면 사용하지 않는 모델을 중지하세요.",
+      "detail": "메모리 사용률 {{percent}}% 상태에서 서로 다른 모델 {{count}}개가 서빙 중입니다."
+    },
+    "linkSpeed": {
+      "title": "네트워크 링크 속도가 1 Gb/s 미만입니다",
+      "hint": "케이블과 스위치 포트를 확인하세요. 성능이 저하된 링크에서 동작하는 클러스터는 모든 텐서 병렬 단계가 느려집니다.",
+      "detail": "{{device}}의 협상 속도는 {{speed}} Mb/s입니다."
+    },
+    "roceLink": {
+      "hint": "케이블, 트랜시버, 스위치 포트를 확인하세요. 이 포트의 텐서 병렬 및 NCCL 트래픽이 멈추거나 다른 경로로 우회됩니다.",
+      "title_one": "RoCE 링크가 끊어졌습니다",
+      "title_other": "RoCE 링크 {{count}}개가 끊어졌습니다"
+    },
+    "roceLoss": {
+      "title": "RoCE에서 패킷이 손실되고 있습니다",
+      "hint": "out_of_buffer, sequence 또는 ack-timeout 오류가 증가하면 혼잡이나 무손실 네트워크(PFC/ECN) 설정 오류일 가능성이 있습니다. 모든 Spark와 스위치의 PFC 및 trust 설정을 비교하세요."
+    }
+  },
+  "event": {
+    "sparkOnline": "{{name}}이(가) 온라인 상태가 되었습니다",
+    "sparkOffline": "{{name}}이(가) 오프라인 상태가 되었습니다",
+    "sparkAdded": "{{name}}이(가) 추가되었습니다",
+    "sparkRemoved": "{{name}}이(가) 제거되었습니다",
+    "shutdownRequested": "{{name}} 종료를 요청했습니다",
+    "wakeSent": "{{name}}에 Wake-on-LAN을 전송했습니다"
+  }
+}
