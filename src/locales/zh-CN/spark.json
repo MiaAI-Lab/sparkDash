@@ -92,6 +92,10 @@
     "powerLegend": "功耗占上限 %",
     "temperatureLegend": "温度 °C",
     "cardCount": "{{count}} 块 GPU",
+    "labels": {
+      "index": "GPU {{index}}",
+      "duplicate": "{{name}} #{{index}}"
+    },
     "vram": "显存",
     "allCardsVram": "显存（所有显卡）",
     "vramUnreadable": "无法读取此显卡的显存用量",
@@ -341,7 +345,8 @@
       "hours_other": "{{count}} 小时前",
       "days_one": "{{count}} 天前",
       "days_other": "{{count}} 天前"
-    }
+    },
+    "idle": "空闲"
   },
   "llmTrend": {
     "title": "tok/s 历史",
