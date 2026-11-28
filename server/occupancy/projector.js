@@ -183,7 +183,8 @@ function loopbackHost(value) {
  * Spark is probed on loopback, so the origin aliases above would place a
  * session on a card that never sees its traffic. A loopback destination is
  * resolved to the helper's own host before this check.
- */function monitoredHostMatches(spark, host) {
+ */
+function monitoredHostMatches(spark, host) {
   const want = normalizeHost(host);
   if (!want) return false;
   return normalizeHost(llmProbeHost(spark)) === want;
