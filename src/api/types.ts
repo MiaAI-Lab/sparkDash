@@ -649,6 +649,11 @@ export interface LlmMetrics {
   preemptionsTotal?: number | null;
   /** vLLM prefix-cache hit rate (hits/queries, 0–1). null when unavailable. */
   prefixCacheHitRate?: number | null;
+  /** Raw prompt-reuse counters from the engine's /metrics. */
+  prefixCacheHitsTotal?: number | null;
+  prefixCacheQueriesTotal?: number | null;
+  /** Per-stream cache occupancy reported by the engine. */
+  kvCacheStreams?: Array<{ stream: number; ratio: number }>;
   /** vLLM end-to-end request latency p95 in seconds. null when unavailable. */
   e2eP95Seconds?: number | null;
   /** vLLM inter-token latency p95 in seconds. null when unavailable. */
@@ -1428,7 +1433,7 @@ export interface Settings {
   llmStreamSample?: boolean;
 }
 
-export type OccupancyBadge = "unknown" | "generating" | "stalled";
+export type OccupancyBadge = "unknown" | "generating" | "stalled" | "idle";
 
 export interface ConversationRow {
   id: string;

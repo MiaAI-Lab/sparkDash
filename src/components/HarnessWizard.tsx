@@ -18,6 +18,7 @@ const HARNESSES = [
   { id: "hermes", label: "Hermes" },
   { id: "dsh", label: "DeepSeek Harness" },
   { id: "pi", label: "Pi" },
+  { id: "prime", label: "Prime" },
 ] as const;
 
 /** Pi is placed by its request destination, so it never gets a folder route. */
@@ -125,6 +126,14 @@ function snippetFor(harnesses: string[]): string {
   ];
   if (harnesses.includes("hermes")) lines.push("HERMES_STATE_DIR=$HOME/.hermes");
   if (harnesses.includes("dsh")) lines.push("DSH_WEB_URL=http://127.0.0.1:3080");
+  if (harnesses.includes("pi")) lines.push("OCCUPANCY_PI_STATE_DIR=$XDG_RUNTIME_DIR/pi-sparkdash-occupancy");
+  // Prime is reached through its own CLI and daemon socket, whose paths are
+  // deployment-specific: the operator sets both, so only the binary has a
+  // per-user default here and no socket path is suggested.
+  if (harnesses.includes("prime")) {
+    lines.push("OCCUPANCY_PRIME_SOCKET=<prime daemon socket>");
+    lines.push("OCCUPANCY_PRIME_BIN=$HOME/.local/bin/prime-agent");
+  }
   lines.push("node scripts/occupancy-helper/index.js");
   return lines.join(" \\\n");
 }

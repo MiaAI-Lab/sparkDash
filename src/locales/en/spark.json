@@ -92,6 +92,10 @@
     "powerLegend": "Power % of limit",
     "temperatureLegend": "Temperature °C",
     "cardCount": "{{count}} GPUs",
+    "labels": {
+      "index": "GPU {{index}}",
+      "duplicate": "{{name}} #{{index}}"
+    },
     "vram": "VRAM",
     "allCardsVram": "VRAM (all cards)",
     "vramUnreadable": "VRAM use could not be read on this card",
@@ -341,7 +345,8 @@
       "hours_other": "{{count}}h",
       "days_one": "{{count}}d",
       "days_other": "{{count}}d"
-    }
+    },
+    "idle": "Idle"
   },
   "llmTrend": {
     "title": "tok/s history",
