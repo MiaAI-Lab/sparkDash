@@ -136,7 +136,7 @@ con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, m
             "billing_base_url TEXT, last_activity_at REAL, ended_at REAL, archived INTEGER, hidden INTEGER)")
 con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", (
   "local-fixture", None, "/home/user/.pi/agent", "qwen3.8-flash-next-tensorfold",
-  "http://172.17.0.1:8001/v1", 1795668975.1092155, 1795668989.0631256, 0, 0))
+  "http://172.17.0.1:8001/v1", 1795668975.1092155, None, 0, 0))
 con.commit(); con.close()
 `;
   const built = spawnSync("python3", ["-c", script, db], { encoding: "utf8" });
@@ -144,7 +144,7 @@ con.commit(); con.close()
   const before = createHash("sha256").update(fs.readFileSync(db)).digest("hex");
   const beforeStat = fs.statSync(db);
 
-  const out = await loadHermes({ stateDir: dir });
+  const out = await loadHermes({ stateDir: dir, now: () => 1795668975109.2155 + 60_000 });
   assert.equal(out.coverage, "supported");
   assert.equal(out.error, null);
   assert.equal(out.rows.length, 1);
@@ -152,6 +152,7 @@ con.commit(); con.close()
   assert.equal(row.harness, "hermes");
   assert.equal(row.sessionId, "local-fixture");
   assert.equal(row.cwd, "agent", "the row carries the folder name, never the absolute path");
+  assert.equal(row.title, "agent", "a session with no title is labelled by its folder, never by its id");
   assert.equal(row.updatedAt, new Date(1795668975.1092155 * 1000).toISOString(),
     "last_activity_at is the timestamp column this database actually has, in epoch seconds");
   assert.match(row.updatedAt, /^2026-/, "a seconds stamp must not date the row to January 1970");
@@ -182,4 +183,61 @@ test("an epoch-seconds timestamp is seconds, and a millisecond stamp is the same
   assert.equal(row.updatedAt, new Date(seconds * 1000).toISOString());
   assert.equal(row.cwd, "agent");
   assert.deepEqual(row.origin, { host: "172.17.0.1", port: 8001 });
+});
+
+// --- A closed session is not a running session, and a stale one is not either --
+
+const AT = 1795668975109.2155;
+const at = (ms) => new Date(ms).toISOString();
+
+function dbFixture(t, row) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sparkdash-hermes-life-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = path.join(dir, "state.db");
+  const script = `
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, model TEXT, "
+            "billing_base_url TEXT, last_activity_at REAL, ended_at REAL, archived INTEGER, hidden INTEGER)")
+con.execute("INSERT INTO sessions VALUES (:id, :title, :cwd, :model, :base, :activity, :ended, 0, 0)", json.loads(sys.argv[2]))
+con.commit(); con.close()
+`;
+  const built = spawnSync("python3", ["-c", script, db, JSON.stringify(row)], { encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  return dir;
+}
+
+test("a session with ended_at set is not a row at all", async (t) => {
+  const dir = dbFixture(t, { id: "local-413489ec58b19f3418cf54a42758392bd2b958eccdec947fd399992fa701e96e",
+    title: null, cwd: "/home/user/.pi/agent", model: "m", base: "http://172.17.0.1:8001/v1",
+    activity: 1795668975.1092155, ended: 1795668989.0631256 });
+  const out = await loadHermes({ stateDir: dir, now: () => AT + 60_000 });
+  // The store was readable, so coverage stays supported; there is simply nothing running.
+  assert.equal(out.coverage, "supported");
+  assert.deepEqual(out.rows, [], "a closed session must never reach the card");
+  assert.equal(mapHermesSession({ id: "x", cwd: "/a/b", updated_at: 1, ended_at: 2 }), null);
+  assert.equal(mapHermesSession({ id: "x", cwd: "/a/b", updated_at: 1, endReason: "cli_close" }) === null, false,
+    "an end reason alone is not the stamp this reader trusts");
+});
+
+test("a running session shows its own title", async (t) => {
+  const dir = dbFixture(t, { id: "local-live", title: "Fix the Spark card", cwd: "/home/user/codebase/atlas",
+    model: "m", base: "http://172.17.0.1:8001/v1", activity: 1795668975.1092155, ended: null });
+  const out = await loadHermes({ stateDir: dir, now: () => AT + 60_000 });
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0].title, "Fix the Spark card");
+  assert.equal(out.rows[0].cwd, "atlas");
+});
+
+test("a session older than the 12 h window, or with no timestamp, is not a row", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sparkdash-hermes-stale-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify([
+    { id: "fresh", title: "Fresh", updated_at: at(AT - 60_000) },
+    { id: "stale", title: "Stale", updated_at: at(AT - 13 * 3600_000) },
+    { id: "undated", title: "Undated" },
+    { id: "closed", title: "Closed", updated_at: at(AT - 60_000), ended_at: at(AT - 30_000) },
+  ]));
+  const out = await loadHermes({ stateDir: dir, now: () => AT });
+  assert.deepEqual(out.rows.map((row) => row.sessionId), ["fresh"]);
 });

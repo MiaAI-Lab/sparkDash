@@ -3,16 +3,30 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { adapterEnv } from "./adapterEnv.js";
 
+/** A row older than this is not a session anyone is using; the other adapters use the same window. */
+export const HERMES_FRESH_MS = 12 * 3600_000;
+
 /**
  * Read-only Hermes session metadata. Does not launch hermes-acp: that list
  * path backfills cwd into the database. sessions.json wins; state.db is a
  * mode=ro fallback when the JSON store is absent.
  */
+function freshRows(rows, now) {
+  const stamp = typeof now === "function" ? now() : now;
+  return rows.filter((row) => {
+    const at = Date.parse(row?.updatedAt || "");
+    // No usable timestamp cannot be shown as a live session, and neither can a
+    // row from before the window the other adapters use.
+    return Number.isFinite(at) && Number.isFinite(stamp) && stamp - at <= HERMES_FRESH_MS && at - stamp <= 60_000;
+  });
+}
+
 export async function loadHermes({
   stateDir,
   readFile = (file) => fs.readFileSync(file, "utf8"),
   readDb,
   signal,
+  now = Date.now,
 } = {}) {
   const dir = stateDir ? path.resolve(stateDir) : "";
   if (!dir) {
@@ -26,7 +40,7 @@ export async function loadHermes({
     return { coverage: "unavailable", stale: false, error: jsonRows.error, rows: [] };
   }
   if (jsonRows.found) {
-    return { coverage: "supported", stale: false, error: null, rows: jsonRows.rows };
+    return { coverage: "supported", stale: false, error: null, rows: freshRows(jsonRows.rows, now) };
   }
   const dbPath = path.join(dir, "state.db");
   let dbExists = false;
@@ -44,7 +58,7 @@ export async function loadHermes({
     if (!Array.isArray(rows)) {
       return { coverage: "partial", stale: false, error: "state.db has no readable sessions table", rows: [] };
     }
-    return { coverage: "supported", stale: false, error: null, rows };
+    return { coverage: "supported", stale: false, error: null, rows: freshRows(rows, now) };
   } catch (err) {
     return { coverage: "partial", stale: false, error: err.message || "state.db could not be read", rows: [] };
   }
@@ -118,10 +132,30 @@ export function isoFromTimestamp(value) {
   return trimmed.slice(0, 64);
 }
 
+/** Any non-empty end stamp means the session is over: it must not become a row. */
+const ENDED_KEYS = ["ended_at", "endedAt", "end_time", "endTime", "ended_ts"];
+function hasEnded(session) {
+  for (const key of ENDED_KEYS) {
+    const value = session[key];
+    if (value === null || value === undefined || value === "" || value === 0) continue;
+    return true;
+  }
+  return false;
+}
+
+function timestampMs(value) {
+  const parsed = Date.parse(isoFromTimestamp(value));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function mapHermesSession(session, profile = {}) {
   if (!session || typeof session !== "object") return null;
+  // A closed session is not a running session, whatever its last activity says.
+  if (hasEnded(session)) return null;
   const sessionId = firstString(session, ["id", "session_id", "sessionId"]);
-  const title = firstString(session, ["title", "name", "display_name", "slug"]) || sessionId.slice(0, 8);
+  const cwd = folderName(session.cwd);
+  // A title if the session has one, else the folder: never a truncated session id.
+  const title = firstString(session, ["title", "name", "display_name", "slug"]) || cwd;
   if (!sessionId && !title) return null;
   const origin = nativeOrigin(session, profile);
   const running = session.running === true || ["running", "generating", "in_progress"].includes(String(session.status || ""));
@@ -130,7 +164,7 @@ export function mapHermesSession(session, profile = {}) {
     harness: "hermes",
     sessionId: sessionId || title,
     title,
-    cwd: folderName(session.cwd),
+    cwd,
     updatedAt: isoFromTimestamp(updated),
     activity: running ? "generating" : "unknown",
     activityProvenance: running ? "native" : "none",
@@ -218,6 +252,7 @@ fields = {
     "base": col("base_url", "billing_base_url"),
     "status": col("status"),
     "running": col("running"),
+    "ended": col("ended_at", "endedat", "end_time"),
 }
 if not fields["id"]:
     print(json.dumps({"rows": None, "reason": "no id column"}))
@@ -254,6 +289,7 @@ print(json.dumps({"rows": out}))
       base_url: item.base,
       status: item.status,
       running: item.running === 1 || item.running === true,
+      ended_at: item.ended ?? null,
     })
   ).filter(Boolean);
 }
