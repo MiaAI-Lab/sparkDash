@@ -5,7 +5,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { loadHermes, mapHermesSession } from "./hermesAdapter.js";
+import { loadHermes, mapHermesSession, isoFromTimestamp } from "./hermesAdapter.js";
 
 test("missing Hermes state is unavailable, not an empty success", async () => {
   assert.equal((await loadHermes({})).coverage, "unavailable");
@@ -152,8 +152,9 @@ con.commit(); con.close()
   assert.equal(row.harness, "hermes");
   assert.equal(row.sessionId, "local-fixture");
   assert.equal(row.cwd, "agent", "the row carries the folder name, never the absolute path");
-  assert.equal(row.updatedAt, new Date(1795668975.1092155).toISOString(),
-    "last_activity_at is the timestamp column this database actually has");
+  assert.equal(row.updatedAt, new Date(1795668975.1092155 * 1000).toISOString(),
+    "last_activity_at is the timestamp column this database actually has, in epoch seconds");
+  assert.match(row.updatedAt, /^2026-/, "a seconds stamp must not date the row to January 1970");
   assert.deepEqual(row.origin, { host: "172.17.0.1", port: 8001 },
     "the gateway address comes from the row's own billing_base_url");
 
@@ -161,4 +162,24 @@ con.commit(); con.close()
   assert.equal(after, before, "the Hermes store must be opened read-only");
   assert.equal(fs.statSync(db).mtimeMs, beforeStat.mtimeMs);
   assert.equal(fs.readdirSync(dir).sort().join(","), "state.db", "no -wal, -shm or journal file is created");
+});
+
+// The live row read 1970-01-21T18:47:48.975Z because `last_activity_at` is epoch
+// seconds. This pins the units, and that a milliseconds stamp is the same instant.
+test("an epoch-seconds timestamp is seconds, and a millisecond stamp is the same instant", () => {
+  const seconds = 1795668975.1092155;
+  assert.equal(isoFromTimestamp(seconds), new Date(seconds * 1000).toISOString());
+  assert.match(isoFromTimestamp(seconds), /^2026-11-26T/, "not January 1970");
+  assert.equal(isoFromTimestamp(seconds * 1000), isoFromTimestamp(seconds));
+  assert.equal(isoFromTimestamp(String(seconds)), isoFromTimestamp(seconds));
+  assert.equal(isoFromTimestamp("2026-11-26T04:56:15.109Z"), "2026-11-26T04:56:15.109Z");
+  assert.equal(isoFromTimestamp(0), "");
+  assert.equal(isoFromTimestamp(null), "");
+  assert.equal(isoFromTimestamp(""), "");
+  // A real Atlas row, mapped exactly as the store hands it over.
+  const row = mapHermesSession({ id: "local-fixture", cwd: "/home/user/.pi/agent",
+    base_url: "http://172.17.0.1:8001/v1", updated_at: seconds });
+  assert.equal(row.updatedAt, new Date(seconds * 1000).toISOString());
+  assert.equal(row.cwd, "agent");
+  assert.deepEqual(row.origin, { host: "172.17.0.1", port: 8001 });
 });
