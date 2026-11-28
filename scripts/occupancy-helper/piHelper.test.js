@@ -42,7 +42,9 @@ test('catalog exposes Pi as a native harness distinct from oh-my-pi', () => {
   assert.equal(pi.commandEnv, null); assert.equal(pi.defaultCommand, null);
   assert.equal(harnessById('omp').label, 'oh-my-pi');
   assert.equal(HARNESSES.length, 6);
-  assert.deepEqual(HARNESSES.filter(h => h.transport === 'acp').map(h => h.id), ['openclaw', 'opencode', 'omp']);
+  assert.deepEqual(HARNESSES.filter(h => h.transport === 'acp').map(h => h.id), ['openclaw', 'omp']);
+  // OpenCode reads its own store: the ACP session list carries no provider or model.
+  assert.equal(harnessById('opencode').transport, 'native');
 });
 
 test('a Pi-only helper starts no ACP bridge, agent, Hermes or DSH reader', async t => {
