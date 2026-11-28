@@ -344,7 +344,8 @@
       "hours_other": "{{count}}h",
       "days_one": "{{count}}d",
       "days_other": "{{count}}d"
-    }
+    },
+    "idle": "Idle"
   },
   "llmTrend": {
     "title": "tok/s history",

@@ -41,7 +41,7 @@ test('catalog exposes Pi as a native harness distinct from oh-my-pi', () => {
   assert.equal(pi.transport, 'native'); assert.equal(pi.label, 'Pi');
   assert.equal(pi.commandEnv, null); assert.equal(pi.defaultCommand, null);
   assert.equal(harnessById('omp').label, 'oh-my-pi');
-  assert.equal(HARNESSES.length, 6);
+  assert.equal(HARNESSES.length, 7);
   assert.deepEqual(HARNESSES.filter(h => h.transport === 'acp').map(h => h.id), ['openclaw', 'opencode', 'omp']);
 });
 

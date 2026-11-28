@@ -344,7 +344,8 @@
       "hours_other": "{{count}} 小时前",
       "days_one": "{{count}} 天前",
       "days_other": "{{count}} 天前"
-    }
+    },
+    "idle": "空闲"
   },
   "llmTrend": {
     "title": "tok/s 历史",
