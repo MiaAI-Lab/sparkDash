@@ -2,8 +2,28 @@ import { OCCUPANCY_AGE_DEFAULT_MS } from "../settings.js";
 import { llmProbeHost } from "../collectors/llmHost.js";
 import { ACP_HARNESS_IDS, HARNESS_IDS } from "./catalog.js";
 import { PI_EXPIRE_MS, PI_GENERATION_MS, PI_STALE_MS, baseUrlEndpoint } from "./piSchema.js";
+import { readAliases } from "./aliases.js";
+import { canonicalDestinationUrl } from "./destinationUrl.js";
 
 const ACP = new Set(ACP_HARNESS_IDS);
+/** Harnesses placed by the declared destination alias table. */
+const DESTINATION_HARNESSES = new Set(["pi", "prime", "hermes", "opencode"]);
+const LOG_REPEAT_MS = 60 * 60 * 1000;
+
+// One line per distinct problem per hour: a poll every few seconds must not turn
+// a misconfiguration into a log flood.
+const logged = new Map();
+function logOnce(kind, key, message, now) {
+  const id = `${kind}\u0000${key}`;
+  const at = logged.get(id);
+  if (at !== undefined && now - at < LOG_REPEAT_MS) return;
+  logged.set(id, now);
+  (kind === "error" ? console.error : console.warn)(message);
+}
+/** Test seam: forget which messages were already logged. */
+export function resetAliasWarnings() {
+  logged.clear();
+}
 
 const LIST_CAP = 20;
 
@@ -65,10 +85,17 @@ function timestamp(row) {
 }
 
 function assignRow(row, helper, sparks, endpoints) {
-  // Pi never uses saved routes or generic native-origin matching: only the
-  // request destination can place it, so a cloud session in the same folder
-  // stays off the Spark card.
-  if (row.harness === "pi") return assignPi(row, helper, sparks, endpoints);
+  // A declared destination outranks every other rule for the harnesses that can
+  // name one. When no alias fits, each keeps the rule it had before: Pi its own
+  // endpoint match, the ACP-adjacent harnesses their routes and native origin.
+  if (DESTINATION_HARNESSES.has(row.harness)) {
+    const declared = assignByAlias(row, helper, sparks);
+    if (declared) return declared;
+    // Prime has no other rule. Pi keeps its own endpoint match, and the store
+    // and ACP-adjacent harnesses keep their configured routes.
+    if (row.harness === "prime") return null;
+    if (row.harness === "pi") return assignPi(row, helper, sparks, endpoints);
+  }
   const routes = (helper.routes || []).filter((route) => route && route.harness === row.harness);
   const cwd = row.cwd || "";
   const prefixed = routes
@@ -95,8 +122,7 @@ function assignRow(row, helper, sparks, endpoints) {
  * The live LLM entries each card monitors, keyed by Spark id. A Pi destination
  * is matched against these, so a port alone is not enough: the card must also
  * report the model the session asked for.
- */
-export function llmEndpoints(snapshots) {
+ */export function llmEndpoints(snapshots) {
   const out = {};
   for (const snap of Array.isArray(snapshots) ? snapshots : []) {
     if (!snap?.id) continue;
@@ -112,6 +138,71 @@ export function llmEndpoints(snapshots) {
 function endpointsFor(endpoints, sparkId) {
   if (endpoints instanceof Map) return endpoints.get(sparkId) || [];
   return endpoints?.[sparkId] || [];
+}
+
+/** The address a row actually uses, in one canonical form. */
+function rowDestination(row) {
+  if (row.harness === "pi") {
+    if (row.destinationEvidence !== "provider-matched" || !row.requestDestination) return null;
+    const baseUrl = canonicalDestinationUrl(row.requestDestination.baseUrl);
+    return baseUrl ? { baseUrl, model: String(row.requestDestination.model || "") } : null;
+  }
+  // Hermes publishes the origin it resolves from its own configuration, not a
+  // full base URL: only the host and port can be compared for that row.
+  if (row.harness === "hermes") {
+    if (row.originProvenance !== "native" || !row.origin) return null;
+    return { baseUrl: null, endpoint: { host: row.origin.host, port: row.origin.port }, model: "" };
+  }
+  const baseUrl = canonicalDestinationUrl(row.baseUrl);
+  return baseUrl ? { baseUrl, model: String(row.model || "") } : null;
+}
+
+let aliasCache = { key: null, table: null };
+function aliasTable(helper, sparks) {
+  const key = JSON.stringify([helper?.aliases ?? null,
+    (sparks || []).map((spark) => [spark?.id, (spark?.llmPorts || []).map(Number)])]);
+  if (aliasCache.key === key) return aliasCache.table;
+  const table = readAliases(helper?.aliases, sparks);
+  aliasCache = { key, table };
+  return table;
+}
+
+function entryMatches(entry, destination) {
+  if (destination.baseUrl) {
+    if (entry.baseUrl !== destination.baseUrl) return false;
+    return !entry.modelPrefix || destination.model.startsWith(entry.modelPrefix);
+  }
+  // An origin-only row matches the entry's host and port, whatever path it uses.
+  const endpoint = baseUrlEndpoint(entry.baseUrl);
+  if (!endpoint || !destination.endpoint) return false;
+  if (endpoint.port !== Number(destination.endpoint.port)) return false;
+  if (normalizeHost(endpoint.host) !== normalizeHost(destination.endpoint.host)) return false;
+  return !entry.modelPrefix || destination.model.startsWith(entry.modelPrefix);
+}
+
+/**
+ * Placement by declared destination. A table that does not pass validation is
+ * ignored, so a hand-edited file can never move rows by accident: every harness
+ * then keeps the rule it had before the table existed.
+ */
+function assignByAlias(row, helper, sparks) {
+  const now = Date.now();
+  const table = aliasTable(helper, sparks);
+  const usable = table.present && table.errors.length === 0;
+  for (const warning of table.warnings) logOnce("warn", `${table.key}\u0000${warning}`, `SparkDash occupancy: ${warning}`, now);
+  if (table.errors.length > 0) {
+    logOnce("error", table.key, `SparkDash occupancy: ${table.errors[0]} - ignoring the destination alias table`, now);
+  }
+  const destination = rowDestination(row);
+  if (usable && destination) {
+    for (const entry of table.entries) {
+      if (!entryMatches(entry, destination)) continue;
+      return { sparkId: entry.sparkId, port: entry.port, provenance: "alias-destination" };
+    }
+    logOnce("warn", `${table.key}\u0000${row.harness}\u0000${destination.baseUrl || destination.endpoint?.host}`,
+      `SparkDash occupancy: no destination alias matches a ${row.harness} session`, now);
+  }
+  return null;
 }
 
 function assignPi(row, helper, sparks, endpoints) {
@@ -210,7 +301,9 @@ function toConversation(helper, row, payload, target) {
   const adapter = payload.adapters?.[row.harness];
   const stale = Boolean(payload.stale || adapter?.stale);
   const lastUsedAt = timestamp(row);
-  const handle = row.title || row.sessionId.slice(0, 8);
+  // A harness that publishes no title (Prime, OpenCode) is named by its folder:
+  // the session id prefix says nothing an operator can act on.
+  const handle = row.title || row.cwd || row.sessionId.slice(0, 8);
   const projected = {
     id: `${helper.id}:${row.harness}:${row.sessionId}`,
     source: row.harness,
@@ -233,6 +326,9 @@ function badgeFor(row) {
   if (row.activityProvenance !== "native") return "unknown";
   if (row.activity === "generating") return "generating";
   if (row.activity === "stalled") return "stalled";
+  // A harness that reports a live session which is not generating says so
+  // itself (Prime's `isStreaming`): that is idle, not an unknown claim.
+  if (row.activity === "idle") return "idle";
   return "unknown";
 }
 
