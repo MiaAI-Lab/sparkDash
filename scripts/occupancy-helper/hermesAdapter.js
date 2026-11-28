@@ -109,7 +109,7 @@ export function mapHermesSession(session, profile = {}) {
     harness: "hermes",
     sessionId: sessionId || title,
     title,
-    cwd: typeof session.cwd === "string" ? session.cwd : "",
+    cwd: folderName(session.cwd),
     updatedAt: typeof updated === "number" ? new Date(updated).toISOString() : String(updated || ""),
     activity: running ? "generating" : "unknown",
     activityProvenance: running ? "native" : "none",
@@ -117,6 +117,14 @@ export function mapHermesSession(session, profile = {}) {
     originProvenance: origin ? "native" : "none",
     agent: firstString(session, ["agent", "profile"]) || "",
   };
+}
+
+/** The row's folder field is the last path segment, never the path. */
+export function folderName(cwd) {
+  if (typeof cwd !== "string") return "";
+  const trimmed = cwd.replace(/[\\/]+$/, "");
+  const name = trimmed.split(/[\\/]/).pop() || "";
+  return name.slice(0, 200);
 }
 
 function firstString(obj, keys) {
@@ -184,7 +192,7 @@ def col(*names):
 fields = {
     "id": col("id", "session_id", "sessionid"),
     "title": col("title", "name"),
-    "updated": col("updated_at", "updatedat", "last_used_at"),
+    "updated": col("updated_at", "updatedat", "last_used_at", "last_activity_at"),
     "cwd": col("cwd"),
     "base": col("base_url", "billing_base_url"),
     "status": col("status"),
