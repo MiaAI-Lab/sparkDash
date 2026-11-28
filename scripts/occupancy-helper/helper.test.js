@@ -51,11 +51,11 @@ test("loopback may run without a token and reads do not spawn another bridge", a
     host: "127.0.0.1",
     port: 0,
     token: "",
-    adapters: "opencode",
+    adapters: "openclaw",
     refreshMs: 60_000,
     openProcess: (_id, argv) => {
       spawns += 1;
-      assert.deepEqual(argv, ["opencode", "acp"]);
+      assert.deepEqual(argv, ["openclaw", "acp"]);
       return acpProcess();
     },
   });
@@ -66,7 +66,7 @@ test("loopback may run without a token and reads do not spawn another bridge", a
   assert.equal(one.status, 200);
   assert.equal(one.body.rows[0].sessionId, "s");
   assert.equal(two.status, 200);
-  assert.equal(two.body.adapters.opencode.rows, 1);
+  assert.equal(two.body.adapters.openclaw.rows, 1);
   assert.equal(two.body.rows, undefined);
   assert.equal(spawns, 1);
   const missing = await get(port, "/rpc");
@@ -96,15 +96,15 @@ test("a wrong bearer is denied and the body is not served", async () => {
 
 test("all-interface and unauthenticated reachable binds are refused before any spawn", () => {
   assert.throws(
-    () => createOccupancyHelper({ host: "0.0.0.0", token: "t", adapters: "opencode", openProcess: () => { throw new Error("spawned"); } }).start(),
+    () => createOccupancyHelper({ host: "0.0.0.0", token: "t", adapters: "openclaw", openProcess: () => { throw new Error("spawned"); } }).start(),
     /all interfaces/
   );
   assert.throws(
-    () => createOccupancyHelper({ host: "::", token: "t", adapters: "opencode", openProcess: () => { throw new Error("spawned"); } }).start(),
+    () => createOccupancyHelper({ host: "::", token: "t", adapters: "openclaw", openProcess: () => { throw new Error("spawned"); } }).start(),
     /all interfaces/
   );
   assert.throws(
-    () => createOccupancyHelper({ host: "10.1.1.1", token: "", adapters: "opencode", openProcess: () => { throw new Error("spawned"); } }).start(),
+    () => createOccupancyHelper({ host: "10.1.1.1", token: "", adapters: "openclaw", openProcess: () => { throw new Error("spawned"); } }).start(),
     /OCCUPANCY_TOKEN/
   );
 });
@@ -112,7 +112,7 @@ test("all-interface and unauthenticated reachable binds are refused before any s
 test("a stalled DSH slot cannot block later ACP refreshes and close aborts its request", { timeout: 1500 }, async () => {
   let signal;
   let lists = 0;
-  const helper = createOccupancyHelper({ adapters: "opencode,dsh", readProfiles: false,
+  const helper = createOccupancyHelper({ adapters: "openclaw,dsh", readProfiles: false,
     fetchFn: async (_url, opts) => { signal = opts.signal; return new Promise(() => {}); },
     openProcess: () => {
       const proc = acpProcess();
@@ -151,5 +151,39 @@ test("DSH timeout preserves stale rows and a later successful refresh replaces t
     await helper.refresh();
     assert.equal(helper.payload().adapters.dsh.stale, false);
     assert.equal(helper.payload().rows.length, 0);
+  } finally { await helper.close(); }
+});
+
+// OpenCode is a store reader: the slot is registered, and a refresh never spawns
+// an ACP process for it.
+test("opencode registers as a native slot and reads no ACP bridge", async () => {
+  let spawned = 0;
+  const helper = createOccupancyHelper({ adapters: "opencode", token: "", refreshMs: 60_000,
+    openCodeStore: "/nonexistent/opencode.db", openCodeConfig: "/nonexistent/opencode.json",
+    openCodePollMs: 0, openProcess: () => { spawned += 1; throw new Error("spawned"); } });
+  assert.deepEqual(helper.adapters, ["opencode"]);
+  await helper.refresh();
+  const payload = helper.payload();
+  assert.equal(payload.adapters.opencode.coverage, "unavailable");
+  assert.equal(payload.adapters.opencode.error, "OpenCode store is missing");
+  assert.deepEqual(payload.rows, []);
+  assert.equal(spawned, 0, "a store reader must never spawn a process");
+  const unknown = createOccupancyHelper({ adapters: "opencode,nope", token: "", refreshMs: 60_000 });
+  assert.deepEqual(unknown.adapters, ["opencode"]);
+  await unknown.close();
+  await helper.close();
+});
+
+test("the opencode slot keeps its own 10 s cadence inside a faster helper refresh", async () => {
+  let reads = 0;
+  const helper = createOccupancyHelper({ adapters: "opencode", token: "", refreshMs: 60_000,
+    openCodeStore: "/nonexistent/opencode.db", openCodeConfig: "/nonexistent/opencode.json",
+    openCodePollMs: 10_000, openCodeStat: () => ({ isFile: () => true, size: 1 }),
+    openCodeRead: async () => { reads += 1; return []; } });
+  try {
+    await helper.refresh();
+    await helper.refresh();
+    await helper.refresh();
+    assert.equal(reads, 1, "three fast refreshes must not read the store three times");
   } finally { await helper.close(); }
 });

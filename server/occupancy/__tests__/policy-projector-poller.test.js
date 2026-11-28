@@ -105,7 +105,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
     {
       id: "mac",
       enabled: true,
-      routes: [{ harness: "opencode", sparkId: "mama", port: 8000, cwdPrefix: "/work/a" }],
+      routes: [{ harness: "openclaw", sparkId: "mama", port: 8000, cwdPrefix: "/work/a" }],
     },
     {
       id: "other",
@@ -120,7 +120,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
         observedAt: now,
         rows: [
           {
-            harness: "opencode",
+            harness: "openclaw",
             sessionId: "same",
             title: "Mapped",
             cwd: "/work/a/app",
@@ -131,7 +131,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
             originProvenance: "native",
           },
           {
-            harness: "opencode",
+            harness: "openclaw",
             sessionId: "loose",
             title: "Unmapped",
             cwd: "/elsewhere",
@@ -140,7 +140,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
             activityProvenance: "native",
           },
         ],
-        adapters: { opencode: { coverage: "supported", stale: false } },
+        adapters: { openclaw: { coverage: "supported", stale: false } },
       },
     ],
     [
@@ -173,7 +173,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
   });
   const rows = projected.bySpark.mama["8000"];
   assert.equal(rows.length, 2);
-  assert.equal(rows.find((row) => row.source === "opencode").badge, "unknown");
+  assert.equal(rows.find((row) => row.source === "openclaw").badge, "unknown");
   assert.equal(rows.find((row) => row.source === "hermes").badge, "generating");
   assert.equal(projected.unmapped, 1);
   assert.notEqual(rows[0].id, rows[1].id);
@@ -253,10 +253,10 @@ test("normalize strips ACP activity and unknown harnesses", () => {
   const payload = normalizeOccupancyPayload({
     schemaVersion: 1,
     observedAt: 4,
-    adapters: { nope: { coverage: "supported" }, opencode: { coverage: "supported", stale: false, rows: 1 } },
+    adapters: { nope: { coverage: "supported" }, openclaw: { coverage: "supported", stale: false, rows: 1 } },
     rows: [
       { harness: "nope", sessionId: "x", title: "drop" },
-      { harness: "opencode", sessionId: "s", title: "T", activity: "generating", activityProvenance: "native", origin: { host: "h", port: 1 }, originProvenance: "native" },
+      { harness: "openclaw", sessionId: "s", title: "T", activity: "generating", activityProvenance: "native", origin: { host: "h", port: 1 }, originProvenance: "native" },
     ],
   });
   assert.equal(payload.rows.length, 1);
@@ -359,14 +359,14 @@ test("a bearer is refused over LAN HTTP before any request and loopback HTTP rem
 test("normalize fair-shares the row budget across adapters instead of filling helper order", () => {
   const rows = [];
   for (let i = 0; i < 600; i += 1) rows.push({ harness: "openclaw", sessionId: `a${i}` });
-  for (let i = 0; i < 5; i += 1) rows.push({ harness: "opencode", sessionId: `b${i}` });
+  for (let i = 0; i < 5; i += 1) rows.push({ harness: "dsh", sessionId: `b${i}` });
   for (let i = 0; i < 5; i += 1) rows.push({ harness: "omp", sessionId: `c${i}` });
   const payload = normalizeOccupancyPayload({
     schemaVersion: 1,
     observedAt: 1,
     adapters: {
       openclaw: { coverage: "supported", stale: false, rows: 600 },
-      opencode: { coverage: "supported", stale: false, rows: 5 },
+      dsh: { coverage: "supported", stale: false, rows: 5 },
       omp: { coverage: "supported", stale: false, rows: 5 },
     },
     rows,
@@ -374,11 +374,11 @@ test("normalize fair-shares the row budget across adapters instead of filling he
   assert.equal(payload.rows.length, 500);
   assert.equal(payload.truncated, true);
   assert.equal(payload.adapters.openclaw.dropped, 110);
-  assert.equal(payload.adapters.opencode.dropped, 0);
+  assert.equal(payload.adapters.dsh.dropped, 0);
   assert.equal(payload.adapters.omp.dropped, 0);
   const count = (harness) => payload.rows.filter((row) => row.harness === harness).length;
   assert.equal(count("openclaw"), 490);
-  assert.equal(count("opencode"), 5);
+  assert.equal(count("dsh"), 5);
   assert.equal(count("omp"), 5);
 });
 

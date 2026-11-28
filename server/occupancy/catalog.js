@@ -8,11 +8,13 @@ export const HARNESSES = Object.freeze([
     defaultCommand: "openclaw acp",
   },
   {
+    // OpenCode's ACP session list carries no provider or model, so it cannot
+    // place a row on a card. Its own store can, read-only, without message text.
     id: "opencode",
     label: "OpenCode",
-    transport: "acp",
-    commandEnv: "OPENCODE_ACP_COMMAND",
-    defaultCommand: "opencode acp",
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
   },
   {
     id: "omp",
