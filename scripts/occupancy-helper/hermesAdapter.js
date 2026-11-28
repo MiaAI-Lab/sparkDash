@@ -97,6 +97,27 @@ function sessionList(parsed) {
   return [];
 }
 
+/**
+ * Hermes stores `last_activity_at` as epoch **seconds** (a float), while its
+ * JSON store and most harnesses use ISO strings or milliseconds. Treating the
+ * seconds value as milliseconds dates every row to January 1970, so the
+ * projector drops it as not fresh and a live session never appears. Anything
+ * below 1e12 cannot be a millisecond stamp from this century, so it is seconds.
+ */
+export function isoFromTimestamp(value) {
+  const asEpoch = (n) => (Number.isFinite(n) && n > 0
+    ? new Date(n < 1e12 ? n * 1000 : n).toISOString()
+    : "");
+  if (typeof value === "number") return asEpoch(value);
+  if (typeof value !== "string" || !value) return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return asEpoch(Number(trimmed));
+  // An ISO string is already the form a row carries; anything else is passed
+  // through and left for the dashboard's own age check.
+  return trimmed.slice(0, 64);
+}
+
 export function mapHermesSession(session, profile = {}) {
   if (!session || typeof session !== "object") return null;
   const sessionId = firstString(session, ["id", "session_id", "sessionId"]);
@@ -110,7 +131,7 @@ export function mapHermesSession(session, profile = {}) {
     sessionId: sessionId || title,
     title,
     cwd: folderName(session.cwd),
-    updatedAt: typeof updated === "number" ? new Date(updated).toISOString() : String(updated || ""),
+    updatedAt: isoFromTimestamp(updated),
     activity: running ? "generating" : "unknown",
     activityProvenance: running ? "native" : "none",
     origin: origin ? { host: origin.host, port: origin.port } : null,
