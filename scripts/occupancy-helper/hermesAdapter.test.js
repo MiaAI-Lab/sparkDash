@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { loadHermes, mapHermesSession } from "./hermesAdapter.js";
 
@@ -118,4 +120,45 @@ test("a real Hermes database child yields to timers and is killed on cancellatio
     await new Promise(resolve => setTimeout(resolve, 5));
   }
   assert.equal(pid, null, 'owned database child must exit after cancellation');
+});
+
+// Task 4.1: the fixture is Atlas's `~/.hermes/state.db` shape (title NULL, an
+// absolute cwd, `last_activity_at` as epoch seconds, `billing_base_url` naming
+// the gateway). The reader must accept that shape and must not write to it.
+test("a state.db shaped like Atlas's is read read-only and leaves the file byte-identical", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sparkdash-hermes-real-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = path.join(dir, "state.db");
+  const script = `
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, model TEXT, "
+            "billing_base_url TEXT, last_activity_at REAL, ended_at REAL, archived INTEGER, hidden INTEGER)")
+con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", (
+  "local-fixture", None, "/home/user/.pi/agent", "qwen3.8-flash-next-tensorfold",
+  "http://172.17.0.1:8001/v1", 1795668975.1092155, 1795668989.0631256, 0, 0))
+con.commit(); con.close()
+`;
+  const built = spawnSync("python3", ["-c", script, db], { encoding: "utf8" });
+  assert.equal(built.status, 0, built.stderr);
+  const before = createHash("sha256").update(fs.readFileSync(db)).digest("hex");
+  const beforeStat = fs.statSync(db);
+
+  const out = await loadHermes({ stateDir: dir });
+  assert.equal(out.coverage, "supported");
+  assert.equal(out.error, null);
+  assert.equal(out.rows.length, 1);
+  const [row] = out.rows;
+  assert.equal(row.harness, "hermes");
+  assert.equal(row.sessionId, "local-fixture");
+  assert.equal(row.cwd, "agent", "the row carries the folder name, never the absolute path");
+  assert.equal(row.updatedAt, new Date(1795668975.1092155).toISOString(),
+    "last_activity_at is the timestamp column this database actually has");
+  assert.deepEqual(row.origin, { host: "172.17.0.1", port: 8001 },
+    "the gateway address comes from the row's own billing_base_url");
+
+  const after = createHash("sha256").update(fs.readFileSync(db)).digest("hex");
+  assert.equal(after, before, "the Hermes store must be opened read-only");
+  assert.equal(fs.statSync(db).mtimeMs, beforeStat.mtimeMs);
+  assert.equal(fs.readdirSync(dir).sort().join(","), "state.db", "no -wal, -shm or journal file is created");
 });
