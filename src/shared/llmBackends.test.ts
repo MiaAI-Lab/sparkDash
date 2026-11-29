@@ -13,4 +13,8 @@ describe("backendLabel", () => {
   it("names the ignis engine", () => {
     expect(backendLabel("ignis")).toBe("ignis");
   });
+
+  it("names the infernix engine", () => {
+    expect(backendLabel("infernix")).toBe("infernix");
+  });
 });
