@@ -248,6 +248,14 @@ export function SparkPage({
           >
             TensorFold :8888
           </button>
+          <button
+            type="button"
+            title={t("page.infernix")}
+            onClick={() => void handleAddPort(8080)}
+            className="btn btn--sm"
+          >
+            Infernix :8080
+          </button>
         </div>
       </div>
     ) : (

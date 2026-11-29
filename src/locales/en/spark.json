@@ -173,6 +173,7 @@
       "lmStudioPreset": "Fill LM Studio's default port (1234)",
       "ollamaPreset": "Fill Ollama's default port (11434)",
       "tensorfoldPreset": "Fill TensorFold's default port (8888)",
+      "infernixPreset": "Fill infernix's default port (8080)",
       "title": "LLM settings",
       "open": "Settings",
       "savedKey": "•••••••• (saved — leave blank to keep)",

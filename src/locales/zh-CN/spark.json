@@ -173,6 +173,7 @@
       "lmStudioPreset": "填入 LM Studio 的默认端口（1234）",
       "ollamaPreset": "填入 Ollama 的默认端口（11434）",
       "tensorfoldPreset": "填入 TensorFold 的默认端口（8888）",
+      "infernixPreset": "填入 infernix 的默认端口（8080）",
       "title": "LLM 设置",
       "open": "设置",
       "savedKey": "••••••••（已保存，留空则保留）",
