@@ -64,7 +64,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "llama-swap"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "llama-swap"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -375,6 +375,8 @@ export class LlmProbe {
     this._splashBase = null;
     /** ignis: the last scrape's emitted-token counter; null until one is read. */
     this._ignisBase = null;
+    /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
+    this.lastComputedPrefill = null;
 
     this._consecutiveFailures = 0;
     this._lastDetectAt = 0;
@@ -648,6 +650,8 @@ export class LlmProbe {
     this._localsBase = null;
     this._splashBase = null;
     this._ignisBase = null;
+    /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
+    this.lastComputedPrefill = null;
     this.slotState.clear();
     this._mlxServeLive = null;
     this.lastTokenCounts = { input: 0, output: 0 };
@@ -770,6 +774,7 @@ export class LlmProbe {
       this.backendType !== "flare" &&
       this.backendType !== "pico" &&
       this.backendType !== "ignis" &&
+      this.backendType !== "infernix" &&
       this.backendType !== "llama-swap"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
@@ -875,6 +880,8 @@ export class LlmProbe {
       if (/ninfer/i.test(ownedBy)) return "ninfer";
       // ignis (gpillon/ignis) reports owned_by: "ignis" and serves ignis_* series on /ui/metrics.
       if (/^ignis$/i.test(ownedBy)) return "ignis";
+      // infernix reports owned_by: "infernix" and serves its own infernix_* series on /metrics.
+      if (/^infernix$/i.test(ownedBy)) return "infernix";
       // FreeToken reports owned_by: "FreeToken".
       if (/freetoken/i.test(ownedBy)) return "freetoken";
       // Radiance (native RDNA engine) reports owned_by: "radiance" and serves vLLM-format /metrics.
@@ -1086,6 +1093,13 @@ export class LlmProbe {
     );
   }
 
+  /** True when Prometheus /metrics exposes infernix series (the infernix engine). */
+  static _metricsLookLikeInfernix(body) {
+    return /(?:^|\n)infernix_(?:generation_tokens_total|prompt_tokens_total|requests_running)(?:\{|\s)/m.test(
+      String(body || "")
+    );
+  }
+
   // ─── llama-swap (mostlygeek/llama-swap) ──────────────────
   /**
    * llama-swap lists every configured model on /v1/models and loads one on demand. Its
@@ -1219,6 +1233,8 @@ export class LlmProbe {
         this.backendType = "ninfer";
       } else if (/^ignis$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "ignis";
+      } else if (/^infernix$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "infernix";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1426,6 +1442,7 @@ export class LlmProbe {
       this.backendType === "ds4" ||
       this.backendType === "q27" ||
       this.backendType === "splash" ||
+      this.backendType === "infernix" ||
       this.backendType === "sglang";
     if (wantsPrometheus) {
       try {
@@ -1450,6 +1467,12 @@ export class LlmProbe {
           ) {
             this.backendType = "splash";
             this._applySplashMetrics(txt, dtSec);
+          } else if (
+            this.backendType === "infernix" ||
+            LlmProbe._metricsLookLikeInfernix(txt)
+          ) {
+            this.backendType = "infernix";
+            this._applyInfernixMetrics(txt, dtSec);
           } else {
             // Only claim vLLM when the backend is still unclassified — a
             // positively-identified backend (LM Studio, tensorfold, …) must not
@@ -1469,7 +1492,7 @@ export class LlmProbe {
               }
             }
           }
-        } else if (this.backendType === "splash") {
+        } else if (this.backendType === "splash" || this.backendType === "infernix") {
           this._markUnmeasured(`metrics endpoint answered ${metricsRes.status}`);
         } else if (
           (this.backendType == null || this.backendType === "vllm") &&
@@ -1480,7 +1503,7 @@ export class LlmProbe {
           this.backendType = "vllm";
         }
       } catch {
-        if (this.backendType === "splash") {
+        if (this.backendType === "splash" || this.backendType === "infernix") {
           this._markUnmeasured("metrics request failed");
         } else if (
           (this.backendType == null || this.backendType === "vllm") &&
@@ -2176,6 +2199,157 @@ export class LlmProbe {
     const e2eHist = this._parseHistogram(txt, "ignis_request_duration_seconds", "ignis_request_duration_seconds_count");
     const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+  }
+
+  // ─── infernix (the infernix engine) ────────────────────────────
+  /**
+   * Apply infernix's Prometheus /metrics text. infernix answers owned_by
+   * "infernix" on /v1/models and publishes its own infernix_* series: committed
+   * token totals, scheduler gauges, KV pages, native-MTP acceptance and TTFT /
+   * request-duration histograms. A series that is absent stays unreported, never 0.
+   * @param {string} txt
+   * @param {number} dtSec
+   */
+  _applyInfernixMetrics(txt, dtSec) {
+    // A counter is a finite, non-negative number; a series that is absent or malformed is not 0.
+    const counter = (name) => {
+      const v = this._getPromMetric(txt, name);
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+
+    // Scheduler gauges are plain series; the lane ceiling is the engine's own
+    // max-concurrency gauge, so the Requests tile reads "N run" against it.
+    // They are read even when the token counters are missing: a partial scrape
+    // still says how busy the scheduler is.
+    const running = counter("infernix_requests_running");
+    this.requestsRunning = running;
+    if (running != null) this.slotsActive = Math.round(running);
+    const lanes = counter("infernix_max_concurrency");
+    if (lanes != null) this.slotsTotal = Math.round(lanes);
+    if (Number.isFinite(running) && running > 0) {
+      if (this._runningSince == null) this._runningSince = Date.now();
+    } else {
+      this._runningSince = null;
+    }
+    this.inFlightSeconds =
+      this._runningSince == null
+        ? null
+        : Math.round((Date.now() - this._runningSince) / 100) / 10;
+
+    const prompt = counter("infernix_prompt_tokens_total");
+    const generated = counter("infernix_generation_tokens_total");
+    if (prompt == null && generated == null) {
+      this._markUnmeasured("metrics had no infernix token counters");
+      return;
+    }
+
+    if (prompt != null && generated != null) {
+      // Cumulative totals become a rate only once a previous poll has seeded them (#326).
+      // A poll the metrics endpoint could not be reached for sets `_seedNext` (as the
+      // Locals, Splash and ignis readers do): this sample may only re-seed every
+      // baseline, it must not report the unreachable window as one interval's work.
+      const reseed = this._seedNext === true;
+      this._seedNext = false;
+      if (reseed) {
+        this.lastPrefillKinds = null;
+        this.lastComputedPrefill = null;
+        this.lastTtftSum = null;
+        this.lastTtftCount = null;
+      }
+      const seeded = this._seedTokenCounts();
+      const deltaOut = generated - this.lastTokenCounts.output;
+      this.lastTokenCounts.input = prompt;
+      this.lastTokenCounts.output = generated;
+      this.totalOutputTokens = generated;
+      this.totalPromptTokens = prompt;
+      // infernix counts the prefill it actually computed apart from the input
+      // supplied by exact checkpoints: that pair is the honest cached / computed
+      // split, and their ratio is the prefix-cache hit share of the prompt.
+      const cached = counter("infernix_prompt_tokens_cached_total");
+      const computed = counter("infernix_prefill_tokens_total");
+      if (cached != null) this.totalCachedTokens = cached;
+      if (cached != null && computed != null) {
+        this._setPrefillSplitRates(cached, computed, dtSec);
+      } else {
+        this.cachedPrefillTps = null;
+        this.uncachedPrefillTps = null;
+        this.lastPrefillKinds = null;
+      }
+      if (seeded && !reseed && dtSec > 0 && dtSec < 10) {
+        this.generationTps = Math.max(0, Math.round((deltaOut / dtSec) * 100) / 100);
+        // The computed-prefill counter advances only for prefill that ran; over the
+        // poll window that is the prefill rate, checkpoint hits excluded by name.
+        if (computed != null && this.lastComputedPrefill != null) {
+          const dComputed = Math.max(0, computed - this.lastComputedPrefill);
+          this._setPrefillTps(dComputed / dtSec, dComputed > 0);
+        }
+      } else {
+        // Seeding or re-seeding: a measured idle, not an unknown rate.
+        this.generationTps = 0;
+        this._setPrefillTps(0, false);
+      }
+      if (computed != null) this.lastComputedPrefill = computed;
+      // Live mean TTFT over the last poll window from the histogram's sum/count deltas.
+      const ttftSum = counter("infernix_time_to_first_token_seconds_sum");
+      const ttftCount = counter("infernix_time_to_first_token_seconds_count");
+      if (ttftCount != null) {
+        const deltaSum =
+          ttftSum != null && this.lastTtftSum != null ? ttftSum - this.lastTtftSum : null;
+        const deltaCount =
+          this.lastTtftCount != null ? ttftCount - this.lastTtftCount : null;
+        this.ttftSeconds =
+          deltaSum != null && deltaCount != null && deltaCount > 0 && deltaSum >= 0
+            ? Math.round((deltaSum / deltaCount) * 1000) / 1000
+            : null;
+        this.lastTtftCount = ttftCount;
+      } else {
+        this.ttftSeconds = null;
+      }
+      if (ttftSum != null) this.lastTtftSum = ttftSum;
+      // An admitted request that has not emitted its first token yet is in prefill;
+      // the card shows "prefilling" instead of a zero rate.
+      this.prefillActive =
+        Number.isFinite(running) && running > 0 && deltaOut <= 0;
+    }
+
+    this.requestsWaiting = counter("infernix_requests_waiting");
+
+    // KV occupancy is page-granular: used / capacity pages, and infernix publishes
+    // no page size, so the byte pool stays unreported rather than guessed.
+    const kvUsed = counter("infernix_device_kv_used_pages");
+    const kvCapacity = counter("infernix_device_kv_capacity_pages");
+    this.kvCacheUsage =
+      kvUsed != null && kvCapacity != null && kvCapacity > 0
+        ? Math.min(1, Math.max(0, kvUsed / kvCapacity))
+        : null;
+    this._clearKvPool();
+
+    this.preemptionsTotal = counter("infernix_preemptions_total");
+
+    // Native speculative (MTP) acceptance over the engine lifetime.
+    const drafted = counter("infernix_spec_decode_draft_tokens_total");
+    const accepted = counter("infernix_spec_decode_accepted_tokens_total");
+    this.mtpAcceptanceRate =
+      drafted != null && accepted != null && drafted > 0
+        ? Math.round((accepted / drafted) * 10000) / 10000
+        : null;
+
+    const ttftHist = this._parseHistogram(
+      txt,
+      "infernix_time_to_first_token_seconds",
+      "infernix_time_to_first_token_seconds_count"
+    );
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+    const e2eHist = this._parseHistogram(
+      txt,
+      "infernix_request_duration_seconds",
+      "infernix_request_duration_seconds_count"
+    );
+    const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
+    this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+    // infernix publishes no per-token latency series: ITL stays unreported, not 0.
+    this.itlP95Seconds = null;
   }
 
   /**
