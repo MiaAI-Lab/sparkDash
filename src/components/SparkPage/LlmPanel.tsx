@@ -694,6 +694,14 @@ export function LlmPanel({
             >
               TensorFold :8888
             </button>
+            <button
+              type="button"
+              title={t("llm.settings.infernixPreset")}
+              onClick={() => setPortDraft("8080")}
+              className="btn btn--sm"
+            >
+              Infernix :8080
+            </button>
           </div>
           <label className="sp-field">
             <span className="eyebrow">{t("llm.settings.apiKey")}</span>

@@ -97,6 +97,7 @@
   "page.lmStudio": "LM Studio 默认端口",
   "page.ollama": "Ollama 默认端口",
   "page.tensorFold": "TensorFold 默认端口",
+  "page.infernix": "infernix 默认端口",
   "page.add": "添加",
   "page.cancel": "取消",
   "page.presetLabel": "预设：",

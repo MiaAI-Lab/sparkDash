@@ -97,6 +97,7 @@
   "page.lmStudio": "LM Studio default port",
   "page.ollama": "Ollama default port",
   "page.tensorFold": "TensorFold default port",
+  "page.infernix": "infernix default port",
   "page.add": "Add",
   "page.cancel": "Cancel",
   "page.presetLabel": "Presets:",
