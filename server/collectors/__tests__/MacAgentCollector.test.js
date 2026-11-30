@@ -148,6 +148,117 @@ test("network: interface, ip, reachability probes, and counter-delta speeds", as
   );
 });
 
+test("network: a re-served cached response forces a fresh read instead of diffing identical counters into 0", async () => {
+  // Settings ships a 1 s poll interval, faster than the collector's 1.5 s
+  // response cache: the next poll re-consumes the very response the last one
+  // already diffed, and identical counters must not read as a measured 0 B/s.
+  let requests = 0;
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => {
+      requests += 1;
+      const payload = structuredClone(snapshot);
+      payload.network.interfaces[0].rxBytes = 1_000_000 + requests * 400_000;
+      payload.network.interfaces[0].txBytes = payload.network.interfaces[0].rxBytes;
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const first = await collector.collectNetwork();
+  assert.equal(first.interfaces[0].rxSpeed, 0, "cold sample: no previous counters to diff");
+  assert.equal(requests, 1);
+
+  collector._lastNet.time -= 1000; // the cached response is now the one last diffed
+  const second = await collector.collectNetwork();
+  assert.equal(requests, 2, "identical counters trigger exactly one forced read");
+  assert.ok(
+    second.interfaces[0].rxSpeed >= 300_000 && second.interfaces[0].rxSpeed <= 500_000,
+    `expected ~400 KB/s from the forced read, got ${second.interfaces[0].rxSpeed}`
+  );
+});
+
+test("network: a failed forced read falls back to the served response as an honest 0", async () => {
+  let requests = 0;
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => {
+      requests += 1;
+      if (requests > 1) throw new Error("ECONNRESET");
+      const payload = structuredClone(snapshot);
+      payload.network.interfaces[0].rxBytes = 1_000_000;
+      payload.network.interfaces[0].txBytes = 1_000_000;
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const first = await collector.collectNetwork();
+  assert.equal(first.interfaces[0].rxSpeed, 0);
+  collector._lastNet.time -= 1000;
+  const second = await collector.collectNetwork();
+  assert.equal(requests, 2, "the forced read was attempted");
+  assert.equal(second.interfaces[0].rxSpeed, 0, "no movement is reported as an honest 0, not a crash");
+  assert.equal(second.primaryInterface, "en0");
+});
+
+test("network: identical counters on a quick re-read keep the last measured speed, not a fake 0", async () => {
+  let rx = 1_000_000;
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => {
+      const payload = structuredClone(snapshot);
+      payload.network.interfaces[0].rxBytes = rx;
+      payload.network.interfaces[0].txBytes = rx;
+      return { ok: true, json: async () => payload };
+    },
+  });
+  await collector.collectNetwork();
+  collector._agentCache = null;
+  collector._lastNet.time -= 2000;
+  rx += 1_000_000;
+  const measured = await collector.collectNetwork();
+  assert.ok(measured.interfaces[0].rxSpeed >= 450_000 && measured.interfaces[0].rxSpeed <= 550_000);
+
+  // The agent's counter probe has not ticked yet: same counters, forced read too.
+  collector._agentCache = null;
+  const held = await collector.collectNetwork();
+  assert.equal(held.interfaces[0].rxSpeed, measured.interfaces[0].rxSpeed, "held, not diffed into 0");
+
+  // A probe tick landing on a back-to-back re-read is not a burst.
+  rx += 1_000_000;
+  collector._agentCache = null;
+  const burst = await collector.collectNetwork();
+  assert.equal(burst.interfaces[0].rxSpeed, measured.interfaces[0].rxSpeed, "no spike from a tiny interval");
+  rx -= 1_000_000;
+
+  // Counters frozen for longer than the hold window really are an idle link.
+  collector._agentCache = null;
+  collector._lastNet.time -= 6000;
+  const idle = await collector.collectNetwork();
+  assert.equal(idle.interfaces[0].rxSpeed, 0);
+});
+
+test("a served-stale agent sample a few seconds old is still a reading, not an SSH fallback", async () => {
+  const execCalls = [];
+  let age = 3;
+  const { collector } = collectorWith("ok", {
+    execCalls,
+    fetchImpl: async () => {
+      const payload = {
+        ...structuredClone(snapshot),
+        sampleStale: true,
+        sampleAgeSeconds: age,
+        unavailable: [...(snapshot.unavailable || []), { metric: "agent.sample", reason: "last sample is stale" }],
+      };
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const storage = await collector.collectStorage();
+  assert.ok(storage.length > 0, "agent disks are served");
+  const cpu = await collector.collectCpu();
+  assert.equal(execCalls.length, 0, "no SSH fallback for a sample inside the age limit");
+  assert.ok(!(cpu.unavailable || []).some((row) => row.metric === "agent.sample"));
+
+  age = 60;
+  collector._agentCache = null;
+  await collector.collectStorage();
+  assert.ok(execCalls.length > 0, "a minute-old sample is a failed read and falls back");
+});
+
 test("runtimes: names, ports, models, and the unknown-listener row", async () => {
   const { collector } = collectorWith("ok");
   const result = await collector.collectRuntimes();
