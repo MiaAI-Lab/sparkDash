@@ -218,6 +218,13 @@ test("network: identical counters on a quick re-read keep the last measured spee
   const held = await collector.collectNetwork();
   assert.equal(held.interfaces[0].rxSpeed, measured.interfaces[0].rxSpeed, "held, not diffed into 0");
 
+  // A probe tick landing on a back-to-back re-read is not a burst.
+  rx += 1_000_000;
+  collector._agentCache = null;
+  const burst = await collector.collectNetwork();
+  assert.equal(burst.interfaces[0].rxSpeed, measured.interfaces[0].rxSpeed, "no spike from a tiny interval");
+  rx -= 1_000_000;
+
   // Counters frozen for longer than the hold window really are an idle link.
   collector._agentCache = null;
   collector._lastNet.time -= 6000;
