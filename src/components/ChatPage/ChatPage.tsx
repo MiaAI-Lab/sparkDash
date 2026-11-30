@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { authHeaders, reportAuthRequired } from "../../api/authToken";
 
@@ -10,6 +10,11 @@ interface Stats {
   totalMs: number | null;
 }
 
+interface ChatModel {
+  id: string;
+  label: string;
+}
+
 /** A one-message chat box against the local LLM (via POST /api/chat) to check it answers. */
 export function ChatPage() {
   const { t } = useTranslation("chat");
@@ -19,7 +24,32 @@ export function ChatPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [models, setModels] = useState<ChatModel[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/chat/models", { headers: authHeaders() });
+        if (!res.ok) return;
+        const body = await res.json().catch(() => ({}));
+        if (!alive) return;
+        const raw = Array.isArray(body?.models) ? body.models : [];
+        const list: ChatModel[] = raw.filter(
+          (m: any): m is ChatModel => !!m && typeof m === "object" && typeof m.id === "string" && m.id.trim().length > 0 && typeof m.label === "string" && m.label.trim().length > 0,
+        );
+        setModels(list);
+        const fallback = list[0]?.id ?? "";
+        const def = typeof body?.defaultId === "string" ? body.defaultId : "";
+        setSelectedModel(list.some((m) => m.id === def) ? def : fallback);
+      } catch {
+        /* picker stays hidden */
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   const send = useCallback(async () => {
     const message = input.trim();
@@ -40,7 +70,7 @@ export function ChatPage() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify(models.length > 1 && selectedModel ? { message, model: selectedModel } : { message }),
         signal: ac.signal,
       });
       if (!res.ok || !res.body) {
@@ -93,7 +123,7 @@ export function ChatPage() {
       setBusy(false);
       abortRef.current = null;
     }
-  }, [input, busy]);
+  }, [input, busy, models, selectedModel]);
 
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4">
@@ -101,6 +131,21 @@ export function ChatPage() {
         <h1 className="text-xl font-semibold">{t("title")}</h1>
         <p className="text-sm opacity-70">{t("description")}</p>
       </header>
+      {models.length > 1 ? (
+        <label className="flex items-center gap-2 text-sm">
+          <span className="opacity-70">{t("model")}</span>
+          <select
+            aria-label={t("modelAria")}
+            className="min-w-0 flex-1 rounded-md border border-current/20 bg-transparent px-2 py-1"
+            value={selectedModel}
+            onChange={(e) => setSelectedModel(e.target.value)}
+          >
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <form
         className="flex flex-col gap-2 sm:flex-row sm:items-end"
         onSubmit={(e) => {

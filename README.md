@@ -175,7 +175,7 @@ Full history: [CHANGELOG.md](./CHANGELOG.md)
 | **Quality benchmark** | Fixed, seeded quality suite (QA, reasoning, arithmetic, state tracking, GSM8K, MMLU, plus optional instruction following and long-context recall) at temperature 0; per-category and overall score; last 30 runs kept; paired compare with McNemar p-value. Same remote targeting as decode |
 | **Prompt Showcase** | Full-page multi-terminal LLM streaming demo (up to 32 prompts) with live tok/s and copy-out |
 | **Kiosk** | `/kiosk`: a full-screen wall display with no menus — fleet totals, a large-type card per unit with a 30-minute trace, and the active alerts, on one screen (see [Kiosk](#kiosk-wall-display)) |
-| **Chat** | `/chat`: send one message at a time to the local model on `LLM_PORT` and stream the reply, to check it is responsive |
+| **Chat** | `/chat`: send one message at a time to the local model on `LLM_PORT` and stream the reply, to check it is responsive. When more than one model is configured (`CHAT_MODELS` / `CHAT_MODELS_JSON_PATH`), a picker chooses the target |
 | **LLM inference health** | KV cache free/pool (vLLM `cache_config_info` token and byte size; usage % when the pool size is absent), run/wait queue, TTFT/E2E/ITL p95, preemptions, prefix cache, MTP accept from Prometheus `/metrics` (vLLM and q27; q27 FIFO-queues so the Requests tile reads “N run” without a wait gauge) |
 | **Multiple LLM ports** | Monitor several LLM servers on different ports simultaneously — each gets its own panel with independent backend detection and metrics |
 | **GPU processes** | See the top GPU processes by VRAM usage directly in the GPU panel, including process name and memory allocation |
@@ -1111,7 +1111,7 @@ sparkDash/
 | POST | `/api/sparks/:id/shutdown` · `/wake` · `/api/sparks/shutdown-all` · `/wake-all` | Power controls (see [Power controls](#power-controls-shutdown--wake-on-lan)) |
 | POST | `/api/sparks/:id/refresh/:domain` | Re-poll one domain now (`storage` or `llm` only) |
 | GET/POST/DELETE | `/api/sparks/:id/llm/showcase[/:sessionId]` | Prompt Showcase sessions |
-| POST | `/api/chat` | Stream one user message to the local model on `LLM_PORT` (SSE). The model id comes from `/v1/models`, or from `CHAT_MODEL` / the request body. Same auth as other mutations; rate-limited |
+| POST | `/api/chat` | Stream one user message to the local model on `LLM_PORT` (SSE). The model id comes from `/v1/models`, or from `CHAT_MODEL` / the request body. When `CHAT_MODELS` / `CHAT_MODELS_JSON_PATH` configure more than one model, the page shows a model picker and `POST` carries the chosen `id`; `GET /api/chat/models` reports the list (ids and labels only) for the picker. Same auth as other mutations; rate-limited |
 | GET | `/api/events` | Fleet event log (`limit`, `sparkId`, `sinceId`, `beforeId`; 2000 kept) |
 | GET/POST/PUT/DELETE | `/api/sparks/:id/llm-launchers[/:lid]` | Registered start.sh / stop.sh model launchers; `POST …/:lid/start` and `…/stop` run them, `GET …/jobs/:jobId` streams the shell output |
 | GET/POST/DELETE | `/api/sparks/:id/tool-eval/…` | Tool Eval Bench on a Spark: `status`, `install`, `preview`, `probe`, `runs` (start / list / stream / attach / stop / refresh / `result` / delete); `GET /api/tool-eval/spec` serves the option spec |
@@ -1242,6 +1242,8 @@ Copy `.env.example` to `.env` if needed:
 | `PORT` | `5555` | HTTP + WebSocket listen port |
 | `LLM_PORT` | `8888` | Default LLM probe port |
 | `CHAT_MODEL` | _(empty)_ | Optional model id for the Chat page. When unset, Chat uses the first id from the local LLM's `/v1/models` |
+| `CHAT_MODELS` | _(empty)_ | Optional JSON array of `{id,label,port,model}` for the Chat model picker. When unset, Chat keeps the single `LLM_PORT` + `/v1/models` discovery. The picker is visible only when more than one model is configured; an unreadable or invalid array is treated as unconfigured |
+| `CHAT_MODELS_JSON_PATH` | _(empty)_ | Optional path to a JSON file holding the same array shape. Used when `CHAT_MODELS` is unset. Same rules as `CHAT_MODELS` |
 | `COMFY_PORT` | `8188` | Default ComfyUI probe port |
 | `POLL_INTERVAL_GPU` | _(setting)_ | GPU poll (ms). Unset: follows **Settings → Refresh rate**; set: pins GPU polling regardless of the setting |
 | `POLL_INTERVAL_COMFY` | _(setting)_ | ComfyUI probe poll (ms); same rule |

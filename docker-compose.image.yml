@@ -48,6 +48,8 @@ services:
       - PORT=5555
       - LLM_PORT=8888
       - CHAT_MODEL=${CHAT_MODEL:-}
+      - CHAT_MODELS=${CHAT_MODELS:-}
+      - CHAT_MODELS_JSON_PATH=${CHAT_MODELS_JSON_PATH:-}
       - NODE_ENV=production
       - HOST_PROC_PATH=/host/proc
       - HOST_SYS_PATH=/host/sys

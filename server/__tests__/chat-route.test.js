@@ -4,7 +4,11 @@ import { firstModelId, registerChatRoutes, resolveChatModel } from "../chat.js";
 
 function setup(opts = {}) {
   let handler;
-  registerChatRoutes({ post: (_path, fn) => { handler = fn; } }, opts);
+  let modelsHandler;
+  registerChatRoutes({
+    post: (_path, fn) => { handler = fn; },
+    get: (_path, fn) => { modelsHandler = fn; },
+  }, opts);
   const call = async (body = {}, { remoteAddress = "127.0.0.1" } = {}) => {
     const res = {
       statusCode: 200,
@@ -21,7 +25,18 @@ function setup(opts = {}) {
     await handler({ body, ip: remoteAddress, socket: { remoteAddress } }, res);
     return res;
   };
-  return { call };
+  const callModels = async () => {
+    const res = {
+      statusCode: 200,
+      body: undefined,
+      status(code) { this.statusCode = code; return this; },
+      json(value) { this.body = value; return this; },
+      on() { return this; },
+    };
+    await modelsHandler({}, res);
+    return res;
+  };
+  return { call, callModels };
 }
 
 function sseChunk(model, content) {
@@ -115,4 +130,105 @@ test("POST /api/chat honours CHAT_MODEL and the rate limiter", async () => {
   const limited = await call({ message: "Hi" });
   assert.equal(limited.statusCode, 429);
   assert.match(limited.body.error, /Too many chat requests/);
+});
+
+test("GET /api/chat/models reports an empty list when unconfigured", async () => {
+  const { callModels } = setup({ env: {}, allow: () => true });
+  assert.deepEqual((await callModels()).body, { models: [], defaultId: null });
+});
+
+test("GET /api/chat/models reports ids and labels without ports", async () => {
+  const { callModels } = setup({
+    models: [
+      { id: "local-a", label: "Local A", port: 9001, model: "local-a" },
+      { id: "local-b", label: "Local B", port: 9002, model: "local-b" },
+    ],
+    env: {},
+    allow: () => true,
+  });
+  const res = await callModels();
+  assert.deepEqual(res.body, {
+    models: [
+      { id: "local-a", label: "Local A" },
+      { id: "local-b", label: "Local B" },
+    ],
+    defaultId: "local-a",
+  });
+  assert.doesNotMatch(JSON.stringify(res.body), /9001|9002/);
+});
+
+function capturingFetch(routes) {
+  const seen = [];
+  const fetchImpl = async (url, init = {}) => {
+    const entered = { url: String(url), headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
+    seen.push(entered);
+    return routes[new URL(url).pathname](init);
+  };
+  return { fetchImpl, seen };
+}
+
+test("POST /api/chat routes to the requested model's port and forwards its API key", async () => {
+  const { fetchImpl, seen } = capturingFetch({
+    "/v1/chat/completions": async () => ({
+      ok: true,
+      body: (async function* () { yield Buffer.from(sseChunk("local-b", "hello")); })(),
+    }),
+  });
+  const keyPorts = [];
+  const { call } = setup({
+    models: [
+      { id: "local-a", label: "Local A", port: 9001, model: "local-a" },
+      { id: "local-b", label: "Local B", port: 9002, model: "local-b" },
+    ],
+    env: {},
+    getApiKey: (port) => { keyPorts.push(port); return `key-${port}`; },
+    fetchImpl,
+    allow: () => true,
+  });
+  const res = await call({ message: "Hi", model: "local-b" });
+  assert.equal(res.statusCode, 200);
+  assert.equal(seen[0].url, "http://127.0.0.1:9002/v1/chat/completions");
+  assert.equal(seen[0].body.model, "local-b");
+  assert.deepEqual(keyPorts, [9002]);
+  assert.equal(seen[0].headers.Authorization, "Bearer key-9002");
+});
+
+test("POST /api/chat without a model uses the default entry", async () => {
+  const { fetchImpl, seen } = capturingFetch({
+    "/v1/chat/completions": async () => ({
+      ok: true,
+      body: (async function* () { yield Buffer.from(sseChunk("local-a", "ok")); })(),
+    }),
+  });
+  const { call } = setup({
+    models: [
+      { id: "local-a", label: "Local A", port: 9001, model: "local-a" },
+      { id: "local-b", label: "Local B", port: 9002, model: "local-b" },
+    ],
+    env: {},
+    fetchImpl,
+    allow: () => true,
+  });
+  const res = await call({ message: "Hi" });
+  assert.equal(res.statusCode, 200);
+  assert.equal(seen[0].url, "http://127.0.0.1:9001/v1/chat/completions");
+  assert.equal(seen[0].body.model, "local-a");
+});
+
+test("POST /api/chat rejects an unknown model without fetching", async () => {
+  let fetchCalled = false;
+  const fetchImpl = async () => { fetchCalled = true; throw new Error("unreachable"); };
+  const { call } = setup({
+    models: [
+      { id: "local-a", label: "Local A", port: 9001, model: "local-a" },
+      { id: "local-b", label: "Local B", port: 9002, model: "local-b" },
+    ],
+    env: {},
+    fetchImpl,
+    allow: () => true,
+  });
+  const res = await call({ message: "Hi", model: "not-a-real-model" });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /unknown model/);
+  assert.equal(fetchCalled, false);
 });

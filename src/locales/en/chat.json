@@ -3,6 +3,8 @@
   "description": "One message at a time to the local model on this Spark, to check it is responsive.",
   "placeholder": "Type a message (Enter to send, Shift+Enter for a new line)",
   "messageAria": "Message",
+  "model": "Model",
+  "modelAria": "Model",
   "send": "Send",
   "stop": "Stop",
   "you": "You: {{prompt}}",

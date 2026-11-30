@@ -626,9 +626,9 @@ app.post("/api/restart", (_req, res) => {
 
 registerChatRoutes(app, {
   port: LLM_PORT,
-  getApiKey: () => {
+  getApiKey: (port) => {
     const local = registry.sparks.find((s) => s.isLocal) ?? registry.sparks[0];
-    return resolveLlmApiKey(local, LLM_PORT);
+    return resolveLlmApiKey(local, port ?? LLM_PORT);
   },
   allow: (req) => allowChat(principalKey(req)),
 });

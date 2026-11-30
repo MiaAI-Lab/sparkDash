@@ -17,6 +17,8 @@ test("docker-compose.yml and docker-compose.image.yml forward the MODEL_PRICES_*
     assert.match(compose, /MODEL_PRICES_FETCH=\$\{MODEL_PRICES_FETCH:-0\}/, `${file}: MODEL_PRICES_FETCH passthrough`);
     assert.match(compose, /MODEL_PRICES_JSON_PATH=\$\{MODEL_PRICES_JSON_PATH:-\}/, `${file}: MODEL_PRICES_JSON_PATH passthrough`);
     assert.match(compose, /CHAT_MODEL=\$\{CHAT_MODEL:-\}/, `${file}: CHAT_MODEL passthrough`);
+    assert.match(compose, /CHAT_MODELS=\$\{CHAT_MODELS:-\}/, `${file}: CHAT_MODELS passthrough`);
+    assert.match(compose, /CHAT_MODELS_JSON_PATH=\$\{CHAT_MODELS_JSON_PATH:-\}/, `${file}: CHAT_MODELS_JSON_PATH passthrough`);
     // Canary: the files really are the deployment manifests with an environment block.
     assert.match(compose, /MAX_ACTIVE_BENCH_JOBS=/, `${file}: environment block present`);
   }
