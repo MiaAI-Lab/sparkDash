@@ -133,6 +133,8 @@ function staleSnapshot(data) {
 
 /** Hold the last measured link speed across a re-read this short with unchanged counters. */
 const NET_HOLD_MS = 5000;
+/** Below this gap the agent's ~1 s counter tick dominates the interval; hold instead of dividing. */
+const NET_MIN_DIFF_MS = 1000;
 
 function finiteTemperature(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -391,9 +393,11 @@ export class MacAgentCollector extends MacSystemCollector {
     const txBytes = iface.txBytes ?? 0;
     let rxSpeed;
     let txSpeed;
-    if (last && rxBytes === last.rxBytes && txBytes === last.txBytes && now - last.time < NET_HOLD_MS) {
-      // The same counters again (agent probe has not ticked yet): a 0 here would
-      // be a measurement of nothing. Keep the last speed and the older baseline.
+    const unchanged = last && rxBytes === last.rxBytes && txBytes === last.txBytes;
+    if (last && ((unchanged && now - last.time < NET_HOLD_MS) || now - last.time < NET_MIN_DIFF_MS)) {
+      // The same counters again (agent probe has not ticked yet), or a re-read
+      // so soon that one probe tick would read as a burst: keep the last speed
+      // and the older baseline rather than report 0 or a spike.
       rxSpeed = last.rxSpeed;
       txSpeed = last.txSpeed;
     } else {
