@@ -196,6 +196,62 @@ test("network: a failed forced read falls back to the served response as an hone
   assert.equal(second.primaryInterface, "en0");
 });
 
+test("network: identical counters on a quick re-read keep the last measured speed, not a fake 0", async () => {
+  let rx = 1_000_000;
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => {
+      const payload = structuredClone(snapshot);
+      payload.network.interfaces[0].rxBytes = rx;
+      payload.network.interfaces[0].txBytes = rx;
+      return { ok: true, json: async () => payload };
+    },
+  });
+  await collector.collectNetwork();
+  collector._agentCache = null;
+  collector._lastNet.time -= 2000;
+  rx += 1_000_000;
+  const measured = await collector.collectNetwork();
+  assert.ok(measured.interfaces[0].rxSpeed >= 450_000 && measured.interfaces[0].rxSpeed <= 550_000);
+
+  // The agent's counter probe has not ticked yet: same counters, forced read too.
+  collector._agentCache = null;
+  const held = await collector.collectNetwork();
+  assert.equal(held.interfaces[0].rxSpeed, measured.interfaces[0].rxSpeed, "held, not diffed into 0");
+
+  // Counters frozen for longer than the hold window really are an idle link.
+  collector._agentCache = null;
+  collector._lastNet.time -= 6000;
+  const idle = await collector.collectNetwork();
+  assert.equal(idle.interfaces[0].rxSpeed, 0);
+});
+
+test("a served-stale agent sample a few seconds old is still a reading, not an SSH fallback", async () => {
+  const execCalls = [];
+  let age = 3;
+  const { collector } = collectorWith("ok", {
+    execCalls,
+    fetchImpl: async () => {
+      const payload = {
+        ...structuredClone(snapshot),
+        sampleStale: true,
+        sampleAgeSeconds: age,
+        unavailable: [...(snapshot.unavailable || []), { metric: "agent.sample", reason: "last sample is stale" }],
+      };
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const storage = await collector.collectStorage();
+  assert.ok(storage.length > 0, "agent disks are served");
+  const cpu = await collector.collectCpu();
+  assert.equal(execCalls.length, 0, "no SSH fallback for a sample inside the age limit");
+  assert.ok(!(cpu.unavailable || []).some((row) => row.metric === "agent.sample"));
+
+  age = 60;
+  collector._agentCache = null;
+  await collector.collectStorage();
+  assert.ok(execCalls.length > 0, "a minute-old sample is a failed read and falls back");
+});
+
 test("runtimes: names, ports, models, and the unknown-listener row", async () => {
   const { collector } = collectorWith("ok");
   const result = await collector.collectRuntimes();

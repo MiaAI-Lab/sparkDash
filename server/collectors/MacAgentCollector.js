@@ -116,9 +116,23 @@ export function isUnavailable(unavailable, metric) {
   return Array.isArray(unavailable) && unavailable.some((row) => row?.metric === metric);
 }
 
+/**
+ * Oldest agent sample still served as a reading. The agent flags a sample
+ * `sampleStale` once it outlives its 2 s TTL, and a rebuild takes 2–5 s, so
+ * serve-stale is its normal state between builds; treating that flag as a
+ * failure sent every other poll to the SSH fallback, which on an agent-only
+ * Mac fails and blanks storage and network.
+ */
+export const MAX_AGENT_SAMPLE_AGE_S = 15;
+
 function staleSnapshot(data) {
-  return data?.sampleStale === true || (Number.isFinite(data?.sampleAgeSeconds) && data.sampleAgeSeconds > 30) || isUnavailable(data?.unavailable, "agent.sample");
+  const age = data?.sampleAgeSeconds;
+  if (Number.isFinite(age)) return age > MAX_AGENT_SAMPLE_AGE_S;
+  return data?.sampleStale === true || isUnavailable(data?.unavailable, "agent.sample");
 }
+
+/** Hold the last measured link speed across a re-read this short with unchanged counters. */
+const NET_HOLD_MS = 5000;
 
 function finiteTemperature(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -219,7 +233,10 @@ export class MacAgentCollector extends MacSystemCollector {
   }
 
   _agentEntries(snapshot) {
-    const entries = Array.isArray(snapshot?.unavailable) ? [...snapshot.unavailable] : [];
+    // A served-stale sample within the age limit is still a reading (see staleSnapshot).
+    const entries = Array.isArray(snapshot?.unavailable)
+      ? snapshot.unavailable.filter((row) => row?.metric !== "agent.sample")
+      : [];
     const present = {
       "cpu.temperature": finiteTemperature(snapshot?.cpu?.temperature),
       "gpu.temperature": finiteTemperature(snapshot?.gpu?.temperature),
@@ -370,10 +387,21 @@ export class MacAgentCollector extends MacSystemCollector {
     const iface = network.interfaces[0];
     const now = Date.now();
     const last = this._lastNet && this._lastNet.name === iface.name ? this._lastNet : null;
-    const dtSec = last ? (now - last.time) / 1000 : 0;
-    const rxSpeed = dtSec > 0 ? Math.max(0, ((iface.rxBytes ?? 0) - last.rxBytes) / dtSec) : 0;
-    const txSpeed = dtSec > 0 ? Math.max(0, ((iface.txBytes ?? 0) - last.txBytes) / dtSec) : 0;
-    this._lastNet = { name: iface.name, rxBytes: iface.rxBytes ?? 0, txBytes: iface.txBytes ?? 0, time: now };
+    const rxBytes = iface.rxBytes ?? 0;
+    const txBytes = iface.txBytes ?? 0;
+    let rxSpeed;
+    let txSpeed;
+    if (last && rxBytes === last.rxBytes && txBytes === last.txBytes && now - last.time < NET_HOLD_MS) {
+      // The same counters again (agent probe has not ticked yet): a 0 here would
+      // be a measurement of nothing. Keep the last speed and the older baseline.
+      rxSpeed = last.rxSpeed;
+      txSpeed = last.txSpeed;
+    } else {
+      const dtSec = last ? (now - last.time) / 1000 : 0;
+      rxSpeed = dtSec > 0 ? Math.max(0, (rxBytes - last.rxBytes) / dtSec) : 0;
+      txSpeed = dtSec > 0 ? Math.max(0, (txBytes - last.txBytes) / dtSec) : 0;
+      this._lastNet = { name: iface.name, rxBytes, txBytes, time: now, rxSpeed, txSpeed };
+    }
     const interfaces = this._tagDisabledInterfaces([
       {
         name: iface.name,
