@@ -2962,6 +2962,10 @@ export class LlmProbe {
     let waiting = m("requests_waiting");
     if (!Number.isFinite(waiting) || waiting < 0) waiting = m("num_requests_waiting");
     if (Number.isFinite(waiting) && waiting >= 0) this.requestsWaiting = Math.round(waiting);
+    // Inkling and other /health-bare TensorFold builds expose capacity as
+    // `tensorfold:lanes` on /metrics, not as streams.max / max_batch_size on /health.
+    const lanes = m("lanes");
+    if (Number.isFinite(lanes) && lanes > 0) this.slotsTotal = Math.round(lanes);
 
     if (!queueOnly) {
       // TensorFold exposes Prometheus histograms under the same names as its
