@@ -8,7 +8,9 @@ import { buildToolEvalArgs, splitExtraArgs, validateBaseUrl } from "../argv.js";
 import { ARG_SPEC, publicSpec, specByName } from "../spec.js";
 import { ToolEvalManager, reduceProgress, emptyProgress, summarizeResult } from "../ToolEvalManager.js";
 import { ToolEvalStore, isValidRunId, newRunId } from "../ToolEvalStore.js";
-import { buildRunProgram, installCommandLine, secretsPayload } from "../commands.js";
+import { buildRunProgram, buildStatusProgram, buildInstallProgram, encodeToolEvalProgram, installCommandLine, secretsPayload } from "../commands.js";
+import { toolEvalSpawn } from "../spawn.js";
+import { defaultSpawn } from "../../llmlaunch/LauncherManager.js";
 import { installFakeTool } from "./fakeTool.js";
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -471,4 +473,95 @@ test("stale pid: an existing exit file means the run is not alive, and the wrapp
   assert.equal(check.state, "finished");
   const stop = await mgr.stopRun(spark, id);
   assert.match(stop.output, /not running/);
+});
+
+
+// ---- Windows vs Linux Tool Eval encoding and spawn ----
+
+function decodeLinuxWrap(cmd) {
+  const m = /printf %s '([A-Za-z0-9+/=]+)'/.exec(cmd);
+  assert.ok(m, `expected Linux wrap in: ${cmd.slice(0, 160)}`);
+  return Buffer.from(m[1], "base64").toString("utf8");
+}
+
+function decodeEncodedCommand(cmd) {
+  const m = / -EncodedCommand\s+(\S+)/.exec(cmd);
+  assert.ok(m, `expected EncodedCommand in: ${cmd.slice(0, 160)}`);
+  return Buffer.from(m[1], "base64").toString("utf16le");
+}
+
+function decodeWindowsBody(cmd) {
+  const ps = decodeEncodedCommand(cmd);
+  const m = /\$b64 = '([A-Za-z0-9+/=]+)'/.exec(ps);
+  assert.ok(m, `expected $b64 in PowerShell script: ${ps.slice(0, 200)}`);
+  return Buffer.from(m[1], "base64").toString("utf8");
+}
+
+test("Tool Eval Linux wrap is unchanged; Windows uses a PowerShell-encoded temp-file runner", () => {
+  const linux = buildStatusProgram();
+  const linuxExplicit = buildStatusProgram({ platform: "linux" });
+  assert.equal(linux, linuxExplicit);
+  assert.match(linux, /^bash -c "\$\(printf %s '/);
+  assert.ok(!linux.includes("EncodedCommand"));
+  const linuxBody = decodeLinuxWrap(linux);
+  assert.match(linuxBody, /command -v uv/);
+  assert.match(linuxBody, /echo "UV=/);
+
+  const win = buildStatusProgram({ platform: "windows" });
+  assert.match(win, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand /);
+  assert.ok(!win.includes('bash -c "$(printf'));
+  const ps = decodeEncodedCommand(win);
+  assert.match(ps, /FromBase64String/);
+  assert.match(ps, /& \$bash \$path/);
+  assert.ok(!ps.includes("bash -s"));
+  assert.equal(decodeWindowsBody(win), linuxBody);
+
+  const installLinux = buildInstallProgram({ upgrade: false, nonce: "n1" });
+  const installWin = buildInstallProgram({ upgrade: false, nonce: "n1", platform: "windows" });
+  assert.equal(decodeWindowsBody(installWin), decodeLinuxWrap(installLinux));
+  assert.match(decodeLinuxWrap(installLinux), /uv tool install --force/);
+
+  const runLinux = buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: Buffer.from("--short\0").toString("base64"), displayLine: "tool-eval-bench --short" });
+  const runWin = buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: Buffer.from("--short\0").toString("base64"), displayLine: "tool-eval-bench --short", platform: "windows" });
+  assert.equal(decodeWindowsBody(runWin), decodeLinuxWrap(runLinux));
+  assert.equal(encodeToolEvalProgram("echo ok", "linux"), encodeToolEvalProgram("echo ok"));
+  assert.match(encodeToolEvalProgram("echo ok"), /^bash -c /);
+  assert.match(encodeToolEvalProgram("echo ok", "Windows"), /EncodedCommand/);
+});
+
+test("defaultSpawn still refuses Windows LLM launchers; toolEvalSpawn does not use that throw", () => {
+  const winSpark = { id: "surface-ultra", platform: "windows", isLocal: false };
+  assert.throws(() => defaultSpawn(winSpark, "true"), /LLM launcher is not supported on Windows units \(surface-ultra\)/);
+  // Missing SSH config throws from the SSH transport, not the LLM-launcher guard.
+  assert.throws(() => toolEvalSpawn(winSpark, "true"), /SSH config missing for surface-ultra/);
+});
+
+test("Tool Eval Manager default spawn is toolEvalSpawn, and status encodes Windows programs", async () => {
+  const home = tmp("te-win-");
+  const store = new ToolEvalStore({ file: path.join(home, "runs.json"), resultsDir: path.join(home, "results") });
+  const defaults = new ToolEvalManager({ store });
+  assert.equal(defaults.spawnProcess, toolEvalSpawn);
+
+  let seenCmd = null;
+  const mgr = new ToolEvalManager({
+    store,
+    spawnProcess: (_spark, cmd, opts = {}) => {
+      seenCmd = cmd;
+      return spawn("bash", ["-c", "printf 'BIN=\\nUV=/c/Users/sparkdash/.local/bin/uv\\nPYTHON=\\nWORKDIR=/c/Users/sparkdash/.local/share/sparkdash/tool-eval\\n'"], {
+        stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"],
+      });
+    },
+  });
+  const st = await mgr.status({ id: "surface-ultra", platform: "windows", name: "Surface-ULTRA" });
+  assert.match(seenCmd, /EncodedCommand/);
+  assert.ok(!seenCmd.includes('bash -c "$(printf'));
+  assert.equal(st.reachable, true);
+  assert.equal(st.installed, false);
+  assert.equal(st.uv, "/c/Users/sparkdash/.local/bin/uv");
+
+  seenCmd = null;
+  const linux = await mgr.status({ id: "s-linux", platform: "linux", name: "Linux Spark" });
+  assert.match(seenCmd, /^bash -c "\$\(printf %s '/);
+  assert.ok(!seenCmd.includes("EncodedCommand"));
+  assert.equal(linux.uv, "/c/Users/sparkdash/.local/bin/uv");
 });
