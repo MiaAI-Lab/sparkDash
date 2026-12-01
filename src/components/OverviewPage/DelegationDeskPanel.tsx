@@ -10,24 +10,32 @@ import type {
   DelegationDeskStatus,
   DeskClaim,
   DeskHost,
+  DeskOutcomeRow,
+  DeskOutcomes,
   DeskOverride,
   DeskQuotaWindow,
   DeskRoute,
+  DeskTrialArm,
+  DeskTrialSummary,
 } from "../../api/types";
 import { ChevronDownIcon, ExternalLinkIcon, MinusIcon, PlusIcon } from "../ui/icons";
 import {
   OVERRIDE_HOURS,
   QUOTA_CUTOFF,
+  TRIAL_MIN_PER_ARM,
   ago,
   allowanceModels,
   allowances,
   cloudHeading,
   cloudVerdict,
+  formatDaysLeft,
+  formatRounds,
   isLocal,
   localCapacity,
   localHeading,
   localReading,
   otherModels,
+  outcomeWindowLabel,
   plural,
   prIsOpen,
   quietSources,
@@ -38,6 +46,8 @@ import {
   safePrUrl,
   slotVerdict,
   timeLeft,
+  trialVerdictReason,
+  trialVerdictTone,
   windowName,
   withOverride,
   type Allowance,
@@ -378,6 +388,170 @@ function ActivityRow({ activity, nowSec }: { activity: RouteActivity; nowSec: nu
         {!use.running && use.last_seen != null ? ` · last ${since(nowSec - use.last_seen)}` : ""}
       </span>
     </div>
+  );
+}
+
+function TrialArmCard({ name, arm }: { name: string; arm: DeskTrialArm }) {
+  const thin = arm.tasks < TRIAL_MIN_PER_ARM;
+  return (
+    <div className="dd-trial__arm">
+      <div className="dd-name">
+        <b>{name}</b>
+        {thin ? <span className="dd-verdict dd-verdict--muted">too few to judge</span> : null}
+      </div>
+      <div className="dd-row">
+        <span className="dd-k">Passes</span>
+        <span className="dd-v dd-num">{arm.passes} / {arm.tasks}</span>
+      </div>
+      <div className="dd-row">
+        <span className="dd-k">Median rework</span>
+        <span className="dd-v dd-num">
+          {arm.median_rework_rounds != null
+            ? `${formatRounds(arm.median_rework_rounds)} ${plural(arm.median_rework_rounds, "round")}`
+            : <span className="dd-unknown">—</span>}
+        </span>
+      </div>
+      {arm.pending > 0 ? (
+        <div className="dd-row">
+          <span className="dd-k">Pending</span>
+          <span className="dd-v dd-num">{arm.pending}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TrialBlock({ trial }: { trial: DeskTrialSummary }) {
+  if (trial.state === "none") {
+    return (
+      <div className="dd-trial dd-trial--none">
+        <span className="dd-sub">c8 trial: not running</span>
+      </div>
+    );
+  }
+  if (trial.state === "frozen" && trial.verdict) {
+    const verdict = trial.verdict;
+    const prHref = verdict.result === "as good" ? safePrUrl(trial.pr?.url) : null;
+    return (
+      <div className="dd-trial">
+        <div className="dd-trial__head">
+          <div className="dd-trial__left">
+            <span className="dd-trial__title">c8 trial</span>
+            <span className={`tag tag--${trialVerdictTone(verdict.result)}`}>{verdict.result}</span>
+          </div>
+          <span className="dd-sub">Frozen</span>
+        </div>
+        <p className="dd-trial__reason dd-num">{trialVerdictReason(verdict)}</p>
+        {prHref && trial.pr ? (
+          <div className="dd-acts">
+            <a className="dd-link" href={prHref} target="_blank" rel="noopener noreferrer">
+              View roster PR #{trial.pr.number} <ExternalLinkIcon />
+            </a>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  const [tagClass, tagLabel] = trial.state === "scoring"
+    ? ["tag tag--info", "Scoring"]
+    : trial.state === "stopped"
+      ? ["tag", "Stopped"]
+      : ["tag tag--acc", "Running"];
+  const rightMeta = trial.state === "stopped" ? "Ended early" : formatDaysLeft(trial.days_left);
+  const footnotes = [
+    trial.deepseek_skips > 0 ? `${trial.deepseek_skips} DeepSeek ${plural(trial.deepseek_skips, "skip")}` : null,
+    trial.exempt_or_explicit_c8 > 0 ? `${trial.exempt_or_explicit_c8} exempt/explicit c8` : null,
+  ].filter(Boolean);
+  return (
+    <div className="dd-trial">
+      <div className="dd-trial__head">
+        <div className="dd-trial__left">
+          <span className="dd-trial__title">c8 trial</span>
+          <span className={tagClass}>{tagLabel}</span>
+        </div>
+        <span className="dd-sub dd-num">{rightMeta}</span>
+      </div>
+      <div className="dd-trial__arms">
+        <TrialArmCard name="DeepSeek" arm={trial.deepseek} />
+        <TrialArmCard name="Ladder" arm={trial.ladder} />
+      </div>
+      {footnotes.length ? <span className="dd-sub dd-num">{footnotes.join(" · ")}</span> : null}
+    </div>
+  );
+}
+
+function OutcomesTable({ rows }: { rows: DeskOutcomeRow[] }) {
+  if (!rows.length) {
+    return <p className="dd-sub">No delegations recorded in this window.</p>;
+  }
+  return (
+    <div className="dd-table-wrap">
+      <table className="dd-outcomes-table">
+        <thead>
+          <tr>
+            <th scope="col">Route</th>
+            <th scope="col">Row</th>
+            <th scope="col" className="dd-num">Count</th>
+            <th scope="col" className="dd-num">Passed</th>
+            <th scope="col" className="dd-num">Median rework</th>
+            <th scope="col" className="dd-num">Pending</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.route}:${r.row}`}>
+              <td className="dd-trunc" title={r.route}>{r.route}</td>
+              <td><span className="dd-of">{r.row}</span></td>
+              <td className="dd-num">{r.count}</td>
+              <td className="dd-num">
+                {r.scored > 0 ? (
+                  <>
+                    {r.passes} / {r.scored}
+                    {r.pass_rate != null ? <span className="dd-of"> ({Math.round(r.pass_rate * 100)}%)</span> : null}
+                  </>
+                ) : (
+                  <span className="dd-unknown">No scored work yet</span>
+                )}
+              </td>
+              <td className="dd-num">
+                {r.median_rework_rounds != null ? (
+                  <>
+                    {formatRounds(r.median_rework_rounds)}
+                    {r.unknown_rounds > 0 ? (
+                      <span className="dd-of" title={`${r.unknown_rounds} with unknown rounds`}> (+{r.unknown_rounds}?)</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="dd-unknown">—</span>
+                )}
+              </td>
+              <td className="dd-num">{r.pending > 0 ? r.pending : <span className="dd-of">0</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Delegation outcomes and c8 trial summary. Hidden when the desk omits `outcomes`. */
+function OutcomesSection({ outcomes }: { outcomes: DeskOutcomes | null | undefined }) {
+  if (!outcomes) return null;
+  const win = outcomeWindowLabel(outcomes.window_seconds);
+  const totalCount = outcomes.totals?.count ?? 0;
+  const meta = [
+    win ? `${win} window` : null,
+    totalCount > 0 ? `${totalCount} ${plural(totalCount, "delegation")}` : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <section className="dd-sec" aria-label="Delegation outcomes">
+      <div className="dd-sec__head">
+        <h3>Outcomes</h3>
+        {meta ? <span className="dd-sec__meta dd-num">{meta}</span> : null}
+      </div>
+      <TrialBlock trial={outcomes.trial} />
+      <OutcomesTable rows={outcomes.by_route ?? []} />
+    </section>
   );
 }
 
@@ -877,6 +1051,7 @@ export function DelegationDeskPanel({ unitNames = {} }: { unitNames?: Record<str
         </section>
       ) : null}
       <OtherModels data={data} others={leftover} nowSec={nowSec} />
+      <OutcomesSection outcomes={data.outcomes} />
       <div className="dd-legend" aria-hidden="true">
         <span><i />Held delegate slot</span>
         <span><i className="is-paused" />Paused</span>

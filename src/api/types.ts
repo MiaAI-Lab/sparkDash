@@ -1316,6 +1316,80 @@ export interface DeskWaiting {
   skipped?: string[];
 }
 
+export interface DeskOutcomeBucket {
+  count: number;
+  scored: number;
+  passes: number;
+  rework: number;
+  failed: number;
+  pass_rate: number | null;
+  median_rework_rounds: number | null;
+  unknown_rounds: number;
+  pending: number;
+  void: number;
+  unscored: number;
+  unobservable: number;
+  unreachable: number;
+  fallback: number;
+  stale: number;
+}
+
+export interface DeskOutcomeRow extends DeskOutcomeBucket {
+  route: string;
+  row: string;
+}
+
+export interface DeskTrialArmRoute {
+  tasks: number;
+  passes: number;
+}
+
+export interface DeskTrialArm {
+  tasks: number;
+  passes: number;
+  rework: number;
+  failed: number;
+  pending: number;
+  pass_rate: number | null;
+  median_rework_rounds: number | null;
+  /** Per-route split populated on the DeepSeek arm. */
+  by_route?: Record<string, DeskTrialArmRoute>;
+}
+
+export type DeskTrialVerdictResult = "as good" | "worse" | "inconclusive";
+
+export interface DeskTrialVerdict {
+  result: DeskTrialVerdictResult;
+  frozen_at: number;
+  deepseek: DeskTrialArm;
+  ladder: DeskTrialArm;
+}
+
+export type DeskTrialSummary =
+  | { state: "none" }
+  | {
+      state: "running" | "scoring" | "stopped" | "frozen";
+      started_at: number;
+      alternation_ends_at: number;
+      ends_at: number;
+      stopped_at: number | null;
+      days_left: number;
+      deepseek: DeskTrialArm;
+      ladder: DeskTrialArm;
+      deepseek_skips: number;
+      exempt_or_explicit_c8: number;
+      verdict: DeskTrialVerdict | null;
+      pr: DeskPullRequest | null;
+    };
+
+export interface DeskOutcomes {
+  window_seconds: number;
+  generated_at: number;
+  totals: DeskOutcomeBucket;
+  by_route: DeskOutcomeRow[];
+  trial: DeskTrialSummary;
+}
+
 export interface DelegationDeskStatus {
   version: string | null;
   routes: DeskRoute[];
@@ -1325,6 +1399,8 @@ export interface DelegationDeskStatus {
   overrides?: Record<string, DeskOverride>;
   /** Per-model use across the hub and every host. Display only; an older desk omits it. */
   model_activity?: DeskModelActivity | null;
+  /** Aggregated delegation outcomes and c8 trial summary. An older desk omits it. */
+  outcomes?: DeskOutcomes | null;
   /** The server holds the desk's admin token, so budgets can be changed. */
   canEdit: boolean;
 }

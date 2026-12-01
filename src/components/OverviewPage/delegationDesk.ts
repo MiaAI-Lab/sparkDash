@@ -6,12 +6,17 @@ import type {
   DeskQuotaWindow,
   DeskRoute,
   DeskSignal,
+  DeskTrialArm,
+  DeskTrialVerdict,
+  DeskTrialVerdictResult,
 } from "../../api/types";
 
 /** How long a budget override lasts at the desk before it expires. */
 export const OVERRIDE_HOURS = 4;
 /** The desk treats a cloud route as full below this percent left on any window. */
 export const QUOTA_CUTOFF = 10;
+/** Minimum tasks per arm before a c8 trial arm is large enough to judge. */
+export const TRIAL_MIN_PER_ARM = 5;
 
 export const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 
@@ -399,4 +404,56 @@ export function quietSources(activity: DeskModelActivity | null | undefined): st
 /** Off-route models drawing on one provider's allowance; the rest go to Other models. */
 export function allowanceModels(provider: string, others: OtherModel[]): OtherModel[] {
   return SHARED_ALLOWANCE.has(provider) ? others.filter((o) => o.provider === provider) : [];
+}
+
+/** Compact label for the outcomes aggregation window, e.g. "14 d" or "24 h". */
+export function outcomeWindowLabel(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  if (seconds % 86_400 === 0) return `${seconds / 86_400} d`;
+  if (seconds % 3_600 === 0) return `${seconds / 3_600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} m`;
+  return `${Math.round(seconds)} s`;
+}
+
+/** Format a median rework rounds value without trailing ".0", or "—" when unavailable. */
+export function formatRounds(rounds: number | null | undefined): string {
+  const n = finite(rounds);
+  if (n == null) return "—";
+  return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(1)));
+}
+
+/** Format remaining trial days, e.g. "6.5 days left", "1 day left", "0 days left". */
+export function formatDaysLeft(days: number): string {
+  const clamped = Math.max(0, Number.isFinite(days) ? days : 0);
+  const rounded = Number(clamped.toFixed(1));
+  return `${rounded} ${plural(rounded, "day")} left`;
+}
+
+/** Tag modifier for a frozen trial verdict. */
+export function trialVerdictTone(result: DeskTrialVerdictResult): "good" | "bad" | "warn" {
+  if (result === "as good") return "good";
+  if (result === "worse") return "bad";
+  return "warn";
+}
+
+function armSummary(name: string, arm: DeskTrialArm, includeMedian: boolean): string {
+  const base = `${name} ${arm.passes}/${arm.tasks} ${plural(arm.passes, "pass", "passes")}`;
+  if (!includeMedian || arm.median_rework_rounds == null) return base;
+  const med = formatRounds(arm.median_rework_rounds);
+  return `${base} (median ${med} ${plural(arm.median_rework_rounds, "round")})`;
+}
+
+/** One-line reason derived from a frozen trial verdict's arm counts. */
+export function trialVerdictReason(verdict: DeskTrialVerdict): string {
+  const { deepseek: ds, ladder: lad, result } = verdict;
+  if (result === "inconclusive") {
+    return `${armSummary("DeepSeek", ds, false)} vs ${armSummary("Ladder", lad, false)} — fewer than ${TRIAL_MIN_PER_ARM} tasks in an arm.`;
+  }
+  if (result === "as good") {
+    return `${armSummary("DeepSeek", ds, true)} matched or beat ${armSummary("Ladder", lad, true)}.`;
+  }
+  const dsRate = ds.pass_rate ?? 0;
+  const ladRate = lad.pass_rate ?? 0;
+  const why = dsRate < ladRate ? "lower pass rate" : "higher rework rounds";
+  return `${armSummary("DeepSeek", ds, true)} vs ${armSummary("Ladder", lad, true)} — ${why}; c8 stays on the ladder.`;
 }
