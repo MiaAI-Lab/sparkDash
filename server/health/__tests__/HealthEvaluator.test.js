@@ -354,3 +354,27 @@ test("thermal: unusable thresholds fall back to 85/90", () => {
     assert.equal(h.evaluate({ gpu: { temperature: 90 } })[0].severity, "critical");
   }
 });
+
+test("roce: packet loss and receiver pressure are separate findings with separate streaks", () => {
+  const h = new HealthEvaluator();
+  const dev = (o) => ({
+    name: "r", netdev: "enp1", state: "ACTIVE", active: true, everActive: true, deltas: {}, ethDeltas: null,
+    loss: { rising: [], streak: 0, ethStreak: null },
+    pressure: { rising: [], streak: 0, ethStreak: null },
+    ...o,
+  });
+  const evaluate = (o) => h.evaluate({ roce: { devices: [dev(o)] } });
+  assert.deepEqual(ids(evaluate({})), []);
+  assert.deepEqual(ids(evaluate({ pressure: { rising: ["rnr_nak_retry_err"], streak: 3, ethStreak: 0 } })), ["roce-pressure"]);
+  assert.deepEqual(ids(evaluate({ pressure: { rising: ["rx_out_of_buffer"], streak: 0, ethStreak: 2 } })), ["roce-pressure"]);
+  assert.deepEqual(ids(evaluate({ loss: { rising: ["rx_crc_errors_phy"], streak: 0, ethStreak: 2 } })), ["roce-loss"]);
+  const both = evaluate({
+    loss: { rising: ["local_ack_timeout_err"], streak: 3, ethStreak: 0 },
+    pressure: { rising: ["out_of_buffer"], streak: 3, ethStreak: 0 },
+  });
+  assert.deepEqual(ids(both), ["roce-loss", "roce-pressure"]);
+  assert.match(both[0].detail, /local_ack_timeout_err/);
+  assert.doesNotMatch(both[0].detail, /out_of_buffer/);
+  assert.match(both[1].detail, /out_of_buffer/);
+  assert.doesNotMatch(both[1].detail, /local_ack_timeout_err/);
+});

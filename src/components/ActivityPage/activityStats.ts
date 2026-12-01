@@ -85,6 +85,7 @@ const KNOWN_LABELS: Record<string, string> = {
   "health.link-speed": "Slow link",
   "health.roce-link": "RoCE link down",
   "health.roce-loss": "RoCE packet loss",
+  "health.roce-pressure": "RoCE receiver pressure",
   "health.cleared": "Health OK",
   "alert.notify.sent": "Notification sent",
   "alert.notify.failed": "Notification failed",

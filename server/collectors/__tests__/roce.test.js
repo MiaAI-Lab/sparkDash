@@ -98,8 +98,11 @@ test("RoceSampler computes rates and counter deltas from consecutive samples", a
   assert.equal(Math.round(d.rxBps), 1_000_000);
   assert.equal(Math.round(d.rdmaRxBps), 4_000_000); // 5,000,000 words × 4 bytes over 5 s
   assert.equal(d.deltas.out_of_buffer, 4);
-  assert.deepEqual(d.loss.rising, ["out_of_buffer"]);
-  assert.equal(d.loss.streak, 1);
+  // out_of_buffer is receiver pressure (the peer retries after an RNR NAK), not packet loss.
+  assert.deepEqual(d.pressure.rising, ["out_of_buffer"]);
+  assert.equal(d.pressure.streak, 1);
+  assert.deepEqual(d.loss.rising, []);
+  assert.equal(d.loss.streak, 0);
 });
 
 test("an RDMA counter that goes backwards is a reset, not a negative rate", async () => {
@@ -172,13 +175,52 @@ test("health: a link that was up and went down is critical; an uncabled port is 
   assert.match(f.detail, /enp1: DOWN/);
 });
 
-test("health: loss only after several samples in a row", () => {
+test("health: loss only after several samples in a row, named by the counter that rose", () => {
   const ev = new HealthEvaluator();
-  const dev = (streak) => ({ name: "r", netdev: "enp1", state: "ACTIVE", active: true, everActive: true, loss: { rising: ["out_of_buffer"], streak } });
+  const dev = (streak) => ({
+    name: "r", netdev: "enp1", state: "ACTIVE", active: true, everActive: true,
+    deltas: { packet_seq_err: 10 }, ethDeltas: null,
+    loss: { rising: ["packet_seq_err"], streak, ethStreak: 0 },
+    pressure: { rising: [], streak: 0, ethStreak: 0 },
+  });
   assert.equal(ev.evaluate({ roce: { devices: [dev(2)] } }).some((f) => f.id === "roce-loss"), false);
   const f = ev.evaluate({ roce: { devices: [dev(3)] } }).find((x) => x.id === "roce-loss");
   assert.equal(f.severity, "warn");
-  assert.match(f.detail, /out_of_buffer/);
+  assert.match(f.detail, /enp1: packet_seq_err \+10 \(/);
+});
+
+test("health: receiver pressure is its own finding on the same streaks, and never roce-loss", () => {
+  const ev = new HealthEvaluator();
+  const dev = (pressure) => ({
+    name: "r", netdev: "enp1", state: "ACTIVE", active: true, everActive: true,
+    deltas: { out_of_buffer: 4 }, ethDeltas: { rx_out_of_buffer: 52 },
+    loss: { rising: [], streak: 0, ethStreak: 0 },
+    pressure,
+  });
+  const ids = (devices) => ev.evaluate({ roce: { devices } }).map((f) => f.id);
+  assert.deepEqual(ids([dev({ rising: ["out_of_buffer"], streak: 2, ethStreak: 0 })]), []);
+  assert.deepEqual(ids([dev({ rising: ["rx_out_of_buffer"], streak: 0, ethStreak: 1 })]), []);
+  const rdma = ev.evaluate({ roce: { devices: [dev({ rising: ["out_of_buffer"], streak: 3, ethStreak: 0 })] } });
+  assert.deepEqual(rdma.map((f) => f.id), ["roce-pressure"]);
+  assert.equal(rdma[0].severity, "warn");
+  assert.match(rdma[0].detail, /enp1: out_of_buffer \+4 \(/);
+  assert.match(rdma[0].detail, /RNR NAK/);
+  assert.doesNotMatch(rdma[0].detail, /recovered|TCP/);
+  // A transfer that gave up is req_rnr_retries_exceeded, which belongs to the loss finding.
+  assert.match(rdma[0].hint, /req_rnr_retries_exceeded/);
+  assert.match(rdma[0].hint, /receiving process.*receive-queue depth/);
+  assert.doesNotMatch(rdma[0].hint, /ethtool|MTU|receive-ring/);
+  const eth = ev.evaluate({ roce: { devices: [dev({ rising: ["rx_out_of_buffer"], streak: 0, ethStreak: 2 })] } });
+  assert.deepEqual(eth.map((f) => f.id), ["roce-pressure"]);
+  assert.match(eth[0].detail, /enp1: rx_out_of_buffer \+52 since the last successful counter read \(/);
+  assert.match(eth[0].detail, /not RDMA/);
+  assert.match(eth[0].detail, /frames were dropped/);
+  assert.match(eth[0].hint, /softnet drops, IRQ placement.*retransmits/);
+  assert.match(eth[0].hint, /maintenance window/);
+  assert.doesNotMatch(eth[0].hint, /ethtool -G/);
+  assert.doesNotMatch(eth[0].detail, /port discards|TCP/);
+  // Nothing known about the slow counters yet: no finding either way.
+  assert.deepEqual(ids([dev({ rising: [], streak: 0, ethStreak: null })]), []);
 });
 
 test("one dropped frame at the port is not a finding: the discard flag lasts one slow sample, not 30 s of fast ones", async () => {
@@ -214,9 +256,147 @@ test("port discards rising on two slow samples in a row do raise roce-loss", asy
     state.slow = SLOW.replace(/(ETH\|enp1s0f0np0\n(?:.*\n)*?\s+rx_discards_phy:\s+)0/, `$1${i * 10}`);
     last = await sampler.sample();
   }
-  assert.equal(last.devices.find((x) => x.netdev === "enp1s0f0np0").loss.ethStreak, 2);
+  const dev = last.devices.find((x) => x.netdev === "enp1s0f0np0");
+  assert.equal(dev.loss.ethStreak, 2);
+  assert.deepEqual(dev.loss.rising, ["rx_discards_phy"]);
+  assert.equal(dev.ethDeltas.rx_discards_phy, 10);
   const f = new HealthEvaluator().evaluate({ roce: last }).find((x) => x.id === "roce-loss");
-  assert.match(f.detail, /port discards/);
+  assert.match(f.detail, /enp1s0f0np0: rx_discards_phy \+10 since the last successful counter read \(/);
+  assert.doesNotMatch(f.detail, /port discards/);
+});
+
+/** The SLOW fixture with one ethtool counter of one interface set to `value`. */
+const withEth = (slow, netdev, key, value) => {
+  const i = slow.indexOf(`ETH|${netdev}\n`);
+  return slow.slice(0, i) + slow.slice(i).replace(new RegExp(`( +${key}: )\\d+`), `$1${value}`);
+};
+/** The SLOW fixture with one ethtool counter of one interface missing (ethtool answered without it). */
+const withoutEth = (slow, netdev, key) => {
+  const i = slow.indexOf(`ETH|${netdev}\n`);
+  return slow.slice(0, i) + slow.slice(i).replace(new RegExp(` +${key}: \\d+\\n`), "");
+};
+
+test("rx_out_of_buffer rising on the netdev is receiver pressure, never roce-loss (replay of the live spark-1 counter)", async () => {
+  const state = { fast: FAST, slow: withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", 35_209) };
+  let t = 1_000_000;
+  const sampler = new RoceSampler({ run: fakeRun(state), now: () => t });
+  await sampler.sample(); // baseline: 35209, as read on spark-1
+  const ev = new HealthEvaluator();
+  const seen = [];
+  let last;
+  for (const value of [35_260, 35_300]) {
+    t += 30_000;
+    state.slow = withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", value);
+    last = await sampler.sample();
+    const d = last.devices.find((x) => x.netdev === "enp1s0f1np1");
+    seen.push({ loss: d.loss.ethStreak, pressure: d.pressure.ethStreak, delta: d.ethDeltas.rx_out_of_buffer, ids: ev.evaluate({ roce: last }).map((f) => f.id) });
+  }
+  assert.deepEqual(seen, [
+    { loss: 0, pressure: 1, delta: 51, ids: [] },
+    { loss: 0, pressure: 2, delta: 40, ids: ["roce-pressure"] },
+  ]);
+  const d = last.devices.find((x) => x.netdev === "enp1s0f1np1");
+  assert.deepEqual(d.loss.rising, []);
+  assert.deepEqual(d.pressure.rising, ["rx_out_of_buffer"]);
+  const f = ev.evaluate({ roce: last }).find((x) => x.id === "roce-pressure");
+  assert.match(f.detail, /enp1s0f1np1: rx_out_of_buffer \+40 since the last successful counter read \(/);
+  assert.doesNotMatch(f.detail, /port discards/);
+  // The other port saw nothing, and says so with a known zero.
+  const quiet = last.devices.find((x) => x.netdev === "enp1s0f0np0");
+  assert.equal(quiet.pressure.ethStreak, 0);
+  assert.equal(quiet.ethDeltas.rx_out_of_buffer, 0);
+  // The burst stops: the streak resets on the next unchanged window.
+  t += 30_000;
+  last = await sampler.sample();
+  assert.equal(last.devices.find((x) => x.netdev === "enp1s0f1np1").pressure.ethStreak, 0);
+});
+
+test("RNR retries are pressure until req_rnr_retries_exceeded says a transfer failed", async () => {
+  const state = { fast: FAST, slow: SLOW };
+  let t = 0;
+  const sampler = new RoceSampler({ run: fakeRun(state), now: () => t });
+  await sampler.sample();
+  const ev = new HealthEvaluator();
+  let rnr = 0;
+  let r;
+  for (let i = 0; i < 3; i++) {
+    t += 5_000;
+    rnr += 1_000;
+    state.fast = FAST.replace(/(CNT\|rocep1s0f0\|rnr_nak_retry_err\|)0/, `$1${rnr}`);
+    r = await sampler.sample();
+  }
+  let d = r.devices.find((x) => x.name === "rocep1s0f0");
+  assert.deepEqual(d.pressure.rising, ["rnr_nak_retry_err"]);
+  assert.equal(d.pressure.streak, 3);
+  assert.deepEqual(d.loss.rising, []);
+  assert.equal(d.loss.streak, 0);
+  assert.deepEqual(ev.evaluate({ roce: r }).map((f) => f.id), ["roce-pressure"]);
+  // The retries run out: the counter of failed transfers moves, and that is loss.
+  let exceeded = 0;
+  for (let i = 0; i < 3; i++) {
+    t += 5_000;
+    rnr += 1_000;
+    exceeded += 1;
+    state.fast = FAST
+      .replace(/(CNT\|rocep1s0f0\|rnr_nak_retry_err\|)0/, `$1${rnr}`)
+      .replace(/(CNT\|rocep1s0f0\|req_rnr_retries_exceeded\|)0/, `$1${exceeded}`);
+    r = await sampler.sample();
+  }
+  d = r.devices.find((x) => x.name === "rocep1s0f0");
+  assert.deepEqual(d.loss.rising, ["req_rnr_retries_exceeded"]);
+  assert.equal(d.loss.streak, 3);
+  const findings = ev.evaluate({ roce: r });
+  assert.deepEqual(findings.map((f) => f.id), ["roce-loss", "roce-pressure"]);
+  assert.match(findings[0].detail, /enp1s0f0np0: req_rnr_retries_exceeded \+1 \(/);
+});
+
+test("a missing or reset ethtool counter is unknown (null): not a rise, not a zero, and a failed slow read keeps the last window", async () => {
+  const state = { fast: FAST, slow: withoutEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer"), slowFail: false };
+  let t = 1_000_000;
+  const run = async (script) => {
+    if (!script.includes("mlnx_qos")) return state.fast;
+    if (state.slowFail) throw new Error("ssh timed out");
+    return state.slow;
+  };
+  const sampler = new RoceSampler({ run, now: () => t });
+  const port = (r) => r.devices.find((x) => x.netdev === "enp1s0f1np1");
+  const first = port(await sampler.sample());
+  assert.equal(first.loss.ethStreak, null); // no slow baseline yet: unknown, not healthy
+  assert.equal(first.pressure.ethStreak, null);
+  assert.equal(first.ethDeltas, null);
+  assert.equal(first.eth.rx_out_of_buffer, undefined);
+
+  const step = async (slow) => {
+    t += 30_000;
+    state.slow = slow;
+    return port(await sampler.sample());
+  };
+  // The counter appears with its lifetime total: no baseline for it, so no delta and no rise.
+  let d = await step(withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", 35_209));
+  assert.equal(d.ethDeltas.rx_out_of_buffer, null);
+  assert.equal(d.ethDeltas.rx_discards_phy, 0);
+  assert.equal(d.pressure.ethStreak, 0);
+  // A reset (driver reload) goes backwards: unknown, not a rise.
+  d = await step(withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", 100));
+  assert.equal(d.ethDeltas.rx_out_of_buffer, null);
+  assert.equal(d.pressure.ethStreak, 0);
+  d = await step(withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", 150));
+  assert.equal(d.ethDeltas.rx_out_of_buffer, 50);
+  assert.equal(d.pressure.ethStreak, 1);
+  // Missing again: unknown this window, and the last known value stays the baseline.
+  d = await step(withoutEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer"));
+  assert.equal(d.ethDeltas.rx_out_of_buffer, null);
+  assert.equal(d.pressure.ethStreak, 0);
+  d = await step(withEth(SLOW, "enp1s0f1np1", "rx_out_of_buffer", 160));
+  assert.equal(d.ethDeltas.rx_out_of_buffer, 10);
+  assert.equal(d.pressure.ethStreak, 1);
+  // A failed slow read keeps the previous window rather than reporting a clean one.
+  state.slowFail = true;
+  t += 30_000;
+  d = port(await sampler.sample());
+  assert.equal(d.ethDeltas.rx_out_of_buffer, 10);
+  assert.equal(d.pressure.ethStreak, 1);
+  assert.equal(d.eth.rx_out_of_buffer, 160);
 });
 
 test("devices that vanish or a failed read keep the last sample for a few reads, then drop it", async () => {

@@ -47,18 +47,62 @@ export function roceSlowScript(netdevs) {
   ].join("\n");
 }
 
-/** RDMA counters whose rise means packets were lost or a transfer failed. */
+/**
+ * RDMA hw_counters whose rise means a packet was lost on the wire or a transfer gave up:
+ * sequence gaps, ACK timeouts, retries exhausted (transport or RNR), ICRC errors.
+ */
 export const LOSS_COUNTERS = [
-  "out_of_buffer",
   "packet_seq_err",
   "local_ack_timeout_err",
-  "rnr_nak_retry_err",
   "implied_nak_seq_err",
   "req_transport_retries_exceeded",
+  "req_rnr_retries_exceeded",
   "rx_icrc_encapsulated",
 ];
-/** ethtool counters that count dropped or corrupted frames at the port. */
-export const ETH_LOSS_COUNTERS = ["rx_discards_phy", "tx_discards_phy", "rx_crc_errors_phy", "rx_out_of_buffer"];
+/**
+ * RDMA hw_counters that count receiver back-pressure, not loss: the responder had no receive
+ * buffer posted and answered RNR NAK (out_of_buffer), or this side retried after a peer's RNR
+ * NAK (rnr_nak_retry_err). The packet is retried; a transfer only fails once
+ * req_rnr_retries_exceeded (above) rises.
+ */
+export const PRESSURE_COUNTERS = ["out_of_buffer", "rnr_nak_retry_err"];
+/** ethtool counters that count frames dropped or corrupted at the physical port. */
+export const ETH_LOSS_COUNTERS = ["rx_discards_phy", "tx_discards_phy", "rx_crc_errors_phy", "rx_symbol_err_phy"];
+/**
+ * ethtool counter of the kernel netdev receive path: the host receive queue had no free buffer
+ * for an incoming frame. RDMA traffic bypasses that queue, so this is about whatever else runs
+ * over the port (TCP, UDP, ...), and it says nothing about the wire or the switch.
+ */
+export const ETH_PRESSURE_COUNTERS = ["rx_out_of_buffer"];
+const ETH_WATCHED_COUNTERS = [...ETH_LOSS_COUNTERS, ...ETH_PRESSURE_COUNTERS];
+
+/**
+ * Change of each watched ethtool counter over one slow window. null when it cannot be known:
+ * the counter was missing from either read, or it went backwards (a reset), which is not a rise.
+ */
+function ethDeltas(cur, before) {
+  const out = {};
+  for (const key of ETH_WATCHED_COUNTERS) {
+    const a = before?.[key];
+    const b = cur?.[key];
+    out[key] = Number.isFinite(a) && Number.isFinite(b) && b >= a ? b - a : null;
+  }
+  return out;
+}
+
+/** The loss and pressure streaks after one more slow window; an unknown delta is not a rise. */
+function ethWindow(deltas, prev) {
+  const rose = (keys) => keys.filter((k) => (deltas[k] ?? 0) > 0);
+  const lossRising = rose(ETH_LOSS_COUNTERS);
+  const pressureRising = rose(ETH_PRESSURE_COUNTERS);
+  return {
+    deltas,
+    lossRising,
+    pressureRising,
+    lossStreak: lossRising.length > 0 ? (prev?.lossStreak ?? 0) + 1 : 0,
+    pressureStreak: pressureRising.length > 0 ? (prev?.pressureStreak ?? 0) + 1 : 0,
+  };
+}
 
 const toInt = (v) => {
   const n = Number.parseInt(String(v ?? "").trim(), 10);
@@ -196,9 +240,9 @@ export function parseRoceSlow(output) {
 export const FAST_INTERVAL_MS = 4_500;
 export const SLOW_INTERVAL_MS = 30_000;
 export const NO_RDMA_RECHECK_MS = 10 * 60_000;
-/** Samples in a row with rising RDMA loss counters before a finding is raised. */
+/** Fast samples in a row with a rising RDMA loss (or pressure) counter before a finding is raised. */
 export const LOSS_STREAK_FOR_FINDING = 3;
-/** Slow (30 s) samples in a row with rising port discards / CRC errors before a finding. */
+/** Slow (30 s) samples in a row with a rising ethtool loss (or pressure) counter before a finding. */
 export const ETH_LOSS_STREAK_FOR_FINDING = 2;
 /** Failed or empty reads in a row before the last good sample is dropped. */
 export const STALE_AFTER_FAILURES = 4;
@@ -219,7 +263,9 @@ export class RoceSampler {
     this._prev = new Map(); // rdma device -> { at, rx, tx, counters, eth }
     this._everActive = new Set();
     this._lossStreak = new Map();
-    this._slow = { at: 0, byNetdev: new Map(), prevEth: new Map(), ethStreak: new Map() };
+    this._pressureStreak = new Map();
+    // windows: netdev -> the last slow window (ethtool deltas and the streaks they built).
+    this._slow = { at: 0, byNetdev: new Map(), prevEth: new Map(), windows: new Map() };
     this._everSawDevices = false;
     this._failures = 0;
     this._retryAt = 0;
@@ -294,17 +340,15 @@ export class RoceSampler {
       const parsed = parseRoceSlow(await this._run(script));
       for (const [name, info] of parsed) {
         const before = this._slow.prevEth.get(name);
-        if (before) {
-          const rose = ETH_LOSS_COUNTERS.some((key) => (info.eth[key] ?? 0) > (before[key] ?? 0));
-          // One entry per slow sample: consecutive samples with a rise build the streak.
-          this._slow.ethStreak.set(name, rose ? (this._slow.ethStreak.get(name) ?? 0) + 1 : 0);
-        }
-        this._slow.prevEth.set(name, { ...info.eth });
+        // One window per slow sample: consecutive windows with a rise build the streaks.
+        if (before) this._slow.windows.set(name, ethWindow(ethDeltas(info.eth, before), this._slow.windows.get(name)));
+        // A counter missing from this read keeps its last known value as the next baseline.
+        this._slow.prevEth.set(name, { ...before, ...info.eth });
       }
       this._slow.byNetdev = parsed;
       this._slow.at = now;
     } catch {
-      /* the slow facts are optional; keep the previous ones */
+      /* the slow facts are optional; keep the previous ones, windows included (a failed read is not a clean one) */
       this._slow.at = now;
     }
   }
@@ -324,18 +368,24 @@ export class RoceSampler {
     };
 
     const deltas = {};
-    const rising = [];
+    const rising = { loss: [], pressure: [] };
     if (prev) {
       for (const [k, v] of Object.entries(d.counters)) {
         const delta = Math.max(0, v - (prev.counters[k] ?? v));
         deltas[k] = delta;
-        if (delta > 0 && LOSS_COUNTERS.includes(k)) rising.push(k);
+        if (delta > 0 && LOSS_COUNTERS.includes(k)) rising.loss.push(k);
+        if (delta > 0 && PRESSURE_COUNTERS.includes(k)) rising.pressure.push(k);
       }
     }
     const slow = net ? this._slow.byNetdev.get(net.name) : null;
-    const ethStreak = net ? (this._slow.ethStreak.get(net.name) ?? 0) : 0;
-    const streak = rising.length > 0 ? (this._lossStreak.get(d.name) ?? 0) + 1 : 0;
-    this._lossStreak.set(d.name, streak);
+    const slowWindow = net ? this._slow.windows.get(net.name) : null;
+    const streak = (map, rose) => {
+      const n = rose ? (map.get(d.name) ?? 0) + 1 : 0;
+      map.set(d.name, n);
+      return n;
+    };
+    const lossStreak = streak(this._lossStreak, rising.loss.length > 0);
+    const pressureStreak = streak(this._pressureStreak, rising.pressure.length > 0);
 
     this._prev.set(d.name, {
       at: now,
@@ -367,7 +417,11 @@ export class RoceSampler {
       txDropped: net?.txDropped ?? null,
       counters: d.counters,
       deltas,
-      loss: { rising: ethStreak > 0 ? [...rising, "port discards"] : rising, streak, ethStreak },
+      // Counter names as sysfs and ethtool report them. `ethStreak` and `ethDeltas` are null until a
+      // first slow window exists: not known is not the same as nothing rising.
+      loss: { rising: [...rising.loss, ...(slowWindow?.lossRising ?? [])], streak: lossStreak, ethStreak: slowWindow?.lossStreak ?? null },
+      pressure: { rising: [...rising.pressure, ...(slowWindow?.pressureRising ?? [])], streak: pressureStreak, ethStreak: slowWindow?.pressureStreak ?? null },
+      ethDeltas: slowWindow?.deltas ?? null,
       eth: slow?.eth ?? null,
       flowControl: slow?.flowControl ?? null,
       qos: slow?.qos ?? null,

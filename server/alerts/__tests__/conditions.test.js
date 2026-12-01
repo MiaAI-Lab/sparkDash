@@ -111,3 +111,11 @@ test("capText flattens control characters and keeps short text as is", () => {
   assert.equal(capText(null), "");
   assert.equal(capText("abcdef", 4), "abc…");
 });
+
+test("RoCE receiver pressure is catalogued as advice: off by default with a 10 minute `for`; packet loss is unchanged", () => {
+  const rule = RULES.find((r) => r.id === "roce-pressure");
+  assert.equal(rule.source, "health");
+  assert.deepEqual(rule.defaults, { enabled: false, forSec: 600 });
+  assert.deepEqual(effectiveRuleConfig("roce-pressure"), { enabled: false, forSec: 600 });
+  assert.deepEqual(effectiveRuleConfig("roce-loss"), { enabled: true, forSec: 120 });
+});

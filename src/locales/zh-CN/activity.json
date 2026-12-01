@@ -175,6 +175,7 @@
     "linkSpeed": "链路缓慢",
     "roceLink": "RoCE 链路中断",
     "roceLoss": "RoCE 丢包",
+    "rocePressure": "RoCE 接收端压力",
     "healthOk": "健康正常",
     "notifySent": "通知已发送",
     "notifyFailed": "通知失败",

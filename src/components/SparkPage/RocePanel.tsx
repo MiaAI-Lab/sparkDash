@@ -7,14 +7,18 @@ import { NetworkIcon } from "../ui/icons";
 import { Tag } from "../ui/Tag";
 import { formatBytesPerSec } from "../../shared/formatBytes";
 
-/** Counters worth showing, in this order; the rest stay in the API. */
-function counterRows(t: TFunction): { key: string; label: string; loss?: boolean }[] { return [
-  { key: "out_of_buffer", label: t("roce.counters.buffer"), loss: true },
+/**
+ * Counters worth showing, in this order; the rest stay in the API. `loss` rows mean packets lost or a
+ * transfer that gave up; `pressure` rows a receiver that had no buffer ready (retried, not lost).
+ */
+function counterRows(t: TFunction): { key: string; label: string; loss?: boolean; pressure?: boolean }[] { return [
+  { key: "out_of_buffer", label: t("roce.counters.buffer"), pressure: true },
+  { key: "rnr_nak_retry_err", label: t("roce.counters.rnr"), pressure: true },
   { key: "packet_seq_err", label: t("roce.counters.sequence"), loss: true },
   { key: "local_ack_timeout_err", label: t("roce.counters.ack"), loss: true },
-  { key: "rnr_nak_retry_err", label: t("roce.counters.rnr"), loss: true },
   { key: "implied_nak_seq_err", label: t("roce.counters.nak"), loss: true },
   { key: "req_transport_retries_exceeded", label: t("roce.counters.retry"), loss: true },
+  { key: "req_rnr_retries_exceeded", label: t("roce.counters.rnrExceeded"), loss: true },
   { key: "rx_icrc_encapsulated", label: t("roce.counters.icrc"), loss: true },
   { key: "np_ecn_marked_roce_packets", label: t("roce.counters.ecn") },
   { key: "np_cnp_sent", label: t("roce.counters.cnpSent") },
@@ -23,10 +27,13 @@ function counterRows(t: TFunction): { key: string; label: string; loss?: boolean
   { key: "duplicate_request", label: t("roce.counters.duplicate") },
  ]; }
 
-function ethRows(t: TFunction): { key: string; label: string }[] { return [
-  { key: "rx_discards_phy", label: t("roce.counters.rxDiscard") },
-  { key: "tx_discards_phy", label: t("roce.counters.txDiscard") },
-  { key: "rx_crc_errors_phy", label: t("roce.counters.crc") },
+/** ethtool rows; `loss` rows are port drops or corruption, "Host RX out of buffer" is the kernel receive queue (not RDMA). */
+function ethRows(t: TFunction): { key: string; label: string; loss?: boolean }[] { return [
+  { key: "rx_discards_phy", label: t("roce.counters.rxDiscard"), loss: true },
+  { key: "tx_discards_phy", label: t("roce.counters.txDiscard"), loss: true },
+  { key: "rx_crc_errors_phy", label: t("roce.counters.crc"), loss: true },
+  { key: "rx_symbol_err_phy", label: t("roce.counters.symbol"), loss: true },
+  { key: "rx_out_of_buffer", label: t("roce.counters.hostRxBuffer") },
   { key: "rx_pause_ctrl_phy", label: t("roce.counters.pauseReceived") },
   { key: "tx_pause_ctrl_phy", label: t("roce.counters.pauseSent") },
  ]; }
@@ -49,6 +56,7 @@ function PortRow({ d }: { d: RoceDevice }) {
   const { t } = useTranslation("hardware");
   const pfc = pfcLabel(d, t);
   const lossRising = d.loss.rising.length > 0;
+  const pressureRising = (d.pressure?.rising.length ?? 0) > 0;
   const speed = d.speedMbps != null ? `${d.speedMbps / 1000} Gb/s` : d.rateGbps != null ? `${d.rateGbps} Gb/s` : null;
   const dscp = d.qos?.dscpMap
     ? Object.entries(d.qos.dscpMap)
@@ -87,6 +95,7 @@ function PortRow({ d }: { d: RoceDevice }) {
           <Tag title={t("roce.pauseHint")}>{t("roce.pause")} {d.flowControl.rx ? "rx" : ""}{d.flowControl.rx && d.flowControl.tx ? "/" : ""}{d.flowControl.tx ? "tx" : ""}</Tag>
         )}
         {lossRising && <Tag tone="warn" title={d.loss.rising.join(", ")}>{t("roce.loss")}</Tag>}
+        {pressureRising && <Tag title={d.pressure?.rising.join(", ")}>{t("roce.pressure")}</Tag>}
       </div>
       {dscp && <div className="sp-muted mono sp-roce-port__dscp">{dscp}</div>}
       <details className="sp-roce-port__more">
@@ -104,13 +113,16 @@ function PortRow({ d }: { d: RoceDevice }) {
               );
             })}
             {d.eth &&
-              ethRows(t).filter((r) => d.eth![r.key] != null).map((r) => (
-                <tr key={r.key}>
-                  <td>{r.label}</td>
-                  <td className="mono">{n(d.eth![r.key])}</td>
-                  <td />
-                </tr>
-              ))}
+              ethRows(t).filter((r) => d.eth![r.key] != null).map((r) => {
+                const delta = d.ethDeltas?.[r.key] ?? null;
+                return (
+                  <tr key={r.key} className={r.loss && delta != null && delta > 0 ? "is-rising" : ""}>
+                    <td>{r.label}</td>
+                    <td className="mono">{n(d.eth![r.key])}</td>
+                    <td className="mono sp-muted" title={t("roce.ethDeltaHint")}>{delta != null && delta > 0 ? `+${delta.toLocaleString()}` : ""}</td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </details>
@@ -128,11 +140,12 @@ function readOpen(): boolean {
   }
 }
 
-/** One line for the collapsed panel: link count, speeds, PFC, and whether loss is rising. */
+/** One line for the collapsed panel: link count, speeds, PFC, and whether loss or receiver pressure is rising. */
 export function roceSummary(devices: RoceDevice[], t: TFunction): { text: string; tone: "good" | "warn" | "bad" | "neutral" } {
   const up = devices.filter((d) => d.active);
   const down = devices.filter((d) => d.everActive && !d.active);
   const lossy = devices.filter((d) => d.loss.rising.length > 0);
+  const pressured = devices.filter((d) => (d.pressure?.rising.length ?? 0) > 0);
   const speeds = [...new Set(up.map((d) => d.speedMbps ?? (d.rateGbps != null ? d.rateGbps * 1000 : null)).filter((v): v is number => v != null))];
   const pfcKnown = devices.filter((d) => d.qos?.pfcPriorities != null);
   const pfcOn = pfcKnown.filter((d) => (d.qos?.pfcPriorities?.length ?? 0) > 0).length;
@@ -140,9 +153,10 @@ export function roceSummary(devices: RoceDevice[], t: TFunction): { text: string
     t("roce.up", { up: up.length, total: devices.length }),
     speeds.length > 0 ? speeds.map((v) => `${v / 1000} Gb/s`).join(" / ") : null,
     pfcKnown.length > 0 ? (pfcOn === 0 ? t("roce.pfcOff") : t("roce.pfcSummary", { on: pfcOn, total: pfcKnown.length })) : null,
-    lossy.length > 0 ? t("roce.loss") : down.length > 0 ? t("roce.down", { count: down.length }) : t("roce.noLoss"),
+    lossy.length > 0 ? t("roce.loss") : down.length > 0 ? t("roce.down", { count: down.length }) : pressured.length > 0 ? t("roce.pressure") : t("roce.noLoss"),
   ].filter(Boolean);
-  return { text: parts.join(" · "), tone: down.length > 0 ? "bad" : lossy.length > 0 ? "warn" : up.length === devices.length ? "good" : "neutral" };
+  const tone = down.length > 0 ? "bad" : lossy.length > 0 ? "warn" : pressured.length > 0 ? "neutral" : up.length === devices.length ? "good" : "neutral";
+  return { text: parts.join(" · "), tone };
 }
 
 /** RoCE / RDMA ports of a unit (shown only when it has RDMA devices). Collapsed by default. */

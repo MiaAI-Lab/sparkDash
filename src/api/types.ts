@@ -305,7 +305,7 @@ export type GpuPowerStatus =
 
 /** One health finding for a Spark (server rules in server/health/HealthEvaluator.js). */
 export interface HealthFinding {
-  id: "thermal" | "low-power" | "memory" | "xid" | "oom" | "concurrency" | "link-speed" | "roce-link" | "roce-loss";
+  id: "thermal" | "low-power" | "memory" | "xid" | "oom" | "concurrency" | "link-speed" | "roce-link" | "roce-loss" | "roce-pressure";
   severity: "warn" | "critical";
   title: string;
   detail: string;
@@ -514,7 +514,19 @@ export interface RoceDevice {
   counters: Record<string, number>;
   /** Change since the previous sample. */
   deltas: Record<string, number>;
-  loss: { rising: string[]; streak: number };
+  /**
+   * Packets lost or transfers that gave up: RDMA counters (sequence, ACK timeout, retries exceeded, ICRC)
+   * and port discards / CRC / symbol errors, by their sysfs and ethtool names. `streak` counts fast samples,
+   * `ethStreak` 30 s windows in a row with a rise; null until a first window exists.
+   */
+  loss: { rising: string[]; streak: number; ethStreak: number | null };
+  /**
+   * Receive buffers running out, not loss: RDMA out_of_buffer / rnr_nak_retry_err (retried after RNR NAK)
+   * and the netdev's rx_out_of_buffer (the host receive queue, kernel traffic rather than RDMA).
+   */
+  pressure: { rising: string[]; streak: number; ethStreak: number | null };
+  /** Change of the watched ethtool counters over the last 30 s window; null before the first window, or for a counter that was missing or reset. */
+  ethDeltas: Record<string, number | null> | null;
   /** ethtool -S subset (discards, CRC, pause frames, per-priority). */
   eth: Record<string, number> | null;
   flowControl: { rx: boolean | null; tx: boolean | null } | null;

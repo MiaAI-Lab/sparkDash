@@ -175,6 +175,7 @@
     "linkSpeed": "Slow link",
     "roceLink": "RoCE link down",
     "roceLoss": "RoCE packet loss",
+    "rocePressure": "RoCE receiver pressure",
     "healthOk": "Health OK",
     "notifySent": "Notification sent",
     "notifyFailed": "Notification failed",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { SparkMonitor, HEALTH_CLEAR_HOLD_MS } from "../SparkMonitor.js";
+import { SparkMonitor, HEALTH_CLEAR_HOLD_MS, HEALTH_CLEAR_HOLD_BY_ID } from "../SparkMonitor.js";
 import { LOW_POWER_STREAK, LOW_POWER_PROGRESS_MS } from "../../health/HealthEvaluator.js";
 import { llmDaily } from "../../collectors/LlmDaily.js";
 import {
@@ -468,4 +468,53 @@ test("only paired workers inherit fresh progress from an online head", async (t)
   head.online = false;
   await paired._pollDomain("gpu");
   assert.ok(paired.snapshot().health.some((f) => f.id === "low-power"));
+});
+
+test("RoCE receiver pressure holds for 5 minutes, so bursts a few minutes apart are one episode; packet loss keeps the default hold", () => {
+  const monitor = new SparkMonitor(spark());
+  const events = [];
+  monitor._onEvent = (e) => events.push(e);
+  let now = 1_000_000;
+  monitor._healthNow = () => now;
+  const port = (o) => ({
+    name: "r", netdev: "enp1", state: "ACTIVE", active: true, everActive: true, deltas: {}, ethDeltas: null,
+    loss: { rising: [], streak: 0, ethStreak: 0 },
+    pressure: { rising: [], streak: 0, ethStreak: 0 },
+    ...o,
+  });
+  const reading = (device) => {
+    monitor._metrics.roce = { available: true, sampledAt: now, devices: [device] };
+    monitor._updateHealth("other");
+  };
+  const quiet = port({});
+  const pressured = port({ deltas: { out_of_buffer: 4 }, pressure: { rising: ["out_of_buffer"], streak: 3, ethStreak: 0 } });
+  const lossy = port({ deltas: { packet_seq_err: 2 }, loss: { rising: ["packet_seq_err"], streak: 3, ethStreak: 0 } });
+
+  assert.equal(HEALTH_CLEAR_HOLD_BY_ID["roce-pressure"], 300_000);
+  reading(quiet); // baseline
+  now += 5_000; reading(pressured);
+  assert.deepEqual(events.map((e) => e.type), ["health.roce-pressure"]);
+  // A burst every three minutes keeps one finding open instead of a raise/clear pair per burst.
+  for (let i = 0; i < 5; i++) {
+    now += 180_000; reading(quiet);
+    now += 5_000; reading(pressured);
+  }
+  assert.deepEqual(events.map((e) => e.type), ["health.roce-pressure"]);
+  now += 1_000; reading(quiet);
+  now += HEALTH_CLEAR_HOLD_BY_ID["roce-pressure"] - 2_000; reading(quiet);
+  assert.equal(monitor._health.some((f) => f.id === "roce-pressure"), true); // still held
+  now += 3_000; reading(quiet);
+  assert.equal(monitor._health.some((f) => f.id === "roce-pressure"), false);
+  const cleared = events.filter((e) => e.type === "health.cleared");
+  assert.equal(cleared.length, 1);
+  assert.match(cleared[0].message, /RoCE receiver pressure is back to normal/);
+
+  now += 5_000; reading(lossy);
+  assert.equal(events.filter((e) => e.type === "health.roce-loss").length, 1);
+  now += 1_000; reading(quiet);
+  now += HEALTH_CLEAR_HOLD_MS - 2_000; reading(quiet);
+  assert.equal(monitor._health.some((f) => f.id === "roce-loss"), true); // the 90 s default
+  now += 3_000; reading(quiet);
+  assert.equal(monitor._health.some((f) => f.id === "roce-loss"), false);
+  assert.equal(events.filter((e) => e.type === "health.cleared").length, 2);
 });

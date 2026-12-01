@@ -106,6 +106,12 @@ const POLL_INTERVAL_RUNTIMES = 30_000;
  */
 /** A finding stays this long after its rule last raised it, so a reading near a threshold does not flap. */
 export const HEALTH_CLEAR_HOLD_MS = 90_000;
+/**
+ * Longer holds per finding id. RoCE receiver pressure comes with traffic bursts a few minutes
+ * apart, and a raise/clear pair per burst is noise: five minutes makes the bursts one episode.
+ */
+export const HEALTH_CLEAR_HOLD_BY_ID = Object.freeze({ "roce-pressure": 300_000 });
+export const healthClearHoldMs = (id) => HEALTH_CLEAR_HOLD_BY_ID[id] ?? HEALTH_CLEAR_HOLD_MS;
 
 const HEALTH_LABELS = {
   thermal: "GPU temperature",
@@ -115,6 +121,7 @@ const HEALTH_LABELS = {
   "link-speed": "Network link speed",
   "roce-link": "RoCE link",
   "roce-loss": "RoCE packet loss",
+  "roce-pressure": "RoCE receiver pressure",
 };
 
 export class SparkMonitor {
@@ -882,7 +889,7 @@ export class SparkMonitor {
       );
       // A reading that hovers around a threshold (a GPU at 85 °C, memory near 3 GB) would
       // raise and clear its finding every few seconds, and log an event each time. Keep a
-      // finding for HEALTH_CLEAR_HOLD_MS after the rule last raised it.
+      // finding for its hold (HEALTH_CLEAR_HOLD_MS, longer for some ids) after the rule last raised it.
       const now = this._healthNow();
       const held = this._holdFindings(findings, now);
       this._health = held;
@@ -915,7 +922,7 @@ export class SparkMonitor {
   }
 
   /**
-   * Findings the rules raised now, plus those raised within the last HEALTH_CLEAR_HOLD_MS
+   * Findings the rules raised now, plus those raised within their hold (healthClearHoldMs)
    * that no longer hold (shown with their last detail until the hold runs out).
    */
   _holdFindings(findings, now) {
@@ -928,7 +935,7 @@ export class SparkMonitor {
     for (const [id, rec] of this._healthSeen) {
       if (present.has(id)) continue;
       // The kernel-error findings keep their own one-hour memory in the evaluator.
-      if (now - rec.at < HEALTH_CLEAR_HOLD_MS && id !== "xid" && id !== "oom") out.push(rec.finding);
+      if (now - rec.at < healthClearHoldMs(id) && id !== "xid" && id !== "oom") out.push(rec.finding);
       else this._healthSeen.delete(id);
     }
     return out;
