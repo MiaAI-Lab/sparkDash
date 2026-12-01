@@ -18,6 +18,8 @@ Format: version sections are listed newest first.
 - More of the interface is translated into Simplified Chinese: Mac GPU thermal pressure, live LLM cache telemetry, Spark cache history and model discovery, newer Quality bench results and share categories, and fleet wall-meter labels. With three or more distinct wall meters the English label list now reads "A, B, and C". Thanks @oscarlius (#317, #318, #320, #322, #323).
 
 ### Fixed
+- **RoCE: receiver pressure is no longer reported as packet loss.** `out_of_buffer`, `rnr_nak_retry_err` and the netdev counter `rx_out_of_buffer` count a receiver that had no buffer ready, not packets lost on the wire, yet they raised "RoCE is dropping packets" (`rx_out_of_buffer` as "port discards"). They now raise their own `roce-pressure` finding, held for 5 minutes so a bursty workload is one episode, with notifications off by default. `roce-loss` keeps the wire and transfer-failure counters, adds `req_rnr_retries_exceeded` and `rx_symbol_err_phy`, and names the counters that rose. Missing or reset ethtool counters read as unknown rather than zero.
+- RoCE findings give advice specific to the counter that rose, and the panel labels say how the counters were sampled.
 - llama-swap: the probe of the engine behind a llama-swap no longer follows a second llama-swap, so two instances whose `/running` point at each other cannot build probes without end.
 
 ### Security
