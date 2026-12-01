@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { StringDecoder } from "node:string_decoder";
-import { defaultSpawn, LineSplitter } from "../llmlaunch/LauncherManager.js";
+import { LineSplitter } from "../llmlaunch/LauncherManager.js";
+import { toolEvalSpawn } from "./spawn.js";
 import {
   exitToken,
   buildAttachProgram,
@@ -130,7 +131,7 @@ export function summarizeResult(result) {
  * JSONL events, and the run index + cached results in the store.
  */
 export class ToolEvalManager {
-  constructor({ store, spawnProcess = defaultSpawn, onEvent = () => {}, now = Date.now }) {
+  constructor({ store, spawnProcess = toolEvalSpawn, onEvent = () => {}, now = Date.now }) {
     this.store = store;
     this.spawnProcess = spawnProcess;
     this.onEvent = onEvent;
@@ -139,6 +140,11 @@ export class ToolEvalManager {
     this.jobs = new Map();
     /** @type {Map<string, Promise<any>>} in-flight Spark calls (status, result capture) */
     this._inflight = new Map();
+  }
+
+  /** Pass the Spark platform into Tool Eval program encoding (Linux wrap vs Windows PowerShell). */
+  _teOpts(spark, extra = {}) {
+    return { ...extra, platform: spark?.platform };
   }
 
   summary(job) {
@@ -253,7 +259,7 @@ export class ToolEvalManager {
   }
 
   async _status(spark) {
-    const res = await this.runOnce(spark, buildStatusProgram(), { timeoutMs: 40_000, stdoutOnly: true });
+    const res = await this.runOnce(spark, buildStatusProgram(this._teOpts(spark)), { timeoutMs: 40_000, stdoutOnly: true });
     const kv = {};
     for (const line of res.output.split("\n")) {
       const i = line.indexOf("=");
@@ -282,7 +288,7 @@ export class ToolEvalManager {
     if (!status.installed) return { installed: false, error: null };
     const m = /\+g([0-9a-f]{7,40})/i.exec(status.version ?? "");
     const installedCommit = m ? m[1].toLowerCase() : null;
-    const res = await this.runOnce(spark, buildUpdateCheckProgram(), { timeoutMs: 40_000, stdoutOnly: true });
+    const res = await this.runOnce(spark, buildUpdateCheckProgram(this._teOpts(spark)), { timeoutMs: 40_000, stdoutOnly: true });
     const kv = {};
     for (const line of res.output.split("\n")) {
       const i = line.indexOf("=");
@@ -307,7 +313,7 @@ export class ToolEvalManager {
   async once(spark, { argvB64, secrets }) {
     const wantStdin = secrets != null;
     const nonce = newNonce();
-    return this.runOnce(spark, buildOnceProgram({ argvB64, wantStdin, nonce }), {
+    return this.runOnce(spark, buildOnceProgram(this._teOpts(spark, { argvB64, wantStdin, nonce })), {
       nonce,
       stdin: wantStdin ? secrets : null,
       timeoutMs: 100_000,
@@ -451,7 +457,7 @@ export class ToolEvalManager {
     if (busy) this._detach(busy, spark);
     const argvB64 = Buffer.from(argv.join("\0") + "\0", "utf8").toString("base64");
     const job = this._newJob(spark, { id: run.id, kind: "run", type: run.type });
-    const cmd = buildRunProgram({ runId: run.id, argvB64, displayLine: run.command, nonce: job.nonce });
+    const cmd = buildRunProgram(this._teOpts(spark, { runId: run.id, argvB64, displayLine: run.command, nonce: job.nonce }));
     this._startJob(spark, job, cmd, { stdin: secretsPayload(env), maxMs: RUN_WATCH_MAX_MS });
     this.onEvent({
       type: "tooleval.run.started",
@@ -472,7 +478,7 @@ export class ToolEvalManager {
       this._detach(busy, spark);
     }
     const job = this._newJob(spark, { id: run.id, kind: "attach", type: run.type });
-    this._startJob(spark, job, buildAttachProgram({ runId: run.id, nonce: job.nonce }), { maxMs: RUN_WATCH_MAX_MS });
+    this._startJob(spark, job, buildAttachProgram(this._teOpts(spark, { runId: run.id, nonce: job.nonce })), { maxMs: RUN_WATCH_MAX_MS });
     return { ok: true, job };
   }
 
@@ -481,7 +487,7 @@ export class ToolEvalManager {
     if (busy && busy.kind !== "attach") return { ok: false, reason: "busy", active: this.summary(busy) };
     if (busy) this._detach(busy, spark);
     const job = this._newJob(spark, { id: `install-${crypto.randomBytes(3).toString("hex")}`, kind: "install", type: null });
-    this._startJob(spark, job, buildInstallProgram({ extras, upgrade, nonce: job.nonce }), { maxMs: INSTALL_MAX_MS });
+    this._startJob(spark, job, buildInstallProgram(this._teOpts(spark, { extras, upgrade, nonce: job.nonce })), { maxMs: INSTALL_MAX_MS });
     return { ok: true, job };
   }
 
@@ -504,7 +510,7 @@ export class ToolEvalManager {
   async stopRun(spark, runId) {
     const live = this.jobs.get(spark.id);
     if (live && live.id === runId) live.stopRequested = true;
-    const res = await this.runOnce(spark, buildStopProgram({ runId }), { timeoutMs: 40_000 });
+    const res = await this.runOnce(spark, buildStopProgram(this._teOpts(spark, { runId })), { timeoutMs: 40_000 });
     return { ok: res.ok, output: res.output };
   }
 
@@ -587,7 +593,7 @@ export class ToolEvalManager {
   }
 
   async _captureResult(spark, runId) {
-    const res = await this.runOnce(spark, buildReadResultProgram({ runId }), { timeoutMs: 90_000, stdoutOnly: true });
+    const res = await this.runOnce(spark, buildReadResultProgram(this._teOpts(spark, { runId })), { timeoutMs: 90_000, stdoutOnly: true });
     if (res.overflow) return { ok: false, reason: "too-big" };
     const text = res.output.trim();
     if (!text || text === "__NORESULT__") return { ok: false, reason: "no-result" };
@@ -607,7 +613,7 @@ export class ToolEvalManager {
 
   /** Settle a run whose watcher was lost: is it still alive, or how did it end? */
   async checkRun(spark, runId) {
-    const res = await this.runOnce(spark, buildCheckProgram({ runId }), { timeoutMs: 40_000, stdoutOnly: true });
+    const res = await this.runOnce(spark, buildCheckProgram(this._teOpts(spark, { runId })), { timeoutMs: 40_000, stdoutOnly: true });
     const out = res.output.trim().split("\n").pop() ?? "";
     if (out === "ALIVE") return { state: "running" };
     if (out === "GONE") {
@@ -627,7 +633,7 @@ export class ToolEvalManager {
 
   /** Remove the run's files on the Spark, best effort. */
   async removeRemote(spark, runId) {
-    if (spark) await this.runOnce(spark, buildDeleteRunProgram({ runId }), { timeoutMs: 40_000, stdoutOnly: true }).catch(() => {});
+    if (spark) await this.runOnce(spark, buildDeleteRunProgram(this._teOpts(spark, { runId })), { timeoutMs: 40_000, stdoutOnly: true }).catch(() => {});
   }
 
   /** Remove the run's files on the Spark (best effort) and forget it locally. */

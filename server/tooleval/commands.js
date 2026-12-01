@@ -12,6 +12,12 @@
 
 import { ARG_SPEC } from "./spec.js";
 
+/** Same argv shape as collectors/windowsMetrics.powershellCommand: cmd.exe cannot rewrite EncodedCommand. */
+function powershellCommand(script) {
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`;
+}
+
 export const TE_EXIT = "__TEEXIT__";
 /** The exit marker for one program: `__TEEXIT__<nonce>:<code>`. The nonce is per run and only the wrapper knows it. */
 export const exitToken = (nonce = "") => `${TE_EXIT}${nonce}:`;
@@ -39,6 +45,48 @@ function wrap(program) {
   const b64 = Buffer.from(program, "utf8").toString("base64");
   return `bash -c "$(printf %s '${b64}' | base64 -d)"`;
 }
+
+/**
+ * Windows OpenSSH hands the remote command to cmd.exe, which mangles
+ * `bash -c "$(printf %s ... | base64 -d)"` (quotes and `$()`). The same
+ * PowerShell -EncodedCommand wrapping SparkDash already uses for Windows
+ * metrics avoids cmd parsing entirely. The decoded script is written to a
+ * temp file and run with `bash $path` so stdin stays available for secrets
+ * (unlike `bash -s`, which would consume stdin for the program text).
+ */
+function wrapWindows(program) {
+  const b64 = Buffer.from(program, "utf8").toString("base64");
+  return powershellCommand(
+    [
+      "$ErrorActionPreference = 'Stop'",
+      `$b64 = '${b64}'`,
+      "$bytes = [Convert]::FromBase64String($b64)",
+      "$script = [Text.Encoding]::UTF8.GetString($bytes)",
+      '$script = $script -replace "`r`n", "`n"',
+      'if (-not $script.EndsWith("`n")) { $script += "`n" }',
+      "$dir = Join-Path $env:TEMP 'sparkdash-tooleval'",
+      "New-Item -ItemType Directory -Force -Path $dir | Out-Null",
+      '$path = Join-Path $dir ("te-" + [guid]::NewGuid().ToString("N") + ".sh")',
+      "$utf8 = New-Object System.Text.UTF8Encoding $false",
+      "[System.IO.File]::WriteAllText($path, $script, $utf8)",
+      "$exitCode = 1",
+      "try {",
+      "  $bash = (Get-Command bash -ErrorAction Stop).Source",
+      "  & $bash $path",
+      "  $exitCode = $LASTEXITCODE",
+      "} finally {",
+      "  Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
+      "}",
+      "exit $exitCode",
+    ].join("\n")
+  );
+}
+
+/** Linux: historical `bash -c "$(printf|base64 -d)"` wrap. Windows: PowerShell-encoded temp-file runner. */
+export function encodeToolEvalProgram(program, platform) {
+  return String(platform || "").toLowerCase() === "windows" ? wrapWindows(program) : wrap(program);
+}
+
 
 /** Secrets arrive as `NAME=base64(value)` lines on stdin; a blank line ends the block. */
 const READ_SECRETS = `
@@ -83,10 +131,10 @@ PID=$(cat "$P" 2>/dev/null || echo 0)
 }
 
 /** Start a run (detached) and follow it. `argvB64` is the NUL-joined argument list, base64. */
-export function buildRunProgram({ runId, argvB64, displayLine, nonce = "" }) {
+export function buildRunProgram({ runId, argvB64, displayLine, nonce = "", platform } = {}) {
   const TX = exitToken(nonce);
   const displayB64 = Buffer.from(displayLine, "utf8").toString("base64");
-  return wrap(`
+  return encodeToolEvalProgram(`
 ${READ_SECRETS}
 ${PATH_LINE}
 ${dirs(runId)}
@@ -103,24 +151,24 @@ PID=$!
 echo "$PID" > "$P"
 follow "+1"
 echo "${TX}$(cat "$X" 2>/dev/null || echo -1)"
-`);
+`, platform);
 }
 
 /** Re-open the output of a run that is running (or finished). */
-export function buildAttachProgram({ runId, nonce = "" }) {
+export function buildAttachProgram({ runId, nonce = "", platform } = {}) {
   const TX = exitToken(nonce);
-  return wrap(`
+  return encodeToolEvalProgram(`
 ${dirs(runId)}
 ${HELPERS}
 [ -f "$L" ] || { echo "[sparkdash] no output was recorded for this run on the Spark"; echo "${TX}-1"; exit 0; }
 if [ "$PID" != 0 ] && alive; then follow "+1"; else tail -n +1 "$E" "$L" 2>/dev/null; fi
 echo "${TX}$(cat "$X" 2>/dev/null || echo -1)"
-`);
+`, platform);
 }
 
 /** Ask a running benchmark to stop: TERM its process group, KILL after a grace period. */
-export function buildStopProgram({ runId }) {
-  return wrap(`
+export function buildStopProgram({ runId, platform } = {}) {
+  return encodeToolEvalProgram(`
 ${dirs(runId)}
 ${HELPERS}
 # A run that was only just started may not have written its pid yet: give it a moment before concluding "not running".
@@ -130,13 +178,13 @@ if [ "$PID" = 0 ] || ! alive; then echo "not running"; exit 0; fi
 kill -TERM -- "-$PID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null
 for i in 1 2 3 4 5 6 7 8; do alive || break; sleep 1; done
 if alive; then kill -KILL -- "-$PID" 2>/dev/null || kill -KILL "$PID" 2>/dev/null; echo "killed"; else echo "stopped"; fi
-`);
+`, platform);
 }
 
 /** One-shot (non-detached) tool call with argv from the same encoding, e.g. --probe / --dry-run / --version. */
-export function buildOnceProgram({ argvB64, wantStdin = false, nonce = "" }) {
+export function buildOnceProgram({ argvB64, wantStdin = false, nonce = "", platform } = {}) {
   const TX = exitToken(nonce);
-  return wrap(`
+  return encodeToolEvalProgram(`
 ${wantStdin ? READ_SECRETS : ""}
 ${PATH_LINE}
 BIN=$(command -v tool-eval-bench) || { echo "tool-eval-bench is not installed"; echo "${TX}127"; exit 0; }
@@ -145,12 +193,12 @@ ${EXPAND_HOME}
 mkdir -p "${WORK_DIR}" && cd "${WORK_DIR}" || exit 1
 timeout 90 "$BIN" "\${ARGS[@]}" 2>&1 < /dev/null
 echo "${TX}$?"
-`);
+`, platform);
 }
 
 /** Is the tool installed, which version, and what could install it? Key=value lines. */
-export function buildStatusProgram() {
-  return wrap(`
+export function buildStatusProgram({ platform } = {}) {
+  return encodeToolEvalProgram(`
 ${PATH_LINE}
 BIN=$(command -v tool-eval-bench); echo "BIN=\${BIN:-}"
 if [ -n "$BIN" ]; then echo "VERSION=$(timeout 20 "$BIN" --version 2>&1 | head -n 1)"; fi
@@ -158,12 +206,12 @@ echo "UV=$(command -v uv || true)"
 echo "PYTHON=$(command -v python3 || true)"
 if command -v python3 >/dev/null 2>&1; then echo "PYTHON_VERSION=$(python3 --version 2>&1)"; fi
 echo "WORKDIR=${WORK_DIR}"
-`);
+`, platform);
 }
 
 /** The latest commit of the tool's default branch on GitHub, read from the Spark (it has the internet access the install needs). */
-export function buildUpdateCheckProgram() {
-  return wrap(`
+export function buildUpdateCheckProgram({ platform } = {}) {
+  return encodeToolEvalProgram(`
 if command -v python3 >/dev/null 2>&1; then
 python3 - <<'PY'
 import json, urllib.request
@@ -182,7 +230,7 @@ PY
 else
   echo "ERROR=python3 is not installed on this Spark"
 fi
-`);
+`, platform);
 }
 
 export const INSTALL_SOURCE = "git+https://github.com/SeraphimSerapis/tool-eval-bench.git";
@@ -198,39 +246,39 @@ export function installCommandLine({ extras = [], upgrade = false } = {}) {
   return upgrade ? `uv tool upgrade tool-eval-bench || ${reinstall}` : reinstall;
 }
 
-export function buildInstallProgram({ extras = [], upgrade = false, nonce = "" } = {}) {
+export function buildInstallProgram({ extras = [], upgrade = false, nonce = "", platform } = {}) {
   const TX = exitToken(nonce);
   const cmd = installCommandLine({ extras, upgrade });
-  return wrap(`
+  return encodeToolEvalProgram(`
 ${PATH_LINE}
 command -v uv >/dev/null 2>&1 || { echo "[sparkdash] uv is not installed on this Spark."; echo "[sparkdash] Install it first (https://docs.astral.sh/uv/), then retry."; echo "${TX}127"; exit 0; }
 echo "[sparkdash] $ ${cmd.replace(/"/g, '\\"')}"
 { ${cmd}; } 2>&1 < /dev/null
 echo "${TX}$?"
-`);
+`, platform);
 }
 
 /** Print the result file (size-guarded) so the server can read it. */
-export function buildReadResultProgram({ runId, maxBytes = 30 * 1024 * 1024 }) {
-  return wrap(`
+export function buildReadResultProgram({ runId, maxBytes = 30 * 1024 * 1024, platform } = {}) {
+  return encodeToolEvalProgram(`
 R="${RUN_ROOT}/${runId}/result.json"
 [ -f "$R" ] || { echo "__NORESULT__"; exit 0; }
 SZ=$(wc -c < "$R")
 [ "$SZ" -le ${maxBytes} ] || { echo "__TOOBIG__$SZ"; exit 0; }
 cat "$R"
-`);
+`, platform);
 }
 
-export function buildDeleteRunProgram({ runId }) {
-  return wrap(`rm -rf "${RUN_ROOT}/${runId}"; echo ok`);
+export function buildDeleteRunProgram({ runId, platform } = {}) {
+  return encodeToolEvalProgram(`rm -rf "${RUN_ROOT}/${runId}"; echo ok`, platform);
 }
 
 /** Is a run still alive, and how did it end? Prints ALIVE or EXIT=<code> (or GONE). */
-export function buildCheckProgram({ runId }) {
-  return wrap(`
+export function buildCheckProgram({ runId, platform } = {}) {
+  return encodeToolEvalProgram(`
 ${dirs(runId)}
 ${HELPERS}
 [ -d "$RD" ] || { echo GONE; exit 0; }
 if [ "$PID" != 0 ] && alive; then echo ALIVE; else echo "EXIT=$(cat "$X" 2>/dev/null || echo -1)"; fi
-`);
+`, platform);
 }
