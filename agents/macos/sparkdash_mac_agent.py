@@ -227,11 +227,35 @@ def parse_vm_stat(text: str) -> dict[str, int]:
     }
 
 
-def unified_memory(vm: dict[str, int], memsize_bytes: int, counters: dict[str, str] | None = None) -> dict[str, object]:
+def parse_gpu_in_use_bytes(text: str) -> int | None:
+    """Bytes of unified memory the GPU driver holds: the sum of every
+    `"In use system memory"=N` in `ioreg -c IOAccelerator`; None when absent."""
+    values = re.findall(r'"In use system memory"=(\d+)', text or "")
+    return sum(int(v) for v in values) if values else None
+
+
+def gpu_in_use_bytes() -> int | None:
+    return parse_gpu_in_use_bytes(run(["/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"], timeout=3.0))
+
+
+def gpu_share_mb(gpu_bytes: int | None, used_mb: float) -> int | None:
+    """The GPU's share of memory in use (MiB), as SystemCollector.macGpuUsedMB:
+    None when unread or implausible (at or above the whole pool's use)."""
+    if gpu_bytes is None or not used_mb or used_mb <= 0:
+        return None
+    mb = int(round(gpu_bytes / MB))
+    return None if mb > used_mb else mb
+
+
+def unified_memory(vm: dict[str, int], memsize_bytes: int, counters: dict[str, str] | None = None,
+                   gpu_bytes: int | None = None) -> dict[str, object]:
     """RAM in MiB, native pressure, and optional disjoint physical page slices.
 
     Direct kernel counters define physical use when available. Otherwise retain
     the legacy anonymous/wired/compressor usage estimate without inventing slices.
+    `gpuUsed` is the GPU driver's own figure (`gpu_bytes`), not wired memory:
+    wired also holds the kernel's and drivers' pages, several GiB on an idle Mac.
+    Without a plausible driver figure the pool stays unsplit (`gpuUsed` 0).
     """
     def to_mb(count: int) -> int:
         return int(round(count * vm["pageSize"] / MB))
@@ -241,9 +265,7 @@ def unified_memory(vm: dict[str, int], memsize_bytes: int, counters: dict[str, s
         app_pages = max(0, vm["anonymous"] - vm["purgeable"])
     else:  # older vm_stat without an "Anonymous pages" line: fall back to active
         app_pages = vm["active"]
-    gpu_used = to_mb(vm["wired"])
-    cpu_used = to_mb(app_pages + vm["compressed"])
-    used = min(total or float("inf"), gpu_used + cpu_used)
+    used = min(total or float("inf"), to_mb(vm["wired"] + app_pages + vm["compressed"]))
     available = max(0, total - used)
     percentage = int(round(used / total * 100)) if total > 0 else 0
     counters = counters or {}
@@ -266,9 +288,9 @@ def unified_memory(vm: dict[str, int], memsize_bytes: int, counters: dict[str, s
         else:
             available = int(round(physical["cached"] + physical["free"]))
             used = total - available
-            gpu_used = min(gpu_used, used)
-            cpu_used = used - gpu_used
             percentage = int(round(used / total * 100))
+    gpu_used = gpu_share_mb(gpu_bytes, used) or 0
+    cpu_used = int(used) - gpu_used
     return {
         "total": total,
         "gpuUsed": gpu_used,
@@ -1318,7 +1340,10 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
 
     vm = parse_vm_stat(run(["vm_stat"], timeout=3.0))
     memsize = sysctl_read(["hw.memsize", "vm.swapusage", "vm.page_pageable_internal_count", "vm.page_pageable_external_count", "vm.page_free_count", "vm.page_wired_count", "vm.page_purgeable_count", "kern.memorystatus_vm_pressure_level"])
-    memory = unified_memory(vm, int(memsize.get("hw.memsize") or 0), memsize)
+    gpu_bytes = gpu_in_use_bytes()
+    memory = unified_memory(vm, int(memsize.get("hw.memsize") or 0), memsize, gpu_bytes)
+    if gpu_share_mb(gpu_bytes, memory["used"]) is None:
+        unavailable.append({"metric": "memory.gpu", "reason": "GPU driver memory (ioreg IOAccelerator) unavailable or implausible"})
     memory["swap"] = parse_swap_usage(memsize.get("vm.swapusage"))
     memory["source"] = "vm_stat"
 

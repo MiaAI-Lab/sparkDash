@@ -262,8 +262,8 @@ class ParsingTests(unittest.TestCase):
         mem = agent.unified_memory(vm, memsize)
         self.assertEqual(vm["pageSize"], 16384)
         self.assertEqual(mem["total"], 262144)
-        self.assertEqual(mem["gpuUsed"], 185502)
-        self.assertEqual(mem["cpuUsed"], 9802)
+        self.assertEqual(mem["gpuUsed"], 0)  # no driver figure: the pool stays unsplit
+        self.assertEqual(mem["cpuUsed"], 195304)
         self.assertEqual(mem["used"], 195304)
         self.assertEqual(mem["available"], 66840)
         self.assertEqual(mem["percentage"], 75)
@@ -273,9 +273,25 @@ class ParsingTests(unittest.TestCase):
         vm = agent.parse_vm_stat(fixture("vm_stat-unwired.txt"))
         memsize = int(agent.parse_sysctl(fixture("sysctl.txt"))["hw.memsize"])
         mem = agent.unified_memory(vm, memsize)
-        self.assertEqual(mem["gpuUsed"], 4585)
-        self.assertEqual(mem["cpuUsed"], 192794)
+        self.assertEqual(mem["gpuUsed"], 0)
         self.assertEqual(mem["used"], 197379)
+
+    def test_gpu_share_is_the_driver_figure_not_wired_memory(self):
+        vm = agent.parse_vm_stat(fixture("vm_stat.txt"))
+        memsize = int(agent.parse_sysctl(fixture("sysctl.txt"))["hw.memsize"])
+        ioreg = '"In use system memory"=104857600\n"In use system memory"=52428800\n'
+        mem = agent.unified_memory(vm, memsize, None, agent.parse_gpu_in_use_bytes(ioreg))
+        self.assertEqual(mem["gpuUsed"], 150)  # 100 + 50 MiB across accelerators
+        self.assertEqual(mem["cpuUsed"], 195304 - 150)
+        self.assertEqual(mem["used"], 195304)
+        self.assertNotEqual(mem["gpuUsed"], round(vm["wired"] * vm["pageSize"] / agent.MB))
+
+    def test_gpu_share_reading_edge_cases(self):
+        self.assertIsNone(agent.parse_gpu_in_use_bytes(""))
+        self.assertIsNone(agent.parse_gpu_in_use_bytes('"Device Utilization %"=3'))
+        self.assertEqual(agent.gpu_share_mb(0, 1000), 0)  # a real zero stays a reading
+        self.assertIsNone(agent.gpu_share_mb(None, 1000))
+        self.assertIsNone(agent.gpu_share_mb(2000 * agent.MB, 1000))  # above the pool's use
 
     def test_boot_time_and_swap(self):
         sys = agent.parse_sysctl(fixture("sysctl.txt"))

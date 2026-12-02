@@ -23,8 +23,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (name) => fs.readFileSync(path.join(here, "fixtures", "mac", name), "utf8");
 
 const SECTION = "__SPARKDASH_SECTION__";
-const snapshotOutput = ({ netstat = fx("netstat.txt") } = {}) =>
+const snapshotOutput = ({ netstat = fx("netstat.txt"), gpuMemory = null } = {}) =>
   [
+    ...(gpuMemory == null ? [] : [`${SECTION}gpu_memory`, gpuMemory]),
     `${SECTION}sysctl`,
     fx("sysctl.txt"),
     `${SECTION}vm_stat`,
@@ -58,8 +59,8 @@ test("vm_stat and memsize give unified memory in MB", () => {
   assert.equal(vm.anonymous, 533845);
   const mem = unifiedMemoryFromVmStat(vm, parseSysctl(fx("sysctl.txt"))["hw.memsize"]);
   assert.equal(mem.total, 262144);
-  assert.equal(mem.gpuUsed, 185502);
-  assert.equal(mem.cpuUsed, 9802);
+  assert.equal(mem.gpuUsed, 0, "wired memory is not the GPU's share; the pool stays unsplit");
+  assert.equal(mem.cpuUsed, 195304);
   assert.equal(mem.used, 195304);
   assert.equal(mem.available, 66840);
   assert.equal(mem.percentage, 75);
@@ -71,8 +72,6 @@ test("an idle MLX model that macOS un-wired still counts as memory in use", () =
   // from wired to anonymous app memory; nothing was freed.
   const vm = parseVmStat(fx("vm_stat-unwired.txt"));
   const mem = unifiedMemoryFromVmStat(vm, parseSysctl(fx("sysctl.txt"))["hw.memsize"]);
-  assert.equal(mem.gpuUsed, 4585);
-  assert.equal(mem.cpuUsed, 192794);
   assert.equal(mem.used, 197379);
   assert.equal(mem.available, 64765);
   assert.equal(mem.percentage, 75);
@@ -82,7 +81,7 @@ test("vm_stat without an Anonymous pages line falls back to active pages", () =>
   const vm = parseVmStat(fx("vm_stat.txt").replace(/^Anonymous pages:.*$/m, ""));
   assert.equal(vm.anonymous, 0);
   const mem = unifiedMemoryFromVmStat(vm, parseSysctl(fx("sysctl.txt"))["hw.memsize"]);
-  assert.equal(mem.cpuUsed, 12090);
+  assert.equal(mem.used, 197592); // wired + active + compressor
 });
 
 test("sysctl, boot time and swap parse", () => {
@@ -216,7 +215,8 @@ test("collector batches non-sudo reads into one SSH call and maps shapes", async
   assert.equal(cpu.usage, 4);
   assert.equal(ram.total, 262144);
   assert.equal(ram.swap.used, 78);
-  assert.equal(um.gpuUsed, 185502);
+  assert.equal(um.gpuUsed, 0, "no GPU driver figure in this snapshot");
+  assert.equal(um.cpuUsed, um.used);
   assert.deepEqual(um.bandwidth, { current: 0, peak: 0 });
   assert.equal(storage[0].label, "/System/Volumes/Data");
   assert.equal(gpu.usage, 100);
@@ -227,6 +227,22 @@ test("collector batches non-sudo reads into one SSH call and maps shapes", async
   assert.equal(gpu.throttle.smClockMHz, 1620);
   assert.equal(gpu.powermetricsAvailable, true);
   assert.equal((await collector.collectCpu()).draw, 5.1);
+});
+
+test("the GPU's share of unified memory is the driver's figure, not wired memory", async () => {
+  const gpuMemory = '"In use system memory"=104857600\n"In use system memory"=52428800';
+  const { collector, calls } = collectorWith((cmd) =>
+    cmd.includes("powermetrics") ? "" : snapshotOutput({ gpuMemory })
+  );
+  const um = await collector.collectUnifiedMemory();
+  assert.match(calls[0], /IOAccelerator/);
+  assert.equal(um.gpuUsed, 150);
+  assert.equal(um.cpuUsed, um.used - 150);
+
+  const implausible = collectorWith(() => snapshotOutput({ gpuMemory: '"In use system memory"=999999999999999' }));
+  const unsplit = await implausible.collector.collectUnifiedMemory();
+  assert.equal(unsplit.gpuUsed, 0, "a figure above the pool's use leaves it unsplit");
+  assert.equal(unsplit.cpuUsed, unsplit.used);
 });
 
 test("network speeds come from counter deltas between samples", async () => {
