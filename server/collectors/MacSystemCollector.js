@@ -1,4 +1,4 @@
-import { SystemCollector, tagCollectionResult } from "./SystemCollector.js";
+import { SystemCollector, tagCollectionResult, parseMacGpuMemory, macGpuUsedMB } from "./SystemCollector.js";
 import { sshExec } from "./ssh.js";
 import { macMemoryFromOutput, macMemoryPressure } from "./macMemory.js";
 
@@ -29,6 +29,8 @@ const SNAPSHOT_CMD = [
   "top -l 1 -n 0 -s 0 2>/dev/null | grep -E '^CPU usage'",
   `echo ${SECTION}df`,
   "df -k / /System/Volumes/Data 2>/dev/null",
+  `echo ${SECTION}gpu_memory`,
+  "/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o '\"In use system memory\"=[0-9]*' || true",
   `echo ${SECTION}netstat`,
   "IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}'); [ -n \"$IF\" ] && netstat -ib -I \"$IF\" 2>/dev/null; [ -n \"$IF\" ] && echo \"ip $(ipconfig getifaddr \"$IF\" 2>/dev/null)\"",
 ].join("; ");
@@ -108,21 +110,21 @@ export function parseVmStat(text) {
  * File-backed cache counts as available. Metal wires GPU allocations (MLX
  * weights, KV cache) while they are in use, but an idle MLX server's model can
  * be un-wired back into ordinary anonymous memory without being freed, so
- * wired alone is not "memory in use". `gpuUsed` is the currently wired share.
+ * wired alone is not "memory in use". Wired also holds the kernel's pages, so it
+ * is not the GPU's share either: the pool is returned unsplit (`gpuUsed` 0) and
+ * the collector fills the share from the GPU driver's own figure.
  */
 export function unifiedMemoryFromVmStat(vm, memsizeBytes, pressureLevel) {
   const toMB = (count) => Math.round((count * vm.pageSize) / MB);
   const total = Math.round((Number(memsizeBytes) || 0) / MB);
   // Older vm_stat builds without an "Anonymous pages" line: fall back to active.
   const appPages = vm.anonymous > 0 ? Math.max(0, vm.anonymous - vm.purgeable) : vm.active;
-  const gpuUsed = toMB(vm.wired);
-  const cpuUsed = toMB(appPages + vm.compressed);
-  const used = Math.min(total || Infinity, gpuUsed + cpuUsed);
+  const used = Math.min(total || Infinity, toMB(vm.wired + appPages + vm.compressed));
   const available = Math.max(0, total - used);
   const percentage = total > 0 ? Math.round((used / total) * 100) : 0;
   const memoryPressure = macMemoryPressure(pressureLevel);
   const oomRisk = ({ normal: "low", warning: "medium", critical: "high" })[memoryPressure] ?? null;
-  return { total, gpuUsed, cpuUsed, used, available, percentage, oomRisk, memoryPressure };
+  return { total, gpuUsed: 0, cpuUsed: used, used, available, percentage, oomRisk, memoryPressure };
 }
 
 /** CPU usage percentage from top's "CPU usage: 2.0% user, 6.25% sys, 91.74% idle". */
@@ -286,7 +288,7 @@ export class MacSystemCollector extends SystemCollector {
     const mem = unifiedMemoryFromVmStat(parseVmStat(snap.vm_stat), sys["hw.memsize"], sys["kern.memorystatus_vm_pressure_level"]);
     const native = macMemoryFromOutput(`${snap.sysctl}\n${snap.vm_stat}`);
     const used = native.used ?? mem.used;
-    const gpuUsed = Math.min(mem.gpuUsed, used);
+    const gpuUsed = macGpuUsedMB({ gpuInUseBytes: parseMacGpuMemory(snap.gpu_memory) }, used) ?? 0;
     return { ...mem, ...native, gpuUsed, cpuUsed: used - gpuUsed };
   }
 
