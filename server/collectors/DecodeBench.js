@@ -560,8 +560,10 @@ export async function runConcurrencyWave({
     return empty;
   }
 
-  const ok = results.filter((r) => !r.error && r.decodeTokens > 0);
-  const failed = results.filter((r) => r.error || r.decodeTokens <= 0);
+  // Usage can arrive without any generated delta, leaving no decode timestamp.
+  const hasTimedDecode = (result) => !result.error && result.decodeTokens > 0 && result.tFirst != null;
+  const ok = results.filter(hasTimedDecode);
+  const failed = results.filter((result) => !hasTimedDecode(result));
   const decodeTpsList = ok.map((r) => r.decodeTps);
   const ttftList = ok.map((r) => r.ttftMs);
   const prefillTpsList = ok.map((r) => r.prefillTps).filter((n) => n > 0);
