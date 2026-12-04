@@ -78,3 +78,50 @@ test("a wave reports a live rate while the engine publishes no live counters of 
   assert.ok(readings.some((v) => v > 20), `expected tokens/s well above 0, got ${JSON.stringify(readings)}`);
   assert.equal(live.at(-1), null); // cleared when the wave ends
 });
+
+test("a usage-only stream does not contribute to timed wave throughput", async (t) => {
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      const usageOnly = requests++ === 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const send = (frame) => res.write("data: " + JSON.stringify(frame) + "\n\n");
+      const finish = (completionTokens) => {
+        send({ choices: [{ delta: {}, finish_reason: "length" }] });
+        send({ choices: [], usage: { prompt_tokens: 5, completion_tokens: completionTokens } });
+        res.end("data: [DONE]\n\n");
+      };
+      send({ choices: [{ delta: { role: "assistant" } }] });
+      if (usageOnly) {
+        finish(16);
+        return;
+      }
+      send({ choices: [{ delta: { reasoning_content: "first" } }] });
+      setTimeout(() => {
+        send({ choices: [{ delta: { reasoning_content: " second" } }] });
+        finish(2);
+      }, 25);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+
+  const wave = await runConcurrencyWave({
+    baseUrl: "http://127.0.0.1:" + server.address().port,
+    modelId: "m",
+    concurrency: 2,
+    maxTokens: 16,
+    thinking: true,
+  });
+
+  assert.equal(requests, 2);
+  assert.equal(wave.streamsOk, 1);
+  assert.equal(wave.streamsFailed, 1);
+  assert.equal(wave.totalDecodeTokens, 1);
+  assert.equal(wave.totalCompletionTokens, 2);
+  assert.ok(wave.aggregateDecodeTps > 0);
+});
