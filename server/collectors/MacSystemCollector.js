@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { SystemCollector, tagCollectionResult, parseMacGpuMemory, macGpuUsedMB } from "./SystemCollector.js";
 import { sshExec } from "./ssh.js";
 import { macMemoryFromOutput, macMemoryPressure } from "./macMemory.js";
+
+const macTempProbeUrl = new URL("./macTempProbe.py", import.meta.url);
 
 /**
  * MacSystemCollector — hardware metrics for an Apple Silicon Mac (unit kind
@@ -15,6 +18,14 @@ import { macMemoryFromOutput, macMemoryPressure } from "./macMemory.js";
 
 const SNAPSHOT_TTL_MS = 1500;
 const POWERMETRICS_BACKOFF_MS = 5 * 60 * 1000;
+// A full HID sensor pass costs ~0.1 s of remote CPU (tens of sensors, one kernel
+// round trip each), so temperature is read on its own slower cadence, not every poll.
+const MACTEMP_TTL_MS = 3000;
+const MACTEMP_BACKOFF_MS = 60 * 1000;
+// Same plausibility band the probe applies. A reading outside it is a broken
+// sensor, not a cold or hot Mac, so it must not reach the UI as a number.
+const MACTEMP_PLAUSIBLE_MIN = 0;
+const MACTEMP_PLAUSIBLE_MAX = 150;
 const MB = 1024 * 1024;
 
 const SECTION = "__SPARKDASH_SECTION__";
@@ -39,6 +50,12 @@ const SNAPSHOT_CMD = [
 
 const POWERMETRICS_CMD =
   "sudo -n powermetrics -n 1 -i 500 --samplers gpu_power,cpu_power,thermal 2>/dev/null";
+
+// The probe source travels on stdin (never argv), same seam as the training
+// progress probe. `command -v` keeps a Mac without python3 a quiet "unavailable"
+// instead of a shell error on every poll.
+const MACTEMP_CMD =
+  "if command -v python3 >/dev/null 2>&1; then python3 -I -S -; else printf '%s' 'SPARKDASH_PYTHON3_UNAVAILABLE'; fi";
 
 /** Split sentinel-delimited output into { name: text }. */
 export function splitSections(output) {
@@ -274,6 +291,40 @@ export function macGpuAvailability({ powermetrics, temperature, usage, powerDraw
   };
 }
 
+/**
+ * The probe's JSON, or null when there is nothing trustworthy to report.
+ * A missing python3, a crash, an implausible reading and "no sensors" all
+ * collapse to null so the UI keeps showing unavailable rather than a zero.
+ */
+export function parseMacTemps(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed || trimmed === "SPARKDASH_PYTHON3_UNAVAILABLE") return null;
+  let doc;
+  try {
+    doc = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!doc || doc.ok !== true) return null;
+  const finite = (entry) =>
+    entry &&
+    Number.isFinite(entry.celsius) &&
+    entry.celsius > MACTEMP_PLAUSIBLE_MIN &&
+    entry.celsius < MACTEMP_PLAUSIBLE_MAX
+      ? {
+          celsius: entry.celsius,
+          sensors: Number.isFinite(entry.sensors) ? entry.sensors : null,
+          // Which sensor group answered, in the vocabulary CpuMetrics already
+          // documents ("smc", "powermetrics"). Dropped when the probe omits it.
+          source: typeof entry.source === "string" && entry.source ? entry.source : null,
+        }
+      : null;
+  const cpu = finite(doc.cpu);
+  const gpu = finite(doc.gpu);
+  if (!cpu && !gpu) return null;
+  return { cpu, gpu };
+}
+
 export class MacSystemCollector extends SystemCollector {
   /**
    * @param {object} spark
@@ -288,11 +339,20 @@ export class MacSystemCollector extends SystemCollector {
     this._lastNet = null;
     this._lastPower = null;
     this._powermetricsBlockedUntil = 0;
+    /** @type {{ at: number, data: { cpu: object | null, gpu: object | null } } | null} */
+    this._tempCache = null;
+    /** @type {Promise<{ cpu: object | null, gpu: object | null } | null>} */
+    this._tempInflight = null;
+    this._lastTemp = null;
+    this._tempBlockedUntil = 0;
   }
 
   _defaultGpu() {
     return { ...super._defaultGpu(), temperature: null, unavailable: [
-      { metric: "gpu.temperature", reason: "temperature is not reported by this Mac" },
+      // powermetrics prints no die temperature on Apple Silicon, so the only source
+      // is the AppleSMC Tg* sensors. This entry only survives when that probe
+      // failed; collectGpu drops it once a reading exists.
+      { metric: "gpu.temperature", reason: "AppleSMC Tg* sensors unreadable on this Mac (temperature probe failed or unavailable)" },
     ] };
   }
 
@@ -345,6 +405,51 @@ export class MacSystemCollector extends SystemCollector {
     }
   }
 
+  /**
+   * SoC die and SSD temperatures from the HID thermal services (IOHIDEventSystemClient).
+   * Unprivileged, but a full pass costs the remote ~0.1 s of CPU, so results are
+   * cached for MACTEMP_TTL_MS and a failure backs off rather than being retried
+   * on every poll.
+   * @returns {Promise<{ cpu: object | null, gpu: object | null } | null>}
+   */
+  async _temps() {
+    const now = Date.now();
+    if (this._tempCache && now - this._tempCache.at < MACTEMP_TTL_MS) return this._tempCache.data;
+    if (now < this._tempBlockedUntil) return this._lastTemp;
+    if (this._tempInflight) return this._tempInflight;
+    this._tempInflight = this._readTemps()
+      .then((data) => {
+        if (!data) {
+          // Probe missing, python3 absent, or nothing plausible read: stop asking.
+          this._tempBlockedUntil = Date.now() + MACTEMP_BACKOFF_MS;
+          this._lastTemp = null;
+          return null;
+        }
+        this._tempCache = { at: Date.now(), data };
+        this._lastTemp = data;
+        return data;
+      })
+      .catch(() => {
+        this._tempBlockedUntil = Date.now() + MACTEMP_BACKOFF_MS;
+        this._lastTemp = null;
+        return null;
+      })
+      .finally(() => {
+        this._tempInflight = null;
+      });
+    return this._tempInflight;
+  }
+
+  async _readTemps() {
+    const source = await readFile(macTempProbeUrl, "utf8");
+    const out = await this._sshExec(this.spark, MACTEMP_CMD, {
+      input: source,
+      timeoutMs: 8000,
+      maxBuffer: 256 * 1024,
+    });
+    return parseMacTemps(out);
+  }
+
   async _unified(snap) {
     snap = snap ?? (await this._snapshot());
     const sys = parseSysctl(snap.sysctl);
@@ -357,22 +462,30 @@ export class MacSystemCollector extends SystemCollector {
 
   async collectGpu() {
     try {
-      const [power, mem] = await Promise.all([this._powermetrics(), this._unified()]);
+      const [power, mem, temps] = await Promise.all([this._powermetrics(), this._unified(), this._temps()]);
       const base = this._defaultGpu();
+      // powermetrics prints no die temperature on Apple Silicon; the GPU's thermal
+      // sensors are AppleSMC Tg* keys, readable unprivileged. When the probe is
+      // unavailable the field stays null and `gpuUnavailable` is what the UI shows.
+      const gpuTemperature = temps?.gpu?.celsius ?? null;
+      const gpuUnavailable = gpuTemperature == null ? base.unavailable : [];
       if (!power) {
         return tagCollectionResult({
           ...base,
+          unavailable: gpuUnavailable,
+          temperature: gpuTemperature,
           usage: null,
           power: { draw: null, limit: 0, systemDraw: null },
           vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
           powermetricsAvailable: false,
-          metricAvailability: macGpuAvailability({ powermetrics: false, temperature: null }),
+          metricAvailability: macGpuAvailability({ powermetrics: false, temperature: gpuTemperature }),
         }, mem.total > 0);
       }
       const thermal = power.thermalPressure && power.thermalPressure !== "Nominal";
       return tagCollectionResult({
         ...base,
-        temperature: null,
+        unavailable: gpuUnavailable,
+        temperature: gpuTemperature,
         usage: Number.isFinite(power.gpuActivePct) ? Math.round(power.gpuActivePct) : null,
         power: {
           draw: Number.isFinite(power.gpuW) ? power.gpuW : null,
@@ -384,7 +497,7 @@ export class MacSystemCollector extends SystemCollector {
         throttle: this._buildThrottle({ swThermal: thermal, smClockMHz: power.gpuFreqMHz }),
         thermalPressure: power.thermalPressure,
         powermetricsAvailable: true,
-        metricAvailability: macGpuAvailability({ powermetrics: true, temperature: null, usage: power.gpuActivePct, powerDraw: power.gpuW, memory: mem.total }),
+        metricAvailability: macGpuAvailability({ powermetrics: true, temperature: gpuTemperature, usage: power.gpuActivePct, powerDraw: power.gpuW, memory: mem.total }),
       }, mem.total > 0);
     } catch (err) {
       console.error(`[MacSystemCollector] GPU error for ${this.spark.id}:`, err.message);
@@ -394,13 +507,28 @@ export class MacSystemCollector extends SystemCollector {
 
   async collectCpu() {
     try {
-      const snap = await this._snapshot();
+      const [snap, temps] = await Promise.all([this._snapshot(), this._temps()]);
       const parsedUsage = parseTopCpu(snap.top);
       const valid = parsedUsage != null && Number.isFinite(parsedUsage);
       const usage = valid ? parsedUsage : null;
       this.lastCpuUsagePct = usage;
       const draw = Number.isFinite(this._lastPower?.cpuW) ? this._lastPower.cpuW : null;
-      return tagCollectionResult({ usage, usageAvailable: valid, temperature: null, draw, tdp: 0 }, valid);
+      // Mean over the AppleSMC Tp/Te/Ts group, the same convention
+      // agents/macos/sparkdash_mac_agent.py uses. No Apple Silicon chip exposes a
+      // sensor literally named "CPU temperature", so this is a group mean rather
+      // than a per-cluster reading. See macTempProbe.py for the mapping.
+      const temperature = temps?.cpu?.celsius ?? null;
+      const measured = temperature != null;
+      // CpuPanel picks its provenance tooltip from temperatureLabel: left unset,
+      // the reading gets described as "an ACPI/board thermal zone", which is wrong
+      // for Apple Silicon. "CPU" is what SystemCollector uses for a CPU sensor
+      // group, and it keeps the tile titled simply "CPU temperature".
+      const temperatureLabel = measured ? "CPU" : null;
+      const temperatureSource = measured ? temps?.cpu?.source ?? null : null;
+      return tagCollectionResult(
+        { usage, usageAvailable: valid, temperature, temperatureLabel, temperatureSource, draw, tdp: 0 },
+        valid
+      );
     } catch (err) {
       console.error(`[MacSystemCollector] CPU error for ${this.spark.id}:`, err.message);
       return this._defaultCpu();
