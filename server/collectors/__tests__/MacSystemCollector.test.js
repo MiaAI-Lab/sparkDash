@@ -7,6 +7,7 @@ import {
   MacSystemCollector,
   parseBootTime,
   parseDf,
+  parseMacTemps,
   parseNetstatBytes,
   parsePowermetrics,
   parseSwapUsage,
@@ -140,9 +141,11 @@ test("section splitting keeps each command's output", () => {
 });
 
 test("collector batches non-sudo reads into one SSH call and maps shapes", async () => {
-  const { collector, calls } = collectorWith((cmd) =>
-    cmd.includes("powermetrics") ? fx("powermetrics-busy.txt") : snapshotOutput()
-  );
+  const { collector, calls } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return fx("powermetrics-busy.txt");
+    if (cmd.includes("python3")) return fx("mactemp.json");
+    return snapshotOutput();
+  });
   const [cpu, ram, um, storage, gpu] = await Promise.all([
     collector.collectCpu(),
     collector.collectRam(),
@@ -150,14 +153,23 @@ test("collector batches non-sudo reads into one SSH call and maps shapes", async
     collector.collectStorage(),
     collector.collectGpu(),
   ]);
-  assert.equal(calls.filter((c) => !c.includes("powermetrics")).length, 1);
+  // Two distinct remote programs, not two calls per collector: the batched shell
+  // snapshot and the temperature probe. Both run unprivileged, and collectCpu and
+  // collectGpu share one probe call through the in-flight dedup.
+  assert.equal(calls.filter((c) => !c.includes("powermetrics") && !c.includes("python3")).length, 1);
+  assert.equal(calls.filter((c) => c.includes("python3")).length, 1);
   assert.equal(cpu.usage, 4);
+  assert.equal(cpu.temperature, 48.49);
+  assert.equal(cpu.temperatureSource, "smc", "the sensor group that answered is forwarded for the panel tooltip");
+  assert.equal(cpu.temperatureLabel, "CPU", "unset, CpuPanel would label this an ACPI/board thermal zone");
   assert.equal(ram.total, 262144);
   assert.equal(ram.swap.used, 78);
   assert.equal(um.gpuUsed, 185502);
   assert.deepEqual(um.bandwidth, { current: 0, peak: 0 });
   assert.equal(storage[0].label, "/System/Volumes/Data");
   assert.equal(gpu.usage, 100);
+  assert.equal(gpu.temperature, 52.61, "GPU die temperature comes from AppleSMC Tg* in the same probe call");
+  assert.deepEqual(gpu.unavailable, [], "a real reading clears the unavailable reason");
   assert.equal(gpu.power.draw, 84.9);
   assert.equal(gpu.power.systemDraw, 90);
   assert.equal(gpu.vram.total, 262144);
@@ -196,6 +208,39 @@ test("sudo refusal leaves GPU fields at defaults and backs off", async () => {
   collector._snapshotCache = null;
   await collector.collectGpu();
   assert.equal(calls.filter((c) => c.includes("powermetrics")).length, 1);
+});
+
+test("parseMacTemps keeps plausible readings and rejects everything else", () => {
+  assert.deepEqual(parseMacTemps(fx("mactemp.json")), {
+    cpu: { celsius: 48.49, sensors: 36, source: "smc" },
+    gpu: { celsius: 52.61, sensors: 84, source: "smc" },
+  });
+  assert.equal(parseMacTemps("SPARKDASH_PYTHON3_UNAVAILABLE"), null);
+  assert.equal(parseMacTemps(""), null);
+  assert.equal(parseMacTemps("not json"), null);
+  assert.equal(parseMacTemps('{"ok":false,"error":"no AppleSMC temperature sensor produced a reading"}'), null);
+  // Outside the plausible band is a broken sensor, not a very cold or hot Mac.
+  assert.equal(parseMacTemps('{"ok":true,"gpu":{"celsius":900,"sensors":3}}'), null);
+  // An empty GPU group stays null rather than inheriting the CPU number, and a
+  // probe that omits `source` yields null instead of an invented label.
+  assert.deepEqual(parseMacTemps('{"ok":true,"cpu":{"celsius":44.2,"sensors":12}}'), {
+    cpu: { celsius: 44.2, sensors: 12, source: null },
+    gpu: null,
+  });
+});
+
+test("an unavailable HID probe leaves CPU temperature null and backs off", async () => {
+  const { collector, calls } = collectorWith((cmd) => {
+    if (cmd.includes("python3")) return "SPARKDASH_PYTHON3_UNAVAILABLE";
+    if (cmd.includes("powermetrics")) return "";
+    return snapshotOutput();
+  });
+  const cpu = await collector.collectCpu();
+  assert.equal(cpu.temperature, null);
+  assert.equal(cpu.usage, 4, "the unprivileged snapshot still works without the probe");
+  collector._snapshotCache = null;
+  await collector.collectCpu();
+  assert.equal(calls.filter((c) => c.includes("python3")).length, 1);
 });
 
 test("malformed or failing output returns default shapes without throwing", async () => {
