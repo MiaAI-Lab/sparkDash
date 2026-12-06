@@ -303,6 +303,186 @@ test("llama.cpp probe: slot deltas → tok/s; props for model", async (t) => {
   assert.equal(snap.uncachedPrefillTps, null);
 });
 
+test("llama.cpp/halogen: /slots without counters falls back to /metrics", async (t) => {
+  const now = freezeProbeClock(t);
+  const probe = new LlmProbe({ lanIp: "10.0.0.1" }, 8103);
+  probe.serverIsOpenAI = false;
+  probe.backendType = "llama.cpp";
+  probe.authOpen = true;
+  probe._lastDetectAt = now;
+  probe.lastProbeTime = now - 2000;
+  probe.lastTokenCounts = { input: 1000, output: 500 };
+  probe._tokenCountsSeeded = true;
+  probe.lastPrefillKinds = { cached: 100, computed: 50 };
+  const hits = [];
+  probe._fetch = async (url) => {
+    const u = String(url);
+    hits.push(u.replace(/^https?:\/\/[^/]+/, ""));
+    if (u.endsWith("/slots")) {
+      return jsonRes([
+        { id: 0, n_ctx: 262144 },
+        { id: 1, n_ctx: 262144 },
+        { id: 2, n_ctx: 262144 },
+        { id: 3, n_ctx: 262144 },
+      ]);
+    }
+    if (u.endsWith("/metrics")) {
+      return textRes(`llamacpp:prompt_tokens_total 1100
+llamacpp:tokens_predicted_total 700
+llamacpp:requests_processing 2
+llamacpp:requests_deferred 1
+llamacpp:kv_cache_usage_ratio 0.42
+llamacpp:kv_cache_tokens 420
+halogen:prompt_tokens_cached_total 300
+halogen:kv_pool_positions 1000
+`);
+    }
+    if (u.endsWith("/props")) {
+      return jsonRes({
+        model_alias: "medium",
+        total_slots: 4,
+        default_generation_settings: { n_ctx: 262144 },
+      });
+    }
+    return jsonRes({}, 404);
+  };
+
+  const snap = await probe.probe();
+  assert.ok(hits.includes("/metrics"));
+  assert.equal(snap.backend, "llama.cpp");
+  assert.equal(snap.modelId, "medium");
+  assert.equal(snap.contextLength, 262144);
+  assert.equal(snap.slotsTotal, 4);
+  assert.equal(snap.slotsActive, 2);
+  assert.equal(snap.requestsRunning, 2);
+  assert.equal(snap.requestsWaiting, 1);
+  assert.equal(snap.generationTps, 100); // (700-500)/2
+  assert.equal(snap.prefillTps, 50); // (1100-1000)/2
+  assert.equal(snap.totalOutputTokens, 700);
+  assert.equal(snap.totalPromptTokens, 1400); // computed + cached
+  assert.equal(snap.totalCachedTokens, 300);
+  assert.equal(snap.cachedPrefillTps, 100); // (300-100)/2
+  assert.equal(snap.uncachedPrefillTps, 525); // (1100-50)/2
+  assert.equal(snap.prefixCacheHitRate, 0.2143);
+  assert.equal(snap.kvCacheUsage, 0.42);
+  assert.equal(snap.kvCacheTokens, 1000);
+  assert.equal(snap.kvCacheTokensAvailable, 580);
+  assert.equal(snap.decodeActive, true);
+  assert.equal(snap.prefillActive, true);
+  assert.equal(snap.measurementValid, true);
+});
+
+test("halogen: process-time counters give exact tok/s, not a poll-interval spike", async (t) => {
+  const now = freezeProbeClock(t);
+  const probe = new LlmProbe({ lanIp: "10.0.0.1" }, 8103);
+  probe.serverIsOpenAI = false;
+  probe.backendType = "llama.cpp";
+  probe.authOpen = true;
+  probe._lastDetectAt = now;
+  probe.lastProbeTime = now - 2000;
+  probe.lastTokenCounts = { input: 1000, output: 500 };
+  probe._tokenCountsSeeded = true;
+  probe._llamaCppSeconds = { prompt: 3, predicted: 9 };
+  probe._fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/slots")) return jsonRes([{ id: 0, n_ctx: 262144 }]);
+    if (u.endsWith("/metrics")) {
+      return textRes(`llamacpp:prompt_tokens_total 1100
+llamacpp:tokens_predicted_total 700
+llamacpp:prompt_seconds_total 4
+llamacpp:tokens_predicted_seconds_total 10
+llamacpp:requests_processing 0
+llamacpp:requests_deferred 0
+halogen:prompt_tokens_cached_total 300
+halogen:kv_pool_positions 1000
+`);
+    }
+    if (u.endsWith("/props")) {
+      return jsonRes({ model_alias: "medium", default_generation_settings: { n_ctx: 262144 } });
+    }
+    return jsonRes({}, 404);
+  };
+
+  const snap = await probe.probe();
+  // 200 generated tokens in 1 s of decode time; 100 computed prompt tokens in 1 s.
+  assert.equal(snap.generationTps, 200);
+  assert.equal(snap.prefillTps, 100);
+  assert.equal(snap.totalOutputTokens, 700);
+  assert.equal(snap.totalPromptTokens, 1400);
+  assert.equal(snap.measurementValid, true);
+});
+
+test("halogen: decode rate is held while in flight, then decays after the idle grace", async (t) => {
+  let clock = 10_000;
+  t.mock.method(Date, "now", () => clock);
+  const probe = new LlmProbe({ lanIp: "10.0.0.1" }, 8103);
+  probe.serverIsOpenAI = false;
+  probe.backendType = "llama.cpp";
+  probe.authOpen = true;
+  probe._lastDetectAt = clock;
+  probe.lastProbeTime = clock - 2000;
+  probe.lastTokenCounts = { input: 1000, output: 500 };
+  probe._tokenCountsSeeded = true;
+  probe._llamaCppSeconds = { prompt: 3, predicted: 9 };
+  probe.lastPrefillKinds = { cached: 100, computed: 50 };
+
+  // A completion lands on the first poll; the counters then stay flat while
+  // the next requests are still running, exactly as halogen behaves.
+  let promptTokens = 1100;
+  let predicted = 700;
+  let promptSeconds = 4;
+  let predictedSeconds = 10;
+  let processing = 2;
+  const cached = 300;
+  probe._fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/slots")) return jsonRes([{ id: 0, n_ctx: 262144 }]);
+    if (u.endsWith("/metrics")) {
+      return textRes(`llamacpp:prompt_tokens_total ${promptTokens}
+llamacpp:tokens_predicted_total ${predicted}
+llamacpp:prompt_seconds_total ${promptSeconds}
+llamacpp:tokens_predicted_seconds_total ${predictedSeconds}
+llamacpp:requests_processing ${processing}
+llamacpp:requests_deferred 0
+halogen:prompt_tokens_cached_total ${cached}
+halogen:kv_pool_positions 1000
+`);
+    }
+    if (u.endsWith("/props")) {
+      return jsonRes({ model_alias: "medium", default_generation_settings: { n_ctx: 262144 } });
+    }
+    return jsonRes({}, 404);
+  };
+
+  let snap = await probe.probe();
+  assert.equal(snap.generationTps, 200);
+  assert.equal(snap.prefillTps, 100);
+
+  // Second poll: Δtokens = 0 but two requests are still processing. The last
+  // measured rate must be republished, not zeroed.
+  clock += 2000;
+  snap = await probe.probe();
+  assert.equal(snap.generationTps, 200);
+  assert.equal(snap.prefillTps, 100);
+  assert.equal(snap.cachedPrefillTps, 100);
+  assert.equal(snap.uncachedPrefillTps, 525);
+
+  // Third poll: engine idle, still inside the grace window → held.
+  processing = 0;
+  clock += 2000;
+  snap = await probe.probe();
+  assert.equal(snap.generationTps, 200);
+  assert.equal(snap.prefillTps, 100);
+
+  // Fourth poll: idle past the grace → decays to 0.
+  clock += 20_000;
+  snap = await probe.probe();
+  assert.equal(snap.generationTps, 0);
+  assert.equal(snap.prefillTps, 0);
+  assert.equal(snap.cachedPrefillTps, 0);
+  assert.equal(snap.uncachedPrefillTps, 0);
+});
+
 test("llama.cpp probe: n_prompt_tokens_cache → cached vs uncached prefill", async (t) => {
   const now = freezeProbeClock(t);
   const probe = new LlmProbe({ lanIp: "10.0.0.1" }, 8080);
