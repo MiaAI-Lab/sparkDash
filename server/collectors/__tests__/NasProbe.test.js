@@ -19,6 +19,7 @@ import {
   synoHealth,
   baseDisk,
   smartCounters,
+  parseBlock,
 } from "../NasProbe.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -375,4 +376,15 @@ test("a malformed SMART table loses only that drive's attributes", () => {
   const m = buildNasMetrics(sections);
   assert.equal(m.drives.find((d) => d.device === "sata1").attributes, null);
   assert.ok(m.drives.find((d) => d.device === "sata2").attributes.length > 20);
+});
+
+test("generic Linux: udev serial and firmware columns are read, and tiny devices are not drives", () => {
+  const block = parseBlock(
+    ["sda\t2097152\t1\tVDISK-HDD \tVMDISK0001\t2.5+", "vdb\t1800\t1\t\t\t", "sdz\t0\t1\t\t\t"].join("\n")
+  );
+  assert.deepEqual([...block.keys()], ["sda"]);
+  assert.equal(block.get("sda").serial, "VMDISK0001");
+  assert.equal(block.get("sda").firmware, "2.5+");
+  // The older five-column shape still parses.
+  assert.equal(parseBlock("sdb\t2097152\t0\tSSD\tSER2").get("sdb").firmware, null);
 });
