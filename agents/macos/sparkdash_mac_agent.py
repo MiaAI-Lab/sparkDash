@@ -877,6 +877,16 @@ def _path_dev(path: str) -> int | None:
         return None
 
 
+def _df_row_dev(device: str, mount: str) -> int | None:
+    """Device number of the filesystem a `df` row reported, tied to that row's device node."""
+    if mount == "/":
+        return _path_dev(mount)  # the sealed root mounts a snapshot whose node differs
+    try:
+        return os.stat(f"/dev/{device}").st_rdev
+    except OSError:
+        return None
+
+
 def _default_list_dir(path: str) -> list[str]:
     with os.scandir(path) as it:
         return sorted(entry.path for entry in it)
@@ -2065,8 +2075,10 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
                 continue
             # A different disk mounted at the same path must not inherit the
             # previous disk's breakdown until the next scan.
+            # Compare against the device df reported for this row, so a swap
+            # after df ran cannot pair the new disk's scan with the old row.
             dev = scanned.get("dev")
-            if dev is None or _path_dev(str(disk.get("label"))) != dev:
+            if dev is None or _df_row_dev(str(disk.get("device")), str(disk.get("label"))) != dev:
                 continue
             # System Data is the residual: whatever df counts as used on that
             # volume that the category scan could not attribute. Restricted

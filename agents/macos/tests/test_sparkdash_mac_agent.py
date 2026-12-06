@@ -1544,7 +1544,7 @@ class StorageCategoryTests(unittest.TestCase):
         try:
             with patch.object(agent, "_is_readonly_mount", return_value=False), \
                  patch.object(agent, "_is_timemachine_volume", return_value=False), \
-                 patch.object(agent, "_path_dev", side_effect=devs.get):
+                 patch.object(agent, "_df_row_dev", side_effect=lambda _device, mount: devs.get(mount)):
                 return agent.collect_snapshot(
                     INVENTORY, allow_powermetrics=False, cpu_probe=None,
                     storage_probe=storage_probe, procs={}, listeners={},
@@ -1590,6 +1590,15 @@ class StorageCategoryTests(unittest.TestCase):
                 snap = self._snapshot_with_categories(probe(dev))
                 external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
                 self.assertEqual("categories" in external, attached)
+
+    def test_df_row_dev_follows_the_rows_device_node(self):
+        with patch.object(agent.os, "stat", return_value=SimpleNamespace(st_rdev=42)) as stat_mock:
+            self.assertEqual(agent._df_row_dev("disk5s1", "/Volumes/X"), 42)
+            stat_mock.assert_called_with("/dev/disk5s1")
+        with patch.object(agent, "_path_dev", return_value=9):
+            self.assertEqual(agent._df_row_dev("disk3s1s1", "/"), 9)
+        with patch.object(agent.os, "stat", side_effect=OSError):
+            self.assertIsNone(agent._df_row_dev("disk9s1", "/Volumes/Gone"))
 
     def test_scan_drops_a_volume_swapped_or_unmounted_while_measuring(self):
         for devs, kept in (([5, 5], True), ([5, 7], False), ([None, None], False), ([5, None], False)):

@@ -46,6 +46,10 @@ else
   /usr/bin/python3 -I "$HELPER" plist "$TEMPLATE" "$INSTALL_DIR" > "$TMP"
 fi
 plutil -lint "$TMP"
+# Decided before anything is changed: a failed read aborts here (set -e)
+# instead of deleting the launcher the new plist runs.
+LAUNCHER="$INSTALL_DIR/SparkDash Mac Agent.app/Contents/MacOS/SparkDash Mac Agent"
+PROGRAM=$(/usr/bin/python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"][0])' "$TMP")
 
 sudo -v
 . "$SCRIPT_DIR/privileged-service-state.sh"
@@ -58,7 +62,7 @@ sudo -n launchctl enable "system/${LABEL}"
 sudo -n launchctl bootstrap system "$DEST"
 sudo -n launchctl kickstart -k "system/${LABEL}"
 sudo -n launchctl print "system/${LABEL}" >/dev/null
-if [ "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$TMP")" != "$INSTALL_DIR/SparkDash Mac Agent.app/Contents/MacOS/SparkDash Mac Agent" ]; then
+if [ "$PROGRAM" != "$LAUNCHER" ]; then
   # The reloaded daemon does not run the launcher (no --storage-categories, or
   # no toolchain to build it); a Full Disk Access binary must not linger.
   sudo -n rm -rf "$INSTALL_DIR/SparkDash Mac Agent.app" "$INSTALL_DIR/.SparkDash Mac Agent.app.old"
