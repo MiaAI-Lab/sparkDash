@@ -156,7 +156,7 @@ export function SparkPage({
   const extraPorts = llmPorts.slice(1);
   const unified = metrics.unifiedMemory;
   // A Mac host shares one pool like a Spark (memoryModelFor), so it gets the unified panel too.
-  const showUnified = memoryModelFor(spark.kind, spark.platform) === "unified" && unified != null && unified.total > 0;
+  const showUnified = memoryModelFor(spark.kind, spark.platform, unified) === "unified" && unified != null && unified.total > 0;
 
   const renderLlmPanel = (port: number, portIndex: number, className?: string) => {
     // Match by the snapshot's own port so a panel never shows another port's

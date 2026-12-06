@@ -132,6 +132,7 @@ function SparkCardImpl({
   const { t, i18n } = useTranslation("overview");
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
+  const memoryModel = memoryModelFor(spark.kind, spark.platform, um);
   const online = spark.online;
   const role = resolveSparkRole(spark);
   const llmList = Array.isArray(spark.metrics.llm) ? spark.metrics.llm : [];
@@ -146,10 +147,11 @@ function SparkCardImpl({
   const fmtTemp = (c: number) => `${temperatureUnit === "fahrenheit" ? toF(c) : Math.round(c)}${unitSuffix}`;
   const tempMax = temperatureUnit === "fahrenheit" ? 212 : 100;
   const tempVal = temperatureUnit === "fahrenheit" ? toF(tempRaw) : tempRaw;
-  const memPct = gpu?.vram?.percentage ?? um?.percentage ?? 0;
-  const memUsed = gpu?.vram?.used ?? um?.used ?? 0;
-  const memTotal = gpu?.vram?.total ?? um?.total ?? 0;
-  const memAvail = gpu?.vram?.available ?? um?.available ?? 0;
+  const unified = memoryModel === "unified" && um && um.total > 0 ? um : null;
+  const memPct = unified?.percentage ?? gpu?.vram?.percentage ?? um?.percentage ?? 0;
+  const memUsed = unified?.used ?? gpu?.vram?.used ?? um?.used ?? 0;
+  const memTotal = unified?.total ?? gpu?.vram?.total ?? um?.total ?? 0;
+  const memAvail = unified?.available ?? gpu?.vram?.available ?? um?.available ?? 0;
   const vramAvailable = gpu?.metricAvailability?.vramUsed !== false && gpu?.metricAvailability?.vramTotal !== false;
   const breakdown = gpu && vramAvailable && vramContext ? computeVramBreakdown(gpu.vram, gpu.processes, vramContext) : null;
   const throttle = gpu?.throttle;
@@ -407,7 +409,7 @@ function SparkCardImpl({
                 />
               ) : (
                 <Bar
-                  label={gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
+                  label={unified ? t("memory.unifiedMemory") : gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
                   caption={vramAvailable && memTotal > 0 ? `${fmtStorage(memUsed, false)} / ${fmtStorage(memTotal, true)}` : "—"}
                   pct={vramAvailable ? memPct : 0}
                   color={memColor}
@@ -423,7 +425,7 @@ function SparkCardImpl({
                   color={ringColor}
                 />
               )}
-              {spark.kind === "host" && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
+              {spark.kind === "host" && memoryModel === "discrete" && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
                 <Bar
                   label={t("card.ram")}
                   caption={`${fmtStorage(spark.metrics.ram.used, false)} / ${fmtStorage(spark.metrics.ram.total, true)}`}
@@ -473,7 +475,7 @@ function SparkCardImpl({
               ) : null}
             </div>
           </div>
-          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModelFor(spark.kind, spark.platform)].low} /> : null}
+          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModel].low} /> : null}
           {role === "worker" ? (
             <div className="ov-launch ov-launch--worker">
               <div className="eyebrow">{t("card.workerOfLabel")}</div>

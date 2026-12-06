@@ -555,6 +555,8 @@ export interface UnifiedMemoryMetrics {
   available: number;
   percentage: number;
   oomRisk: "low" | "medium" | "high" | null;
+  /** Server-side classification: an APU/iGPU shares the system pool. */
+  memoryModel?: "unified" | "discrete";
   memoryPressure?: MacMemoryPressure;
   physical?: MacPhysicalMemory | null;
   swap?: { total: number; used: number; free: number };
