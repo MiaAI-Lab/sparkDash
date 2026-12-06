@@ -429,6 +429,18 @@ describe("Bulk delete", () => {
     expect(bar()).toBeNull();
     expect(document.activeElement).toBe(allBox());
   });
+
+  it("pins the typed confirmation field outside the scrolling body (#463)", async () => {
+    await openBulk(["models", "cache"]);
+    const d = dialog()!;
+    const pinned = d.querySelector(".modal-sheet__pinned");
+    const body = d.querySelector(".modal-sheet__body");
+    const input = d.querySelector("#st-bulk-confirm");
+    expect(pinned).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(pinned!.contains(input)).toBe(true);
+    expect(body!.contains(input)).toBe(false);
+  });
 });
 
 describe("A bulk delete started earlier", () => {

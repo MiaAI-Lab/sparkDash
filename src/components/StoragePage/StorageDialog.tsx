@@ -14,11 +14,13 @@ interface StorageDialogProps {
   icon: ReactNode;
   tone?: "danger" | "neutral";
   children: ReactNode;
+  /** Optional non-scrolling row pinned between the body and footer (e.g. typed delete confirmation). */
+  pinned?: ReactNode;
   footer: ReactNode;
 }
 
-/** The modal shell the Storage Manager's confirmations share: header, scrolling body, footer. */
-export function StorageDialog({ open, busy, onClose, title, icon, tone = "danger", children, footer }: StorageDialogProps) {
+/** The modal shell the Storage Manager's confirmations share: header, scrolling body, optional pinned row, footer. */
+export function StorageDialog({ open, busy, onClose, title, icon, tone = "danger", children, pinned, footer }: StorageDialogProps) {
   const titleId = useId();
   const { mounted, visible } = useModalPresence(open);
   const trapRef = useFocusTrap(mounted);
@@ -53,6 +55,7 @@ export function StorageDialog({ open, busy, onClose, title, icon, tone = "danger
           </h2>
         </div>
         <div className="modal-sheet__body modal-sheet__stack">{children}</div>
+        {pinned ? <div className="modal-sheet__pinned">{pinned}</div> : null}
         <div className="modal-sheet__footer">
           <div className="modal-sheet__footer-actions">{footer}</div>
         </div>
