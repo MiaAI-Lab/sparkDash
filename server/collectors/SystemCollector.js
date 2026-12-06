@@ -1820,6 +1820,9 @@ export class SystemCollector {
       if (/^loop|^sr/.test(name)) continue;
       if (mount.includes("/boot/efi") || mount.includes("/snap/")) continue;
       if (PSEUDO.has(fstype)) continue;
+      // `lsblk` lists the swap partition as `[SWAP]`, which is not a mount point:
+      // `statfs` on it fails and the poll logs a storage error every cycle.
+      if (mount === "[SWAP]" || fstype === "swap") continue;
 
       const displayMount = this._displayMountLabel(mount);
       const isDisabled =
