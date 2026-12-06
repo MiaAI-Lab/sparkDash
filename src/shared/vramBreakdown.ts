@@ -35,8 +35,18 @@ export const HEADROOM_THRESHOLDS_MB: Readonly<
 /** The engine's own KV pool is nearly full at this fill: requests queue or get preempted. */
 export const KV_NEARLY_FULL = 0.9;
 
-/** A Spark's memory is unified; so is a Mac host's (Apple silicon). Other hosts have a discrete card. */
-export function memoryModelFor(kind: string | null | undefined, platform?: string | null): MemoryModel {
+/**
+ * A Spark's memory is unified; so is a Mac host's (Apple silicon) and an APU host,
+ * whose server-side probe marks `unifiedMemory.memoryModel`. Other hosts have a
+ * discrete card.
+ */
+export function memoryModelFor(
+  kind: string | null | undefined,
+  platform?: string | null,
+  unifiedMemory?: Pick<UnifiedMemoryLike, "memoryModel"> | null,
+): MemoryModel {
+  const explicit = unifiedMemory?.memoryModel;
+  if (explicit === "unified" || explicit === "discrete") return explicit;
   return kind === "host" && platform !== "darwin" ? "discrete" : "unified";
 }
 
@@ -146,6 +156,8 @@ export interface UnifiedMemoryLike {
   gpuUsed: number;
   cpuUsed: number;
   available: number;
+  /** Server-side classification: an APU/iGPU shares the system pool. */
+  memoryModel?: MemoryModel;
 }
 
 export interface VramLike {
@@ -170,7 +182,7 @@ export function vramContextFor(
   /** Pass `makeHeadResolver(fleet)` when building contexts for a whole fleet (avoids rescans). */
   resolveHead?: HeadResolver<ServingUnitLike>,
 ): VramBreakdownContext {
-  const model = memoryModelFor(unit.kind, unit.platform);
+  const model = memoryModelFor(unit.kind, unit.platform, unit.metrics?.unifiedMemory);
   return {
     model,
     unified: model === "unified" ? unit.metrics?.unifiedMemory ?? null : null,
