@@ -314,3 +314,33 @@ test("readServerGenerationTokens: infernix committed-token counter from /metrics
     globalThis.fetch = realFetch;
   }
 });
+
+test("infernix: partial token counters mark unmeasured and missing prefill counter clears stale rate", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  probe.backendType = "infernix";
+  probe._applyInfernixMetrics(INFERPIX_METRICS, 2);
+  probe._applyInfernixMetrics(
+    advance(INFERPIX_METRICS, {
+      infernix_generation_tokens_total: 100759,
+      infernix_prefill_tokens_total: 504061,
+    }),
+    2
+  );
+  assert.equal(probe.measurementValid, true);
+  assert.equal(probe.generationTps, 100);
+  assert.ok(probe.prefillTps > 0);
+
+  // Missing computed prefill counter clears stale prefillTps and baseline instead of sticking.
+  const withoutPrefill = INFERPIX_METRICS.replace(/^infernix_prefill_tokens_total .*$/m, "");
+  probe._applyInfernixMetrics(
+    advance(withoutPrefill, { infernix_generation_tokens_total: 100859 }),
+    2
+  );
+  assert.equal(probe.prefillTps, 0);
+  assert.equal(probe.lastComputedPrefill, null);
+
+  // Missing one of prompt/generation marks the sample unmeasured instead of keeping stale rates.
+  const withoutGen = INFERPIX_METRICS.replace(/^infernix_generation_tokens_total .*$/m, "");
+  probe._applyInfernixMetrics(withoutGen, 2);
+  assert.equal(probe.measurementValid, false);
+});

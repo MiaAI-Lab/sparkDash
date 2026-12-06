@@ -2337,7 +2337,7 @@ export class LlmProbe {
 
     const prompt = counter("infernix_prompt_tokens_total");
     const generated = counter("infernix_generation_tokens_total");
-    if (prompt == null && generated == null) {
+    if (prompt == null || generated == null) {
       this._markUnmeasured("metrics had no infernix token counters");
       return;
     }
@@ -2381,13 +2381,15 @@ export class LlmProbe {
         if (computed != null && this.lastComputedPrefill != null) {
           const dComputed = Math.max(0, computed - this.lastComputedPrefill);
           this._setPrefillTps(dComputed / dtSec, dComputed > 0);
+        } else {
+          this._setPrefillTps(0, false);
         }
       } else {
         // Seeding or re-seeding: a measured idle, not an unknown rate.
         this.generationTps = 0;
         this._setPrefillTps(0, false);
       }
-      if (computed != null) this.lastComputedPrefill = computed;
+      this.lastComputedPrefill = computed;
       // Live mean TTFT over the last poll window from the histogram's sum/count deltas.
       const ttftSum = counter("infernix_time_to_first_token_seconds_sum");
       const ttftCount = counter("infernix_time_to_first_token_seconds_count");
