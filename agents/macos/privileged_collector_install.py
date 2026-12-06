@@ -33,17 +33,27 @@ static void forward_signal(int sig) {
     }
 }
 
+/* Fixed at build time: this binary carries Full Disk Access, so it only ever
+ * runs the installed agent, in isolated mode, for root (the LaunchDaemon). */
+static const char AGENT_SCRIPT[] = @AGENT_SCRIPT@;
+
 int main(int argc, char **argv) {
-    char **child_argv = calloc((size_t)argc + 1, sizeof(char *));
+    if (geteuid() != 0) {
+        fputs("SparkDash Mac Agent: refusing to run without root\n", stderr);
+        return 126;
+    }
+    char **child_argv = calloc((size_t)argc + 3, sizeof(char *));
     if (!child_argv) {
         perror("calloc");
         return 1;
     }
     child_argv[0] = (char *)"/usr/bin/python3";
+    child_argv[1] = (char *)"-I";
+    child_argv[2] = (char *)AGENT_SCRIPT;
     for (int i = 1; i < argc; i++) {
-        child_argv[i] = argv[i];
+        child_argv[i + 2] = argv[i];
     }
-    child_argv[argc] = NULL;
+    child_argv[argc + 2] = NULL;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -142,9 +152,22 @@ def _build_icns(icon_png, out_icns):
         return False
 
 
-def _launcher_hash(icon_bytes):
+def agent_script_path(install_dir):
+    return Path(install_dir) / "sparkdash_mac_agent.py"
+
+
+def launcher_source(install_dir):
+    """LAUNCHER_C_SOURCE with the installed agent path baked in as a C string literal."""
+    script = str(agent_script_path(install_dir))
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in script):
+        raise ValueError(f"unsupported install path: {script!r}")
+    literal = '"' + script.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return LAUNCHER_C_SOURCE.replace("@AGENT_SCRIPT@", literal)
+
+
+def _launcher_hash(icon_bytes, source):
     digest = hashlib.sha256()
-    digest.update(LAUNCHER_C_SOURCE.encode("utf-8"))
+    digest.update(source.encode("utf-8"))
     digest.update(b"\0")
     digest.update(APP_BUNDLE_ID.encode("utf-8"))
     digest.update(b"\0")
@@ -196,7 +219,8 @@ def ensure_app_bundle(source_dir, install_dir, *, icon_path=None):
         else source_dir.parent.parent / "public" / "icons" / "icon-512.png"
     )
     icon_bytes = icon_candidate.read_bytes() if icon_candidate.is_file() else b""
-    expected_hash = _launcher_hash(icon_bytes)
+    source = launcher_source(install_dir)
+    expected_hash = _launcher_hash(icon_bytes, source)
     dest_app = install_dir / APP_BUNDLE_NAME
     if _existing_bundle_valid(dest_app, expected_hash):
         return dest_app
@@ -229,7 +253,7 @@ def ensure_app_bundle(source_dir, install_dir, *, icon_path=None):
         (contents / "PkgInfo").write_bytes(b"APPL????")
 
         c_src = build_root / "launcher.c"
-        c_src.write_text(LAUNCHER_C_SOURCE, "utf-8")
+        c_src.write_text(source, "utf-8")
         exe_path = macos_dir / APP_EXECUTABLE_NAME
         subprocess.run(
             ["/usr/bin/clang", "-O2", "-Wall", "-Wextra", "-o", str(exe_path), str(c_src)],
@@ -271,6 +295,15 @@ def ensure_app_bundle(source_dir, install_dir, *, icon_path=None):
         return dest_app
     finally:
         shutil.rmtree(build_root, ignore_errors=True)
+
+
+def remove_app_bundle(install_dir):
+    """Delete an installed launcher bundle so a stale Full Disk Access binary never lingers."""
+    for path in (Path(install_dir) / APP_BUNDLE_NAME, Path(install_dir) / f".{APP_BUNDLE_NAME}.old"):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
 
 
 def resolve_privileged_python(comm=None):
@@ -335,6 +368,12 @@ def build_plist(template, install_dir, storage_categories=False, python_bin=None
             target = resolve_privileged_python()
         if target and args and args[0] == "/usr/bin/python3":
             args[0] = str(target)
+            if target == str(app_bundle_executable(install_dir)):
+                # The launcher adds `-I <installed agent>` itself and accepts only agent flags.
+                pinned = ["-I", str(agent_script_path(install_dir))]
+                if args[1:3] != pinned:
+                    raise ValueError("privileged plist template must start with /usr/bin/python3 -I <agent>")
+                del args[1:3]
         if "--storage-categories" not in args:
             args.append("--storage-categories")
     data["ProgramArguments"] = args
@@ -399,6 +438,8 @@ def install_payload(source, install_dir, plist_source, plist_dest):
     args = plist_data.get("ProgramArguments") or []
     if args and args[0] == str(app_bundle_executable(install_dir)):
         ensure_app_bundle(source, install_dir)
+    else:
+        remove_app_bundle(install_dir)
     for name, contents in payloads.items():
         replace_root_file(install_dir / name, contents)
     replace_root_file(plist_dest, plist)

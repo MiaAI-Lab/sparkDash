@@ -902,7 +902,7 @@ def _run_du(paths: list[str]) -> tuple[str, int]:
         return "", 0
     try:
         proc = subprocess.Popen(
-            ["du", "-xsk", *paths],
+            ["du", "-xsk", "--", *paths],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,

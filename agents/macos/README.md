@@ -197,7 +197,12 @@ asterisk (`*`) while any unread bytes continue to appear inside the `System Data
 residual. Launching via `SparkDash Mac Agent.app` ensures every Mac grants Full
 Disk Access to one clearly named app instead of `Xcode.app`, `Python.app`, or CLI
 shims, and preserves its code-signature hash (`cdhash`) across `sparkdash_mac_agent.py`
-updates.
+updates. Because that binary holds Full Disk Access, it refuses to run unless
+started as root, always runs `/usr/bin/python3 -I` on the installed
+`sparkdash_mac_agent.py` (the path is compiled in), and passes on only agent
+flags. Reinstalling without `--storage-categories` and
+`uninstall-privileged-collector.sh` both delete the bundle; remove its Full Disk
+Access entry in System Settings afterwards.
 
 ## Runtime control
 

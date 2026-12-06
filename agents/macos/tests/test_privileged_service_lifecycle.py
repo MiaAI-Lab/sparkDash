@@ -11,6 +11,8 @@ HERE = Path(__file__).resolve().parents[1]
 LABEL = "ai.onyx.sparkdash-mac-agent.privileged"
 TARGET = f"system/{LABEL}"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
+INSTALL_DIR = "/Library/Application Support/ai.onyx.sparkdash-mac-agent"
+APP_CLEANUP = ["-n", "rm", "-rf", f"{INSTALL_DIR}/SparkDash Mac Agent.app", f"{INSTALL_DIR}/.SparkDash Mac Agent.app.old"]
 
 SUDO_STUB = r'''
 import json
@@ -99,7 +101,7 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 expected = [["-v"], ["-n", "launchctl", "print", TARGET]]
                 if initially_loaded:
                     expected.append(["-n", "launchctl", "bootout", TARGET])
-                expected += [["-n", "launchctl", "print", TARGET], ["-n", "rm", "-f", PLIST]]
+                expected += [["-n", "launchctl", "print", TARGET], ["-n", "rm", "-f", PLIST], APP_CLEANUP]
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls, expected)
                 self.assertIn("Privileged collector removed", result.stdout)
@@ -116,6 +118,7 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 result, calls = self.run_script("uninstall-privileged-collector.sh", **scenario)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn(["-n", "rm", "-f", PLIST], calls)
+                self.assertNotIn(APP_CLEANUP, calls)
                 self.assertNotIn("Privileged collector removed", result.stdout)
 
     def test_install_replaces_only_a_confirmed_loaded_service(self):

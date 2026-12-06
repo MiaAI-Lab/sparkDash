@@ -980,6 +980,31 @@ class PrivilegedInstallationTests(unittest.TestCase):
             str(dest / "SparkDash Mac Agent.app" / "Contents" / "MacOS" / "SparkDash Mac Agent"),
         )
         self.assertIn("--storage-categories", bundle_plist["ProgramArguments"])
+        # The launcher pins the agent script; the plist must not pass one.
+        self.assertNotIn(str(dest / "sparkdash_mac_agent.py"), bundle_plist["ProgramArguments"])
+        self.assertEqual(bundle_plist["ProgramArguments"][1], "--serve")
+
+    def test_launcher_source_pins_root_isolated_installed_agent(self):
+        dest = Path('/Library/Application Support/odd "dir"\\x')
+        source = installer.launcher_source(dest)
+        self.assertNotIn("@AGENT_SCRIPT@", source)
+        self.assertIn('AGENT_SCRIPT[] = "/Library/Application Support/odd \\"dir\\"\\\\x/sparkdash_mac_agent.py";', source)
+        self.assertIn("geteuid() != 0", source)
+        self.assertIn('child_argv[1] = (char *)"-I";', source)
+        self.assertNotEqual(installer._launcher_hash(b"", source),
+                            installer._launcher_hash(b"", installer.launcher_source(Path("/other"))))
+        with self.assertRaises(ValueError):
+            installer.launcher_source(Path("/bad\npath"))
+
+    def test_install_without_bundle_removes_a_stale_launcher(self):
+        with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
+            install_dir = Path(directory)
+            stale = install_dir / installer.APP_BUNDLE_NAME / "Contents" / "MacOS"
+            stale.mkdir(parents=True)
+            (stale / installer.APP_EXECUTABLE_NAME).write_bytes(b"x")
+            installer.remove_app_bundle(install_dir)
+            self.assertFalse((install_dir / installer.APP_BUNDLE_NAME).exists())
+            installer.remove_app_bundle(install_dir)  # idempotent when absent
 
     def test_ensure_app_bundle_compiles_signs_icons_executes_and_is_idempotent(self):
         if not installer.can_build_app_bundle():
@@ -1013,15 +1038,18 @@ class PrivilegedInstallationTests(unittest.TestCase):
                 self.assertEqual(stat_before.st_ino, stat_after.st_ino)
                 self.assertEqual(stat_before.st_mtime_ns, stat_after.st_mtime_ns)
 
-                run_res = subprocess.run(
-                    [str(exe_path), "-c", 'import sys; print("ok", sys.argv[1])', "hello"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                self.assertEqual(run_res.returncode, 0, run_res.stderr)
-                self.assertEqual(run_res.stdout.strip(), "ok hello")
+                # A non-root caller must never reach Python under the FDA identity.
+                if os.geteuid() != 0:
+                    run_res = subprocess.run(
+                        [str(exe_path), "-c", 'print("ran")'],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(run_res.returncode, 126)
+                    self.assertNotIn("ran", run_res.stdout)
+                    self.assertIn("refusing to run without root", run_res.stderr)
 
     def test_install_preserves_existing_root_owned_storage_categories_config(self):
         with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
