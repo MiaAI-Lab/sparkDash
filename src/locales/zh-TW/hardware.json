@@ -440,5 +440,16 @@
   "history.cachePoolMarkers": "虛線標記：重新啟動／重設、缺口或壓力（詳見下方）",
   "history.memAvailableTitle": "Linux MemAvailable · 僅限本節點",
   "history.memAvailableValidation": "先前驗證閾值 16 GiB",
-  "history.activeAverage": "使用中平均 {{value}}"
+  "history.activeAverage": "使用中平均 {{value}}",
+  "page.infernix": "infernix 預設連接埠",
+  "roce.counters.rnrExceeded": "RNR 重試次數超限",
+  "roce.counters.symbol": "符號錯誤",
+  "roce.counters.hostRxBuffer": "主機 RX 緩衝區不足",
+  "roce.ethDeltaHint": "上次成功讀取計數器以來的變化",
+  "roce.pressure": "接收端壓力",
+  "history.currentKvStreams": "目前各串流使用量",
+  "history.kvStreamRatio": "串流 {{pool}} · {{percent}}%",
+  "history.kvTokens": "{{used}} / {{total}} tok（以目前集區大小計）",
+  "history.kvPoolTokens": "集區 {{tokens}} tok",
+  "models.servingUnclaimedHelp": "這裡有多個模型使用這個連接埠，且目前都沒有在執行，因此儀表板無法判斷是哪一個在回應。"
 }

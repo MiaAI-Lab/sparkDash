@@ -189,7 +189,8 @@
     "benchFailed": "{{name}} 失敗",
     "benchCancelled": "{{name}} 已取消",
     "llmAction": "{{action}} {{stage}}",
-    "event": "事件"
+    "event": "事件",
+    "rocePressure": "RoCE 接收端壓力"
   },
   "stage": {
     "requested": "已請求",
