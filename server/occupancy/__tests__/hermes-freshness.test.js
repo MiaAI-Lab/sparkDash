@@ -44,3 +44,8 @@ test('the same row dated in milliseconds is not double-scaled', () => {
   const asMs = mapHermesSession({ id: 'local-2', cwd: '/x/y', base_url: 'http://172.17.0.1:8001/v1', updated_at: NOW });
   assert.equal(asMs.updatedAt, iso(NOW));
 });
+
+test('an out-of-range numeric timestamp returns an empty string instead of throwing', () => {
+  const huge = mapHermesSession({ id: 'local-3', cwd: '/x/y', base_url: 'http://172.17.0.1:8001/v1', updated_at: 1e18 });
+  assert.equal(huge.updatedAt, '');
+});

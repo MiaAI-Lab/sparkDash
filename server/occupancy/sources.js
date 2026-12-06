@@ -129,9 +129,21 @@ export function replaceHelpers(input, { sparks = [] } = {}) {
 export function removeHelper(id) {
   const current = loadHelpers({ strict: true });
   if (!current.some((helper) => helper.id === id)) throw status(404, "Helper not found");
+  const portsBySpark = new Map();
+  const addPort = (sparkId, port) => {
+    if (!sparkId || !Number.isInteger(port)) return;
+    let ports = portsBySpark.get(sparkId);
+    if (!ports) { ports = new Set(); portsBySpark.set(sparkId, ports); }
+    ports.add(port);
+  };
+  for (const helper of current) {
+    for (const route of helper.routes || []) addPort(route.sparkId, route.port);
+    for (const entry of helper.aliases?.entries || []) addPort(entry.sparkId, entry.port);
+  }
+  const sparks = [...portsBySpark.entries()].map(([sparkId, ports]) => ({ id: sparkId, llmPorts: [...ports] }));
   return replaceHelpers(
     current.filter((helper) => helper.id !== id).map((helper) => ({ ...helper })),
-    { sparks: current.flatMap((helper) => helper.routes.map((route) => ({ id: route.sparkId, llmPorts: [route.port] }))) }
+    { sparks }
   );
 }
 

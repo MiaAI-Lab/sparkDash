@@ -119,9 +119,11 @@ function sessionList(parsed) {
  * below 1e12 cannot be a millisecond stamp from this century, so it is seconds.
  */
 export function isoFromTimestamp(value) {
-  const asEpoch = (n) => (Number.isFinite(n) && n > 0
-    ? new Date(n < 1e12 ? n * 1000 : n).toISOString()
-    : "");
+  const asEpoch = (n) => {
+    if (!Number.isFinite(n) || n <= 0) return "";
+    const d = new Date(n < 1e12 ? n * 1000 : n);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : "";
+  };
   if (typeof value === "number") return asEpoch(value);
   if (typeof value !== "string" || !value) return "";
   const trimmed = value.trim();
@@ -141,11 +143,6 @@ function hasEnded(session) {
     return true;
   }
   return false;
-}
-
-function timestampMs(value) {
-  const parsed = Date.parse(isoFromTimestamp(value));
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function mapHermesSession(session, profile = {}) {

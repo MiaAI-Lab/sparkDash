@@ -9,6 +9,7 @@ const ACP = new Set(ACP_HARNESS_IDS);
 /** Harnesses placed by the declared destination alias table. */
 const DESTINATION_HARNESSES = new Set(["pi", "prime", "hermes", "opencode"]);
 const LOG_REPEAT_MS = 60 * 60 * 1000;
+const LOG_CACHE_MAX = 500;
 
 // One line per distinct problem per hour: a poll every few seconds must not turn
 // a misconfiguration into a log flood.
@@ -17,6 +18,10 @@ function logOnce(kind, key, message, now) {
   const id = `${kind}\u0000${key}`;
   const at = logged.get(id);
   if (at !== undefined && now - at < LOG_REPEAT_MS) return;
+  if (logged.size >= LOG_CACHE_MAX && !logged.has(id)) {
+    const oldest = logged.keys().next().value;
+    if (oldest !== undefined) logged.delete(oldest);
+  }
   logged.set(id, now);
   (kind === "error" ? console.error : console.warn)(message);
 }
@@ -122,7 +127,8 @@ function assignRow(row, helper, sparks, endpoints) {
  * The live LLM entries each card monitors, keyed by Spark id. A Pi destination
  * is matched against these, so a port alone is not enough: the card must also
  * report the model the session asked for.
- */export function llmEndpoints(snapshots) {
+ */
+export function llmEndpoints(snapshots) {
   const out = {};
   for (const snap of Array.isArray(snapshots) ? snapshots : []) {
     if (!snap?.id) continue;
