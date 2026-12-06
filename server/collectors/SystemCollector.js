@@ -888,7 +888,7 @@ export class SystemCollector {
     ]);
     const nvidiaDevices = this._parseGpuLines(gpuOut ?? "");
     this._applyClockCap(nvidiaDevices, clockCapMHz);
-    const intelDevices = this._intelDevices(this._sampleIntel(intelOut, vramRead));
+    const intelDevices = this._intelDevices(this._sampleIntel(intelOut, vramRead), nvidiaDevices.length + amd.devices.length);
     const otherDevices = [...amd.devices, ...intelDevices];
     // nvidia-smi failing is normal on a host without NVIDIA; installed-but-failing next to an Intel card is not.
     const nvidiaFailed = gpuOut === null && intelDevices.length > 0 && (await this._nvidiaSmiInstalled());
@@ -1051,14 +1051,14 @@ export class SystemCollector {
    * card whose VRAM usage could not be read (debugfs not readable) only knows
    * its PCI BAR size.
    */
-  _intelDevices(sampled) {
+  _intelDevices(sampled, baseIndex = 0) {
     return sampled.map((d, i) => {
       const measured = d.vramSource === "debugfs";
       const used = measured ? d.vramUsedMB : 0;
       const total = d.vramTotalMB;
       return {
         index: INTEL_GPU_INDEX_OFFSET + i,
-        physicalIndex: i,
+        physicalIndex: baseIndex + i,
         name: d.name,
         uuid: null,
         vendor: "intel",
@@ -2203,7 +2203,7 @@ export class SystemCollector {
       const amdDevices = legacy ? [] : parseAmdSmiMetrics(amdMetrics, amdLimits)
         .map((device) => ({ ...device, index: AMD_GPU_INDEX_OFFSET + device.index }));
       // Probe output only exists in the section format; legacy fixtures carry no Intel data.
-      const intelDevices = this._intelDevices(this._sampleIntel(legacy ? "" : intelOut, vramRead));
+      const intelDevices = this._intelDevices(this._sampleIntel(legacy ? "" : intelOut, vramRead), cliDevices.length + amdDevices.length);
       const otherDevices = [...amdDevices, ...intelDevices];
       // The NVIDIA section is only printed when nvidia-smi is installed. Installed but no devices,
       // next to an Intel card, means a broken NVIDIA side, not an Intel-only host.

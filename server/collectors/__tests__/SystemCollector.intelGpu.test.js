@@ -116,6 +116,7 @@ test("mixed host: Intel card joins the NVIDIA ones and the aggregates", async ()
   assert.equal(gpu.gpus.length, 3);
   assert.deepEqual(gpu.gpus.map((g) => g.vendor), ["nvidia", "nvidia", "intel"]);
   assert.equal(gpu.gpus[2].index, 2000);
+  assert.equal(gpu.gpus[2].physicalIndex, 2); // numbered after the two NVIDIA cards
   assert.equal(gpu.gpus[0].vram.total, 16303); // NVIDIA cards keep their own numbers
   assert.equal(gpu.temperature, 60);
   assert.equal(gpu.usage, 60);
@@ -129,6 +130,22 @@ test("a GB10 with no memory numbers keeps its pool when an Intel card is added",
   const gpu = await remote("spark")._getRemoteGpu(async () => out(gb10, probe("1000.00", 5000000000, 800000)));
   assert.equal(gpu.gpus[0].vram.total, 64000); // MemTotal, not MemTotal + Intel
   assert.equal(gpu.gpus[1].vram.total, 32768);
+});
+
+test("Intel physical indices continue after the cards already sampled", () => {
+  const c = remote();
+  const sampled = [
+    { name: "Intel Arc A310", vramTotalMB: 4096, vramUsedMB: 0, vramSource: "device-id" },
+    { name: "Intel Arc Pro B70", vramTotalMB: 32768, vramUsedMB: 1024, vramSource: "debugfs" },
+  ];
+  assert.deepEqual(
+    c._intelDevices(sampled, 3).map((d) => d.physicalIndex),
+    [3, 4]
+  );
+  assert.deepEqual(
+    c._intelDevices(sampled).map((d) => d.physicalIndex),
+    [0, 1]
+  );
 });
 
 test("garbage in the Intel section is ignored", async () => {
