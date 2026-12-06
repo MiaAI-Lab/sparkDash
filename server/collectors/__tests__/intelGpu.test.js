@@ -81,6 +81,41 @@ test("first sample: power and usage read 0, everything else is filled in", () =>
   assert.equal(next.get("0000:3a:00.0").energy, 5000000000);
 });
 
+// Intel Arc A310 on the older i915 driver: no debugfs VRAM, i915 hwmon names
+// and flat gt_* frequency/rc6 files. Values are from a real card.
+const I915_PROBE = `@xe 0000:03:00.0
+id 0x56a6
+up 352606.63
+fan 2981
+energy energy1_input 1692540143859
+temp temp1_input 36000
+cur 2450
+max 2450
+idle 143376214
+res 0x0000000000000000 0x0000000000000000 0x000000000014220c
+res 0x0000003800000000 0x0000003fffffffff 0x000000000014220c
+`;
+
+test("i915 Arc A310: known name and VRAM instead of the 16 GB PCI aperture", () => {
+  const { devices } = sampleIntelCards(parseIntelProbe(I915_PROBE));
+  const d = devices[0];
+  assert.equal(d.name, "Intel Arc A310");
+  assert.equal(d.vramTotalMB, 4096);
+  assert.equal(d.vramUsedMB, 0);
+  assert.equal(d.vramSource, "device-id");
+  assert.equal(d.temperature, 36);
+  assert.equal(d.fanRpm, 2981);
+  assert.equal(d.smClockMHz, 2450);
+  assert.equal(d.smClockMaxMHz, 2450);
+});
+
+test("the probe script reads i915 cards and falls back to their flat counters", () => {
+  assert.match(INTEL_PROBE_SCRIPT, /\[ "\$drv" = xe \] \|\| \{ \[ "\$drv" = i915 \] && \[ "\$id" = 0x56a6 \]; \}/);
+  assert.match(INTEL_PROBE_SCRIPT, /\[ "\$n" = xe \] \|\| \[ "\$n" = i915 \]/);
+  assert.match(INTEL_PROBE_SCRIPT, /\$c\/gt_cur_freq_mhz/);
+  assert.match(INTEL_PROBE_SCRIPT, /\$c\/power\/rc6_residency_ms/);
+});
+
 test("second sample: watts from the energy delta, usage from idle residency", () => {
   const first = sampleIntelCards(parseIntelProbe(PROBE));
   // 10 s later: +1.5 GJ (150 W) on the card counter, GT idle for 4 s of the 10 s.

@@ -998,9 +998,9 @@ export class SystemCollector {
   }
 
   /**
-   * Whether an `xe`-driver card is present, read from sysfs without spawning
-   * anything. Cached; re-checked every 10 minutes so a hot-added card is found
-   * eventually. A failed read counts as "maybe" and is not cached.
+   * Whether an Intel `xe` or `i915` card is present, read from sysfs without
+   * spawning anything. Cached; re-checked every 10 minutes so a hot-added card
+   * is found eventually. A failed read counts as "maybe" and is not cached.
    */
   _hasXeCard() {
     const c = this._intelPresent;
@@ -1015,7 +1015,8 @@ export class SystemCollector {
         for (const name of fs.readdirSync(root)) {
           if (!/^card\d+$/.test(name)) continue;
           try {
-            if (path.basename(fs.readlinkSync(path.join(root, name, "device/driver"))) === "xe") {
+            const driver = path.basename(fs.readlinkSync(path.join(root, name, "device/driver")));
+            if (driver === "xe" || driver === "i915") {
               found = true;
               break;
             }

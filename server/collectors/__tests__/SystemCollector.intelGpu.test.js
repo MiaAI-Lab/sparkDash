@@ -272,6 +272,19 @@ function localWith(root) {
   return { c, spawns: () => spawns };
 }
 
+test("local: an i915 card is detected as Intel and probed", async () => {
+  if (process.platform !== "linux") return;
+  const root = sysTree("i915");
+  try {
+    const { c, spawns } = localWith(root);
+    await c._probeIntelLocal();
+    assert.equal(c._intelPresent.value, true);
+    assert.equal(spawns(), 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("local: no xe card means the probe is never spawned, however often we poll", async () => {
   if (process.platform !== "linux") return;
   const root = sysTree("nvidia");
