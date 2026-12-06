@@ -83,7 +83,9 @@ function Bar({
 function GpuCardBar({ card, fmtTemp }: { card: GpuDevice; fmtTemp: (c: number) => string }) {
   const { t } = useTranslation("overview");
   const avail = card.metricAvailability;
-  const vramKnown = avail?.vramUsed !== false && avail?.vramTotal !== false && card.vram.total > 0;
+  const vramTotalKnown = avail?.vramTotal !== false && card.vram.total > 0;
+  const vramUsedKnown = avail?.vramUsed !== false;
+  const vramKnown = vramUsedKnown && vramTotalKnown;
   const vramPct = card.vram.percentage;
   const hot = !!(card.throttle?.thermal || card.throttle?.hwSlowdown) || card.temperature >= 80;
   const power =
@@ -92,7 +94,7 @@ function GpuCardBar({ card, fmtTemp }: { card: GpuDevice; fmtTemp: (c: number) =
     <Bar
       label={t("card.gpuVram", { index: card.physicalIndex ?? card.index })}
       title={shortGpuName(card.name) || undefined}
-      caption={vramKnown ? `${fmtStorage(card.vram.used, false)} / ${fmtStorage(card.vram.total, true)}` : "—"}
+      caption={vramKnown ? `${fmtStorage(card.vram.used, false)} / ${fmtStorage(card.vram.total, true)}` : vramTotalKnown ? `— / ${fmtStorage(card.vram.total, true)}` : "—"}
       pct={vramKnown ? vramPct : 0}
       color={vramPct >= 90 ? "var(--color-danger)" : vramPct >= 85 ? "var(--color-warning)" : "var(--color-info)"}
       footer={
