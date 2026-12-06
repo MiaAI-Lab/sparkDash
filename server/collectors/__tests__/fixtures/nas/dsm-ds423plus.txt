@@ -1,0 +1,196 @@
+@@PLATFORM
+majorversion="7"
+minorversion="4"
+major="7"
+minor="4"
+micro="1"
+buildphase="GM"
+buildnumber="90080"
+smallfixnumber="2"
+nano="2"
+base="90080"
+productversion="7.4.1"
+os_name="DSM"
+builddate="2026/11/20"
+buildtime="10:21:17"
+hw_version="DS423+"
+@@MDSTAT
+Personalities : [raid1] [raid0] [raid6] [raid5] [raid4] [raidF1] 
+md2 : active raid5 sata3p3[0] sata2p3[2] sata1p3[1]
+      7792588416 blocks super 1.2 level 5, 64k chunk, algorithm 2 [3/3] [UUU]
+      
+md3 : active raid0 nvme0n1p1[0] nvme1n1p1[1]
+      1000202752 blocks super 1.2 64k chunks [2/2] [UU]
+      
+md1 : active raid1 sata3p2[0] sata2p2[2] sata1p2[1]
+      2097088 blocks [4/3] [UUU_]
+      
+md0 : active raid1 sata3p1[0] sata2p1[2] sata1p1[1]
+      8388544 blocks [4/3] [UUU_]
+      
+unused devices: <none>
+@@MDSYS
+md0|idle|clean|
+md1|idle|clean|
+md2|idle|clean|vg1-syno_vg_reserved_area,vg1-volume_1
+md3||clean|shared_cache_vg1-syno_vg_reserved_area,shared_cache_vg1-alloc_cache_1
+@@VOLUMES
+/dev/mapper/cachedev_0 /volume1 normal not-building loc-internal cnr-internal
+@@DMMAP
+dm-0	shared_cache_vg1-syno_vg_reserved_area	md3 
+dm-1	shared_cache_vg1-alloc_cache_1	md3 
+dm-2	vg1-syno_vg_reserved_area	md2 
+dm-3	vg1-volume_1	md2 
+dm-4	cachedev_0	dm-1 dm-3 
+@@SYNODISKS
+nvme0n1	id	M.2 Drive 1
+nvme0n1	model	GeIL P3L 512GB
+nvme0n1	vendor	Unknown
+nvme0n1	serial	NVME0SERIAL01
+nvme0n1	firm	VC400622
+nvme0n1	type	SSD
+nvme0n1	temperature	50
+nvme0n1	smart	normal
+nvme0n1	remain_life	97
+nvme0n1	remain_life_danger	0
+nvme0n1	bad_sec_ct	-1
+nvme0n1	critical_warning	0
+nvme0n1	predict_status	not_support
+nvme0n1	unc_status	normal
+nvme0n1	timeout_status	normal
+nvme0n1	reset_fail_status	normal
+nvme0n1	seq_status	normal
+nvme0n1	adv_status	not_support
+nvme0n1	wdda_status	not_support
+nvme1n1	id	M.2 Drive 2
+nvme1n1	model	GeIL P3L 512GB
+nvme1n1	vendor	Unknown
+nvme1n1	serial	NVME1SERIAL02
+nvme1n1	firm	VC400622
+nvme1n1	type	SSD
+nvme1n1	temperature	50
+nvme1n1	smart	normal
+nvme1n1	remain_life	97
+nvme1n1	remain_life_danger	0
+nvme1n1	bad_sec_ct	-1
+nvme1n1	critical_warning	0
+nvme1n1	predict_status	not_support
+nvme1n1	unc_status	normal
+nvme1n1	timeout_status	normal
+nvme1n1	reset_fail_status	normal
+nvme1n1	seq_status	normal
+nvme1n1	adv_status	not_support
+nvme1n1	wdda_status	not_support
+sata1	id	3
+sata1	model	ST4000VN006-3CW104
+sata1	vendor	Seagate
+sata1	serial	HDD1SERIAL01
+sata1	firm	SC60
+sata1	type	HDD
+sata1	temperature	31
+sata1	smart	normal
+sata1	remain_life	-1
+sata1	remain_life_danger	0
+sata1	bad_sec_ct	0
+sata1	predict_status	normal
+sata1	unc_status	normal
+sata1	timeout_status	normal
+sata1	reset_fail_status	normal
+sata1	seq_status	normal
+sata1	adv_status	not_support
+sata1	wdda_status	not_support
+sata1	smart_attrs	[["1","Raw_Read_Error_Rate","071","064","006","11653730",0],["3","Spin_Up_Time","095","095","000","0",0],["4","Start_Stop_Count","100","100","020","27",0],["5","Reallocated_Sector_Ct","100","100","010","0",0],["7","Seek_Error_Rate","085","060","045","297135226",0],["9","Power_On_Hours","087","087","000","12060",0],["10","Spin_Retry_Count","100","100","097","0",0],["12","Power_Cycle_Count","100","100","020","25",0],["183","Runtime_Bad_Block","100","100","000","0",0],["184","End-to-End_Error","100","100","099","0",0],["187","Reported_Uncorrect","100","100","000","0",0],["188","Command_Timeout","100","100","000","0",0],["189","High_Fly_Writes","100","100","000","0",0],["190","Airflow_Temperature_Cel","069","062","040","31",0],["191","G-Sense_Error_Rate","100","100","000","0",0],["192","Power-Off_Retract_Count","100","100","000","428",0],["193","Load_Cycle_Count","100","100","000","521",0],["194","Temperature_Celsius","031","040","000","31",0],["195","Hardware_ECC_Recovered","071","064","000","11653730",0],["197","Current_Pending_Sector","100","100","000","0",0],["198","Offline_Uncorrectable","100","100","000","0",0],["199","UDMA_CRC_Error_Count","200","200","000","0",0],["240","Head_Flying_Hours","100","253","000","11983h+39m+03.378s",0],["241","Total_LBAs_Written","100","253","000","59623321566",0],["242","Total_LBAs_Read","100","253","000","300155391785",0]]
+sata2	id	1
+sata2	model	ST4000VN006-3CW104
+sata2	vendor	Seagate
+sata2	serial	HDD2SERIAL02
+sata2	firm	SC60
+sata2	type	HDD
+sata2	temperature	29
+sata2	smart	normal
+sata2	remain_life	-1
+sata2	remain_life_danger	0
+sata2	bad_sec_ct	0
+sata2	predict_status	normal
+sata2	unc_status	normal
+sata2	timeout_status	normal
+sata2	reset_fail_status	normal
+sata2	seq_status	normal
+sata2	adv_status	not_support
+sata2	wdda_status	not_support
+sata2	smart_attrs	[["1","Raw_Read_Error_Rate","072","064","006","14696570",0],["3","Spin_Up_Time","095","095","000","0",0],["4","Start_Stop_Count","100","100","020","23",0],["5","Reallocated_Sector_Ct","100","100","010","0",0],["7","Seek_Error_Rate","084","060","045","268809173",0],["9","Power_On_Hours","087","087","000","11983",0],["10","Spin_Retry_Count","100","100","097","0",0],["12","Power_Cycle_Count","100","100","020","21",0],["183","Runtime_Bad_Block","100","100","000","0",0],["184","End-to-End_Error","100","100","099","0",0],["187","Reported_Uncorrect","100","100","000","0",0],["188","Command_Timeout","100","100","000","0",0],["189","High_Fly_Writes","100","100","000","0",0],["190","Airflow_Temperature_Cel","071","064","040","29",0],["191","G-Sense_Error_Rate","100","100","000","0",0],["192","Power-Off_Retract_Count","100","100","000","393",0],["193","Load_Cycle_Count","100","100","000","513",0],["194","Temperature_Celsius","029","040","000","29",0],["195","Hardware_ECC_Recovered","072","064","000","14696570",0],["197","Current_Pending_Sector","100","100","000","0",0],["198","Offline_Uncorrectable","100","100","000","0",0],["199","UDMA_CRC_Error_Count","200","200","000","0",0],["240","Head_Flying_Hours","100","253","000","11916h+56m+23.339s",0],["241","Total_LBAs_Written","100","253","000","56305961228",0],["242","Total_LBAs_Read","100","253","000","314017265820",0]]
+sata3	id	2
+sata3	model	ST4000VN006-3CW104
+sata3	vendor	Seagate
+sata3	serial	HDD3SERIAL03
+sata3	firm	SC60
+sata3	type	HDD
+sata3	temperature	30
+sata3	smart	normal
+sata3	remain_life	-1
+sata3	remain_life_danger	0
+sata3	bad_sec_ct	0
+sata3	predict_status	normal
+sata3	unc_status	normal
+sata3	timeout_status	normal
+sata3	reset_fail_status	normal
+sata3	seq_status	normal
+sata3	adv_status	not_support
+sata3	wdda_status	not_support
+sata3	smart_attrs	[["1","Raw_Read_Error_Rate","080","064","006","102333481",0],["3","Spin_Up_Time","095","095","000","0",0],["4","Start_Stop_Count","100","100","020","28",0],["5","Reallocated_Sector_Ct","100","100","010","0",0],["7","Seek_Error_Rate","085","060","045","293416356",0],["9","Power_On_Hours","087","087","000","12060",0],["10","Spin_Retry_Count","100","100","097","0",0],["12","Power_Cycle_Count","100","100","020","26",0],["183","Runtime_Bad_Block","100","100","000","0",0],["184","End-to-End_Error","100","100","099","0",0],["187","Reported_Uncorrect","100","100","000","0",0],["188","Command_Timeout","100","100","000","0",0],["189","High_Fly_Writes","100","100","000","0",0],["190","Airflow_Temperature_Cel","070","063","040","30",0],["191","G-Sense_Error_Rate","100","100","000","0",0],["192","Power-Off_Retract_Count","100","100","000","416",0],["193","Load_Cycle_Count","100","100","000","523",0],["194","Temperature_Celsius","030","040","000","30",0],["195","Hardware_ECC_Recovered","080","064","000","102333481",0],["197","Current_Pending_Sector","100","100","000","0",0],["198","Offline_Uncorrectable","100","100","000","0",0],["199","UDMA_CRC_Error_Count","200","200","000","0",0],["240","Head_Flying_Hours","100","253","000","11987h+21m+54.390s",0],["241","Total_LBAs_Written","100","253","000","59593858414",0],["242","Total_LBAs_Read","100","253","000","335185376212",0]]
+@@BLOCK
+nvme0n1	1000215216	0	GeIL P3L 512GB 	NVME0SERIAL01
+nvme1n1	1000215216	0	GeIL P3L 512GB 	NVME1SERIAL02
+sata1	7814037168	1	ST4000VN006-3CW104 	
+sata2	7814037168	1	ST4000VN006-3CW104 	
+sata3	7814037168	1	ST4000VN006-3CW104 	
+@@HWMON
+@@SMARTCTL
+yes
+@@UPS
+ups=ups
+battery.charge: 100
+battery.charge.low: 10
+battery.charge.warning: 50
+battery.date: 2001/09/25
+battery.mfr.date: 2025/01/20
+battery.runtime: 5224
+battery.runtime.low: 120
+battery.type: PbAc
+battery.voltage: 13.6
+battery.voltage.nominal: 12.0
+device.mfr: American Power Conversion
+device.model: Back-UPS ES 600M1
+device.serial: UPSSERIAL0001  
+device.type: ups
+driver.name: usbhid-ups
+driver.parameter.pollfreq: 30
+driver.parameter.pollinterval: 5
+driver.parameter.port: auto
+driver.parameter.synchronous: auto
+driver.version: DSM7-4-90076-260709
+driver.version.data: APC HID 0.98
+driver.version.internal: 0.47
+driver.version.usb: libusb-0.1 (or compat)
+input.sensitivity: medium
+input.transfer.high: 139
+input.transfer.low: 92
+input.voltage: 121.0
+input.voltage.nominal: 120
+ups.beeper.status: enabled
+ups.delay.shutdown: 20
+ups.firmware: 928.a11 .D
+ups.firmware.aux: a10 
+ups.load: 8
+ups.mfr: American Power Conversion
+ups.mfr.date: 2025/01/20
+ups.model: Back-UPS ES 600M1
+ups.productid: 0002
+ups.realpower.nominal: 330
+ups.serial: UPSSERIAL0001  
+ups.status: OL
+ups.test.result: No test initiated
+ups.timer.reboot: 0
+ups.timer.shutdown: -1
+ups.vendorid: 051d
+@@END

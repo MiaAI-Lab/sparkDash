@@ -23,7 +23,9 @@ function roleOf(spark) {
 
 export function buildConnectivityPlan(spark) {
   const role = roleOf(spark);
-  const llmEnabled = role === "head" || (role !== "worker" && spark?.llmMonitoring !== false);
+  // Same defaults as the registry: a NAS probes an LLM API only when opted in.
+  const llmOptIn = spark?.kind === "nas" ? spark?.llmMonitoring === true : spark?.llmMonitoring !== false;
+  const llmEnabled = role === "head" || (role !== "worker" && llmOptIn);
   return [
     { id: "host", label: spark?.isLocal ? "Local collectors" : "Remote SSH", required: true, enabled: true },
     { id: "llm", label: "LLM API", required: llmEnabled, enabled: llmEnabled },

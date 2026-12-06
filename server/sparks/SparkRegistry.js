@@ -2,7 +2,8 @@ import fs from "fs";
 import { SPARKS_JSON_PATH, LLM_PORT } from "../config.js";
 import { loadSecrets, saveSecrets } from "../secretsStore.js";
 import { atomicWrite, quarantineCorrupt } from "../util/atomicWrite.js";
-import { isValidSparkId, normalizeSshPort } from "../validate.js";
+import { isValidSparkId, normalizeSshPort, NAS_UPS_NAME_RE } from "../validate.js";
+import { NAS_DEFAULTS } from "../collectors/NasProbe.js";
 import { llmProbeHost } from "../collectors/llmHost.js";
 
 /**
@@ -33,6 +34,41 @@ export function normalizeMacAgent(value) {
     ...(Number.isInteger(controlPort) && controlPort > 0 && controlPort <= 65535 ? { controlPort } : {}) };
 }
 
+/**
+ * Normalize per-unit NAS options (kind "nas"). Missing or out-of-range values
+ * fall back to NAS_DEFAULTS; thresholds keep warn below critical.
+ * @param {unknown} value
+ */
+export function normalizeNasOptions(value) {
+  const row = value && typeof value === "object" ? /** @type {Record<string, unknown>} */ (value) : {};
+  const int = (v, lo, hi, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= lo && n <= hi ? Math.round(n) : fallback;
+  };
+  const d = NAS_DEFAULTS;
+  const upsName = typeof row.upsName === "string" ? row.upsName.trim() : "";
+  const pair = (warnKey, critKey, lo, hi) => {
+    let warn = int(row[warnKey], lo, hi, d[warnKey]);
+    let crit = int(row[critKey], lo, hi, d[critKey]);
+    if (warn >= crit) [warn, crit] = [d[warnKey], d[critKey]];
+    return [warn, crit];
+  };
+  const [hddWarnC, hddCriticalC] = pair("hddWarnC", "hddCriticalC", 30, 80);
+  const [ssdWarnC, ssdCriticalC] = pair("ssdWarnC", "ssdCriticalC", 40, 100);
+  return {
+    // null = no per-unit override: the POLL_INTERVAL_DRIVES default applies.
+    drivePollSeconds: int(row.drivePollSeconds, 15, 3600, null),
+    smartctl: row.smartctl !== false,
+    upsMonitoring: row.upsMonitoring !== false,
+    upsName: upsName && NAS_UPS_NAME_RE.test(upsName) ? upsName : null,
+    hddWarnC,
+    hddCriticalC,
+    ssdWarnC,
+    ssdCriticalC,
+    ssdLifeWarnPct: int(row.ssdLifeWarnPct, 1, 50, d.ssdLifeWarnPct),
+  };
+}
+
 export class SparkRegistry {
   constructor() {
     this._sparks = [];
@@ -56,6 +92,11 @@ export class SparkRegistry {
 
   get sparkIds() {
     return this._sparks.map((s) => s.id);
+  }
+
+  /** Units that count toward fleet energy: a NAS has no measured or modelled power. */
+  get energySparkIds() {
+    return this._sparks.filter((s) => s.kind !== "nas").map((s) => s.id);
   }
 
   /** Find a Spark by ID (includes in-memory secrets if present). */
@@ -627,16 +668,23 @@ export class SparkRegistry {
     return {
       id: config.id,
       name: config.name || config.id,
-      /** Unit type: spark (DGX Spark) or host (dedicated GPU Linux box). */
-      kind: config.kind === "mac" ? "mac" : config.kind === "host" || config.platform === "windows" ? "host" : "spark",
+      /**
+       * Unit type: spark (DGX Spark), host (dedicated GPU Linux box),
+       * mac (Apple Silicon) or nas (GPU-less Linux NAS, read-only).
+       */
+      kind: config.kind === "mac" ? "mac" : config.kind === "nas" ? "nas" : config.kind === "host" || config.platform === "windows" ? "host" : "spark",
       agent: config.kind === "mac" ? normalizeMacAgent(config.agent) : null,
+      /** NAS units only: survey cadence, smartctl/UPS switches and alert thresholds. */
+      nas: config.kind === "nas" ? normalizeNasOptions(config.nas) : null,
       /**
        * Optional OS platform override for SSH-collected units: "darwin" for
        * macOS hosts (Mac Studio etc.). Absent/"linux" keeps the existing
        * /proc-based collectors. See SystemCollector isMac.
        */
       platform:
-        config.kind === "mac" || config.platform === "darwin" ? "darwin" : config.platform === "windows" ? "windows" : "linux",
+        config.kind === "nas"
+          ? "linux"
+          : config.kind === "mac" || config.platform === "darwin" ? "darwin" : config.platform === "windows" ? "windows" : "linux",
       lanIp: config.lanIp || "",
       /** Optional pinned HTTP target for LLM probes/actions; SSH still uses ssh.host. */
       llmHost:
@@ -649,7 +697,8 @@ export class SparkRegistry {
       /** Last MAC seen on enP7s7 (auto; not set via public PATCH). */
       detectedMacAddress: config.detectedMacAddress || null,
       // A Windows PC is always reached over SSH (the local collectors read /proc).
-      isLocal: config.kind !== "mac" && config.platform !== "windows" && Boolean(config.isLocal),
+      // A NAS is always read over SSH, like a Mac or a Windows PC.
+      isLocal: config.kind !== "mac" && config.kind !== "nas" && config.platform !== "windows" && Boolean(config.isLocal),
       ssh,
       llmPorts,
       role,
@@ -666,7 +715,12 @@ export class SparkRegistry {
        * Head always on; worker always off.
        */
       llmMonitoring:
-        role === "worker" ? false : role === "head" ? true : config.llmMonitoring !== false,
+        role === "worker"
+          ? false
+          : role === "head"
+            ? true
+            // A NAS is a read-only monitor by default; probing an LLM API on it is opt-in.
+            : config.kind === "nas" ? config.llmMonitoring === true : config.llmMonitoring !== false,
       /**
        * Probe local ComfyUI and show the ComfyUI card (default false; all roles).
        */
@@ -691,6 +745,7 @@ export class SparkRegistry {
       atticMonitoring:
         config.kind !== "host" &&
         config.kind !== "mac" &&
+        config.kind !== "nas" &&
         config.platform !== "windows" &&
         config.platform !== "darwin" &&
         Boolean(config.atticMonitoring),
@@ -709,6 +764,8 @@ export class SparkRegistry {
 
   /** Normalize role; legacy workerNode=true → worker. */
   _normalizeRole(config) {
+    // A NAS is never part of a Spark cluster.
+    if (config?.kind === "nas") return "standalone";
     const coerced = this._coerceRole(config?.role);
     if (coerced) return coerced;
     return config?.workerNode ? "worker" : "standalone";

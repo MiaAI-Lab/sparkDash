@@ -10,6 +10,9 @@ import { GpuPanel } from "./GpuPanel";
 import { CpuPanel } from "./CpuPanel";
 import { RamPanel } from "./RamPanel";
 import { StoragePanel } from "./StoragePanel";
+import { NasDrivesPanel } from "./NasDrivesPanel";
+import { NasStoragePanel } from "./NasStoragePanel";
+import { NasUpsPanel } from "./NasUpsPanel";
 import { NetworkPanel } from "./NetworkPanel";
 import { TailscalePanel } from "./TailscalePanel";
 import { AtticPanel } from "./AtticPanel";
@@ -287,16 +290,19 @@ export function SparkPage({
         <div className="sp-cols">
           <div className="sp-col">
             <Item order={1}>
-              <GpuPanel
-                gpu={metrics.gpu}
-                vramContext={showVramBreakdown ? vramContextFor(spark, fleet) : null}
-                sparkId={spark.id}
-                temperatureUnit={temperatureUnit}
-                mac={spark.kind === "mac"}
-                unavailable={metrics.unavailable}
-                chip={spark.hardware.gpuChip}
-                hideMemory={showUnified}
-              />
+              {/* A NAS has no GPU: no panel, no placeholder — RAM/CPU below carry the page. */}
+              {spark.kind !== "nas" && (
+                <GpuPanel
+                  gpu={metrics.gpu}
+                  vramContext={showVramBreakdown ? vramContextFor(spark, fleet) : null}
+                  sparkId={spark.id}
+                  temperatureUnit={temperatureUnit}
+                  mac={spark.kind === "mac"}
+                  unavailable={metrics.unavailable}
+                  chip={spark.hardware.gpuChip}
+                  hideMemory={showUnified}
+                />
+              )}
             </Item>
             {profileModels && <Item order={5}>{modelsPanel}</Item>}
             {/* Mac agent transport only: what is actually serving, from the
@@ -322,13 +328,33 @@ export function SparkPage({
                   mac={spark.kind === "mac"}
                   unavailable={metrics.unavailable}
                 />
-                {/* Dedicated hosts have system RAM instead of a unified pool: CPU and RAM side by side.
+                {/* Dedicated hosts and NAS units have system RAM instead of a unified pool: CPU and RAM side by side.
                     A Mac's RAM is its unified pool, already shown above (RAM only when the pool is unknown). */}
-                {(spark.kind === "host" || spark.kind === "mac") && !showUnified && <RamPanel ram={metrics.ram} sparkId={spark.id} />}
-                {/* Models is the third column of the row (Windows PCs have no launchers). */}
-                {!profileModels && spark.platform !== "windows" && modelsPanel}
+                {(spark.kind === "host" || spark.kind === "mac" || spark.kind === "nas") && !showUnified && <RamPanel ram={metrics.ram} sparkId={spark.id} />}
+                {/* Models is the third column of the row (Windows PCs and NAS units have no launchers). */}
+                {!profileModels && spark.platform !== "windows" && spark.kind !== "nas" && modelsPanel}
               </div>
             </Item>
+            {spark.kind === "nas" &&
+              metrics.nas &&
+              (metrics.nas.arrays.length > 0 || metrics.nas.volumes.length > 0) && (
+                <Item order={3}>
+                  <NasStoragePanel
+                    arrays={metrics.nas.arrays}
+                    volumes={metrics.nas.volumes}
+                    drives={metrics.nas.drives}
+                  />
+                </Item>
+              )}
+            {spark.kind === "nas" && metrics.nas && metrics.nas.drives.length > 0 && (
+              <Item order={4}>
+                <NasDrivesPanel
+                  drives={metrics.nas.drives}
+                  temperatureUnit={temperatureUnit}
+                  nasOptions={spark.nasOptions}
+                />
+              </Item>
+            )}
             {/* History closes the hardware column: the right column (LLM, storage, network) is
                 usually the taller one, so this fills the space under the GPU / memory / CPU row
                 instead of starting below both columns. Stacked (below xl) it stays last. */}
@@ -359,6 +385,11 @@ export function SparkPage({
                 </Item>
               ))}
             {view === "all" && showSvc && addPort && <Item order={30}>{addPort}</Item>}
+            {spark.kind === "nas" && metrics.nas?.ups && (
+              <Item order={6}>
+                <NasUpsPanel ups={metrics.nas.ups} />
+              </Item>
+            )}
             <Item order={7}>
               <StoragePanel
                 storage={metrics.storage}

@@ -12,7 +12,7 @@ vi.mock("./NetworkPanel", () => ({ NetworkPanel: () => null }));
 vi.mock("./TailscalePanel", () => ({ TailscalePanel: () => null }));
 vi.mock("./LlmPanel", () => ({ LlmPanel: () => null }));
 vi.mock("./ComfyPanel", () => ({ ComfyPanel: () => null }));
-vi.mock("./LlmModelsPanel", () => ({ LlmModelsPanel: () => null }));
+vi.mock("./LlmModelsPanel", () => ({ LlmModelsPanel: () => <div data-panel="models" /> }));
 vi.mock("./RocePanel", () => ({ RocePanel: () => null }));
 // The Mac launcher tile reaches for the control API; which memory panel the
 // page picks is all that is under test here.
@@ -90,5 +90,20 @@ describe("SparkPage memory panels", () => {
     expect(shown).not.toContain("unified");
     expect(shown).toContain("ram");
     expect(gpuHidesMemory).toBe("false");
+  });
+
+  it("hides GPU and model launcher panels for a NAS even when llmMonitoring is enabled", async () => {
+    const nas = makeSpark("ds423");
+    nas.kind = "nas";
+    nas.platform = "linux";
+    nas.llmMonitoring = true;
+    nas.metrics.gpu = null;
+    nas.metrics.unifiedMemory = null;
+    const { container } = render(<SparkPage spark={nas} temperatureUnit="celsius" />);
+    await flush();
+    const shown = [...container.querySelectorAll("[data-panel]")].map((el) => el.getAttribute("data-panel"));
+    expect(shown).not.toContain("gpu");
+    expect(shown).not.toContain("models");
+    expect(shown).toContain("ram");
   });
 });

@@ -71,6 +71,34 @@
     "roceLoss": {
       "title": "RoCE is dropping packets",
       "hint": "Rising out_of_buffer, sequence or ack-timeout errors point at congestion or a lossless-network (PFC/ECN) misconfiguration. Compare the PFC and trust settings on every Spark and on the switch."
+    },
+    "nasArray": {
+      "titleWarn": "A storage array needs attention",
+      "titleCritical": "A storage array is degraded",
+      "hint": "Replace or reseat the failed drive (or failed spare) and let the array rebuild; keep the backup current until the array is fully redundant again."
+    },
+    "nasDriveHealth": {
+      "titleWarn": "A drive reports early signs of failure",
+      "titleCritical": "A drive is failing",
+      "hint": "Check the drive in the NAS storage manager and run an extended SMART test. Back up the data on its array and plan a replacement; pending or uncorrectable sectors usually grow."
+    },
+    "nasDriveTemp": {
+      "titleWarn": "A drive is running hot",
+      "titleCritical": "A drive is critically hot",
+      "hint": "Check the NAS fans and dust filters, the room temperature and that nothing blocks the vents. Sustained heat shortens drive life."
+    },
+    "nasSsdLife": {
+      "titleWarn": "An SSD is near the end of its rated life",
+      "hint": "Plan a replacement. A worn cache SSD can turn read-only or fail; remove it from the cache before it does."
+    },
+    "nasUps": {
+      "titleWarn": "NAS is running on UPS battery",
+      "titleCritical": "UPS battery is low",
+      "hint": "If mains power is out, the NAS shuts down when the battery runs low. A low battery while on mains means it is still charging or the battery is failing; check the UPS status flags."
+    },
+    "nasUpsBattery": {
+      "titleWarn": "UPS needs attention",
+      "hint": "Turn the UPS output back on or take it off bypass, replace a worn battery, or reduce the load, so it can carry the NAS through an outage."
     }
   },
   "event": {

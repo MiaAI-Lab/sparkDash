@@ -225,6 +225,62 @@ export function normalizeSshPort(value) {
   return n;
 }
 
+/** A NUT UPS name: `ups` or `ups@host[:port]`; it is interpolated into the NAS survey, so no leading "-" (an upsc option). */
+export const NAS_UPS_NAME_RE = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.:-]+)?$/;
+
+/** Per-unit NAS option defaults (thresholds in °C, SSD life in % remaining). */
+export const NAS_DEFAULTS = Object.freeze({
+  /** null = POLL_INTERVAL_DRIVES (60 s unless set in the environment). */
+  drivePollSeconds: null,
+  smartctl: true,
+  upsMonitoring: true,
+  upsName: null,
+  hddWarnC: 50,
+  hddCriticalC: 55,
+  ssdWarnC: 70,
+  ssdCriticalC: 80,
+  ssdLifeWarnPct: 10,
+});
+
+/** Accepted ranges for per-unit NAS options; the dialog uses the same limits. */
+export const NAS_OPTION_RANGES = Object.freeze({
+  drivePollSeconds: [15, 3600],
+  hddWarnC: [30, 80],
+  hddCriticalC: [30, 80],
+  ssdWarnC: [40, 100],
+  ssdCriticalC: [40, 100],
+  ssdLifeWarnPct: [1, 50],
+});
+
+/**
+ * Reject NAS options the registry would otherwise have to replace, so a saved
+ * value is always the one the user typed. Absent / null fields keep defaults.
+ * @param {unknown} nas
+ * @returns {string|null}
+ */
+export function validateNasOptions(nas) {
+  if (nas == null) return null;
+  if (typeof nas !== "object" || Array.isArray(nas)) return "NAS options must be an object";
+  const row = /** @type {Record<string, unknown>} */ (nas);
+  const resolved = { ...NAS_DEFAULTS };
+  for (const [key, [lo, hi]] of Object.entries(NAS_OPTION_RANGES)) {
+    const v = row[key];
+    if (v == null || v === "") continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < lo || n > hi) return `NAS option ${key} must be a whole number from ${lo} to ${hi}`;
+    resolved[key] = n;
+  }
+  // Compare against the defaults for an omitted half, so a lone hddWarnC of 56 is rejected, not silently reset.
+  const pair = (warn, crit) => resolved[warn] >= resolved[crit];
+  if (pair("hddWarnC", "hddCriticalC")) return "NAS option hddWarnC must be below hddCriticalC";
+  if (pair("ssdWarnC", "ssdCriticalC")) return "NAS option ssdWarnC must be below ssdCriticalC";
+  const upsName = row.upsName;
+  if (upsName != null && upsName !== "" && !NAS_UPS_NAME_RE.test(String(upsName).trim())) {
+    return "Invalid UPS name (use a NUT name such as ups or ups@host)";
+  }
+  return null;
+}
+
 /**
  * Validate fields used for SSH/LLM probes. Returns null if ok, else error message.
  * @param {{ lanIp?: string, llmHost?: string, ssh?: { host?: string, user?: string, port?: unknown } }} body
@@ -271,6 +327,8 @@ export function validateSparkTarget(body) {
       }
     }
   }
+  const nasError = validateNasOptions(body?.nas);
+  if (nasError) return nasError;
   const lanIp = body?.lanIp || "";
   const sshHost = body?.ssh?.host || "";
   const target = sshHost || lanIp;

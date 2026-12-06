@@ -43,7 +43,31 @@
     "sendNotifications": "发送通知", "sendNotificationsHelp": "服务器会监视健康发现和总览异常；条件持续到设定等待时间后会通知下方通道，恢复时也会再次通知。默认关闭：关闭时不会评估或发送。立即保存。", "firingNow": "当前触发", "firingNowCount": "当前触发 · {{count}}", "now": "现在", "offNote": "开启通知即可更改通知内容和发送位置。", "after": "在", "seconds": "秒后", "channels": "通道", "channelsHelp": "URL 与设备密码一起加密存储并以遮罩显示。它们可指向 LAN（自托管 ntfy 或 Gotify）或互联网，遵循设备和 LLM 地址相同的规则；不会跟随重定向。", "noChannels": "尚无通道：告警仍会显示在总览横条上。", "channelName": "通道名称", "name": "名称", "channelType": "通道类型", "minimumSeverity": "最低严重程度", "warningAndUp": "警告及以上", "criticalOnly": "仅严重", "channelEnabled": "通道 {{name}} 已启用", "channelUrl": "通道 URL", "hiddenUrl": "已存储的 URL 已隐藏。保留即可继续使用，或粘贴新的 URL。", "missingUrl": "此通道未存储 URL。请重新输入。", "lastSendFailed": "上次发送失败", "remind": "持续触发时提醒", "remindHelp": "对尚未恢复的告警重复发送通知。", "recent": "最近", "recentHelp": "服务器启动后触发和恢复的记录。每次通知的发送或失败也会出现在活动页面。", "nothingFired": "尚未触发任何告警。", "resolved": "已恢复", "critical": "严重", "warning": "警告", "ago": "前"
   },
   "addSteps": { "connect": "连接", "role": "角色", "services": "服务" },
-  "unitTypes": { "spark": "NVIDIA DGX Spark", "host": "专用 GPU 主机（Linux、nvidia-smi，非 Spark）", "windows": "Windows PC（NVIDIA GPU 或 AMD Strix Halo）" },
-  "deviceLabels": { "addSpark": "添加 Spark", "addHost": "添加 GPU 主机", "editSpark": "编辑 Spark", "editHost": "编辑 GPU 主机", "sparkNoun": "Spark", "hostNoun": "GPU 主机" },
+  "unitTypes": { "spark": "NVIDIA DGX Spark", "host": "专用 GPU 主机（Linux、nvidia-smi，非 Spark）", "windows": "Windows PC（NVIDIA GPU 或 AMD Strix Halo）", "mac": "Apple Silicon Mac（macOS over SSH，或 Mac 节点代理）", "nas": "NAS（Linux — Synology DSM、UGOS Pro 等；只读，无 GPU）" },
+  "deviceLabels": { "addSpark": "添加 Spark", "addHost": "添加 GPU 主机", "addNas": "添加 NAS", "editSpark": "编辑 Spark", "editHost": "编辑 GPU 主机", "editNas": "编辑 NAS", "sparkNoun": "Spark", "hostNoun": "GPU 主机", "nasNoun": "NAS" },
+  "nasOptions": {
+    "title": "NAS 监控",
+    "drivePollSeconds": "巡检间隔（秒）",
+    "drivePollHint": "15–3600 秒（默认 60）。较长间隔有利于空闲硬盘休眠。",
+    "smartctl": "smartctl 回退",
+    "smartctlHint": "当通用 Linux 平台没有自带健康结论时，允许使用 smartctl。",
+    "upsMonitoring": "UPS 监控",
+    "upsMonitoringHint": "通过 upsc 读取 NUT UPS 状态。",
+    "upsName": "UPS 名称（可选）",
+    "upsNamePlaceholder": "ups or ups@host",
+    "hddWarnC": "HDD 警告温度（°C）",
+    "hddCriticalC": "HDD 严重温度（°C）",
+    "ssdWarnC": "SSD 警告温度（°C）",
+    "ssdCriticalC": "SSD 严重温度（°C）",
+    "ssdLifeWarnPct": "SSD 剩余寿命警告（%）",
+    "errors": {
+      "drivePollRange": "请输入 {{min}} 到 {{max}} 之间的整数，或留空以使用服务端默认值。",
+      "upsNameFormat": "仅可使用字母、数字、_、. 或 -（不能以 - 开头），可选后缀 @host。",
+      "tempRange": "请输入 {{min}} 到 {{max}}°C 之间的整数。",
+      "hddOrder": "HDD 警告温度必须低于 HDD 严重温度。",
+      "ssdOrder": "SSD 警告温度必须低于 SSD 严重温度。",
+      "ssdLifeRange": "请输入 {{min}} 到 {{max}}% 之间的整数。"
+    }
+  },
   "gpu": { "cap": "GPU 时钟上限", "reading": "正在读取设备…", "loadError": "无法读取 GPU 时钟上限", "unavailable": "此设备不可用。", "keptCron": "通过 @reboot cron 任务在重启后保留", "keptService": "通过启动服务在重启后保留", "refused": "设备拒绝了此更改", "cronJob": "一个 @reboot cron 任务", "systemService": "一个系统服务", "persistConfirm": "使用{{how}}在重启后保留时钟上限？每次启动时都会在此设备上重新应用。", "cappedPersistent": "已限制为 {{max}} MHz，且{{kept}}。", "cappedUntilReboot": "已限制为 {{max}} MHz，直到下次重启。", "removeConfirm": "移除此设备的 GPU 时钟上限和启动钩子？", "removed": "时钟上限已移除。", "manualApplyTitle": "限制为 {{max}} MHz{{suffix}}", "manualPersistent": "并在重启后保留", "manualRemoveTitle": "移除时钟上限", "commandError": "无法构建命令", "cappedAt": "当前限制为", "maximum": "（GPU 最高 {{max}} MHz）", "noCap": "当前未限制", "bootService": " · 启动服务 {{state}}{{clocks}}", "rebootJob": " · @reboot 任务{{clocks}}", "notKept": " · 重启后不保留", "enabled": "已启用", "installed": "已安装", "bootFailedBefore": "@reboot 任务在本次启动时已运行但无法重新应用上限，因此 GPU 当前未受限。点击“应用”重新限制，或检查", "bootFailedAfter": "对此用户仍然有效。", "mhz": "MHz", "mhzMax": "MHz 上限", "working": "正在执行…", "apply": "应用", "removeLimit": "移除限制", "keepAfterReboot": "重启后保留", "notAvailableUnit": "此设备不可用", "sudoPassword": "此设备的 sudo 密码", "passwordPlaceholder": "仅用于本次更改", "passwordHelp": "此设备没有免密码 sudo。密码会通过当前连接发送一次以执行更改，然后丢弃；不会存储或记录。", "insecureBefore": "当前连接既非 https 也非本机，因此不会在这里输入 sudo 密码（它会以明文穿过网络）。请通过 https 或从 Spark 本机打开仪表盘，使用下方命令在 Spark 上执行更改，或为该用户授予以下命令的免密码 sudo：", "insecureBetween": "以及", "insecureAfter": "— 为这两个命令配置规则即可。", "runsBefore": "运行", "asRoot": "作为此机器上的 root", "throughSudo": "通过 sudo", "runsAfter": "，使用已保存的连接设置。立即生效；不属于“保存”操作。", "cannotPersist": "要在重启后保留上限，需要用于 root shell（启动服务）的免密码 sudo，或运行中的 cron 服务（@reboot 任务）；此设备两者均未提供。上限会持续到下次重启。", "range": "请输入介于 {{min}}{{max}} 的整数。", "manual": "自行在 Spark 上运行", "manualBefore": "将命令粘贴到 Spark 上的终端。它使用普通", "manualAfter": "，因此会在那里要求输入密码。步骤与“应用”和“移除限制”按钮相同。", "showApply": "显示应用命令", "showRemove": "显示移除命令", "commandAria": "要在 Spark 上运行的命令", "copied": "已复制", "copy": "复制", "refreshError": "无法刷新" }
 }

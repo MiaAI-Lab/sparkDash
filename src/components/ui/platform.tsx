@@ -11,7 +11,7 @@ import type { MetricGap, SparkSnapshot } from "../../api/types";
  * node agent) and the UI renders the declared reason instead of a zero.
  */
 
-type PlatformKey = "spark" | "host" | "mac";
+type PlatformKey = "spark" | "host" | "mac" | "nas";
 
 const PLATFORMS: Record<PlatformKey, { label: string; title: string; className: string }> = {
   spark: {
@@ -29,10 +29,15 @@ const PLATFORMS: Record<PlatformKey, { label: string; title: string; className: 
     title: "Linux GPU host",
     className: "bg-border/60 text-muted",
   },
+  nas: {
+    label: "NAS",
+    title: "NAS (Linux, read-only, no GPU)",
+    className: "bg-border/60 text-muted",
+  },
 };
 
 export function platformKey(spark: Pick<SparkSnapshot, "kind"> | null | undefined): PlatformKey {
-  return spark?.kind === "mac" || spark?.kind === "host" ? spark.kind : "spark";
+  return spark?.kind === "mac" || spark?.kind === "host" || spark?.kind === "nas" ? spark.kind : "spark";
 }
 
 /** True for any unit that is not a DGX Spark — DGX-only tiles must not read 0. */

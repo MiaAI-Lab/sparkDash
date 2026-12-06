@@ -40,7 +40,9 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
   const sparkOr404 = (req, res) => {
     const spark = registry.getSpark(req.params.id);
     if (!spark) res.status(404).json({ error: "Spark not found" });
-    return spark || null;
+    // NAS units are monitored read-only: Tool Eval Bench installs and runs software on the unit.
+    else if (spark.kind === "nas") res.status(400).json({ error: "Tool Eval Bench does not run on NAS units" });
+    return spark && spark.kind !== "nas" ? spark : null;
   };
   const runOr404 = (req, res, spark) => {
     const rid = req.params.rid;
