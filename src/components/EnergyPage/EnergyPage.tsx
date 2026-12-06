@@ -1,5 +1,6 @@
 import { RestartButton } from "../ui/RestartButton";
 import { activeTimeZone } from "../../shared/timeZone";
+import { energySparks } from "../../shared/deviceKind";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clearFleetEnergy, fetchEnergyHistory, fetchFleetEnergy } from "../../api/client";
@@ -109,7 +110,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 export function EnergyPage({
-  sparks,
+  sparks: allSparks,
   settings,
   onSelectSpark,
 }: {
@@ -118,6 +119,8 @@ export function EnergyPage({
   onSelectSpark?: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation("statistics");
+  // NAS units are not energy nodes (no measured power); the server leaves them out too.
+  const sparks = useMemo(() => energySparks(allSparks), [allSparks]);
   const energyClear = [
     { id: "7d", label: t("energy.clear.7d"), ask: t("energy.clear.7dAsk"), arg: 7 * DAY_MS },
     { id: "24h", label: t("energy.clear.24h"), ask: t("energy.clear.24hAsk"), arg: DAY_MS },

@@ -52,3 +52,62 @@ test("Mac control uses an optional independent validated port", () => {
   assert.equal(n({ kind: "mac", agent: { port: 8791, controlPort: 8790 } }).agent.controlPort, 8790);
   assert.equal(n({ kind: "mac", agent: { port: 8791, controlPort: 70000 } }).agent.controlPort, undefined);
 });
+
+test("kind nas round-trips through normalization as a remote Linux unit", () => {
+  const normalized = n({ kind: "nas", platform: "windows", isLocal: true });
+  assert.equal(normalized.kind, "nas");
+  assert.equal(normalized.platform, "linux");
+  assert.equal(normalized.agent, null);
+});
+
+test("a NAS keeps LLM probing off unless it is explicitly enabled", () => {
+  assert.equal(n({ kind: "nas" }).llmMonitoring, false);
+  assert.equal(n({ kind: "nas", llmMonitoring: true }).llmMonitoring, true);
+  assert.equal(n({ kind: "nas", llmMonitoring: false }).llmMonitoring, false);
+  // Other standalone kinds keep the opt-out default.
+  assert.equal(n({ kind: "spark" }).llmMonitoring, true);
+  assert.equal(n({ kind: "host" }).llmMonitoring, true);
+});
+
+test("spark-attic never applies to a NAS", () => {
+  assert.equal(n({ kind: "nas", atticMonitoring: true }).atticMonitoring, false);
+});
+
+test("NAS options fill defaults, clamp ranges and reject unsafe UPS names", () => {
+  const d = n({ kind: "nas" }).nas;
+  assert.deepEqual(d, {
+    drivePollSeconds: null,
+    smartctl: true,
+    upsMonitoring: true,
+    upsName: null,
+    hddWarnC: 50,
+    hddCriticalC: 55,
+    ssdWarnC: 70,
+    ssdCriticalC: 80,
+    ssdLifeWarnPct: 10,
+  });
+  const custom = n({ kind: "nas", nas: { drivePollSeconds: 300, smartctl: false, upsName: "ups@10.0.0.5", hddWarnC: 45, hddCriticalC: 52 } }).nas;
+  assert.equal(custom.drivePollSeconds, 300);
+  assert.equal(custom.smartctl, false);
+  assert.equal(custom.upsName, "ups@10.0.0.5");
+  assert.deepEqual([custom.hddWarnC, custom.hddCriticalC], [45, 52]);
+  const bad = n({ kind: "nas", nas: { drivePollSeconds: 1, upsName: "ups; reboot", hddWarnC: 60, hddCriticalC: 50 } }).nas;
+  assert.equal(bad.drivePollSeconds, null);
+  assert.equal(bad.upsName, null);
+  assert.deepEqual([bad.hddWarnC, bad.hddCriticalC], [50, 55]);
+  assert.equal(n({ kind: "host", nas: { hddWarnC: 40 } }).nas, null);
+});
+
+test("a NAS is always remote, standalone and outside the Spark cluster roles", () => {
+  const nas = n({ kind: "nas", isLocal: true, role: "head" });
+  assert.equal(nas.isLocal, false);
+  assert.equal(nas.role, "standalone");
+  assert.equal(nas.llmMonitoring, false);
+});
+
+test("NAS units are left out of fleet energy, which needs measured or modelled power", () => {
+  const reg = Object.create(SparkRegistry.prototype);
+  reg._sparks = [{ id: "s1", kind: "spark" }, { id: "nas", kind: "nas" }, { id: "h1", kind: "host" }];
+  assert.deepEqual(reg.sparkIds, ["s1", "nas", "h1"]);
+  assert.deepEqual(reg.energySparkIds, ["s1", "h1"]);
+});

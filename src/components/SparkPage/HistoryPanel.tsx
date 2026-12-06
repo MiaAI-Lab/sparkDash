@@ -339,11 +339,12 @@ function buildCharts(
   };
   const gpuUsed = model === "unified" ? aligned(timeline, pts, (p) => p.memGpuMB) : null;
   const sysUsed = model === "unified" ? aligned(timeline, pts, (p) => p.memSysMB) : null;
-  // A unified pool has two owners — the GPU/model side and everything else — so the split answers
-  // "what consumed the pool" (#336) as a trend of its own. A discrete card's `used` figure is the
-  // GPU's alone, so there is nothing to split and no chart is added.
+  // A unified pool has two owners — the GPU/model side and everything else — so only here can a
+  // chart say what consumed the pool (#336). A NAS shares the one-pool model but has no GPU side,
+  // so its split would always be a flat zero line. A discrete card's `used` figure is the GPU's
+  // alone, so there is nothing to split and no chart is added.
   const memSplit: ChartDef | null =
-    gpuUsed && sysUsed && hasAny(gpuUsed) && hasAny(sysUsed)
+    kind !== "nas" && gpuUsed && sysUsed && hasAny(gpuUsed) && hasAny(sysUsed)
       ? {
           id: "memSplit",
           title: t("history.memoryUsed"),

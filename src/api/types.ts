@@ -17,14 +17,18 @@ export interface SparkConfig {
    *   Real hardware is auto-detected once online.
    * - mac: an Apple Silicon Mac monitored over SSH with macOS tools
    *   (sysctl, vm_stat, powermetrics) and the optional Mac node agent. Always remote.
+   * - nas: a GPU-less Linux NAS (Synology DSM, UGOS Pro, generic) monitored
+   *   read-only over SSH; the GPU domain is skipped entirely.
    */
-  kind?: "spark" | "host" | "mac";
+  kind?: "spark" | "host" | "mac" | "nas";
   /**
    * Mac units only: read vitals + the runtime inventory from the on-device agent
    * (`agents/macos/sparkdash_mac_agent.py --serve`) instead of SSH-only reads.
    * Set `url` to override the whole endpoint, or `host`/`port` to build one.
    */
   agent?: MacAgentConfig | null;
+  /** NAS units only: survey cadence, smartctl/UPS switches and alert thresholds. */
+  nas?: NasOptions | null;
   /**
    * Optional OS platform override for SSH-collected units. "linux" (default)
    * uses /proc + vendor GPU tooling, "darwin" macOS hosts, "windows" Windows hosts
@@ -202,6 +206,8 @@ export interface HardwareInfo {
   gpuCount?: number;
   cudaDriver: string | null;
   storageModel: string | null;
+  /** NAS units: operating system and version (e.g. "DSM 7.4.1-90080 Update 2"). */
+  osVersion?: string | null;
 }
 
 // ─── GPU metrics ─────────────────────────────────────────
@@ -1112,6 +1118,150 @@ export interface AtticMetrics {
 }
 
 // ─── Full metrics snapshot ────────────────────────────────
+/** One NAS drive. Fields no read-only interface provided stay null (shown as Unknown). */
+export interface NasDrive {
+  /** Kernel block device (sata1, sda, nvme0n1). */
+  device: string;
+  /** The platform's own bay label ("Drive 3", "M.2 Drive 1"); null on generic Linux. */
+  slot: string | null;
+  kind: "hdd" | "ssd" | "nvme" | null;
+  model: string | null;
+  vendor: string | null;
+  serial: string | null;
+  firmware: string | null;
+  capacityBytes: number | null;
+  temperatureC: number | null;
+  /** dsm: Synology's per-disk record; hwmon: kernel drivetemp; smartctl: SMART read. */
+  temperatureSource: "dsm" | "hwmon" | "smartctl" | null;
+  /** ok / warning / failing from the platform verdict or smartctl; null = unknown. */
+  health: "ok" | "warning" | "failing" | null;
+  healthSource: "dsm" | "smartctl" | null;
+  /** Machine-readable reasons behind a non-ok verdict (e.g. "unc_status:abnormal", "bad_sectors:8"). */
+  healthReasons: string[];
+  /** Flash only: remaining rated life, 0–100; null when not reported. */
+  remainingLifePct: number | null;
+  /** Key SMART counters; null when no attribute table could be read. */
+  smart: NasSmartCounters | null;
+  /** Full SMART attribute table (ATA); null when unavailable. */
+  attributes: NasSmartAttribute[] | null;
+  /** md arrays this drive is a member of (md2, md3…). */
+  arrays: string[];
+}
+
+export interface NasSmartCounters {
+  powerOnHours: number | null;
+  powerCycles: number | null;
+  reallocatedSectors: number | null;
+  pendingSectors: number | null;
+  offlineUncorrectable: number | null;
+  reportedUncorrectable: number | null;
+  crcErrors: number | null;
+  commandTimeouts: number | null;
+  /** NVMe: media and data integrity errors. */
+  mediaErrors: number | null;
+  /** NVMe: percentage of rated endurance used. */
+  percentageUsed: number | null;
+}
+
+export interface NasSmartAttribute {
+  id: number;
+  name: string;
+  value: number | null;
+  worst: number | null;
+  threshold: number | null;
+  raw: string;
+}
+
+/** One Linux md RAID array from /proc/mdstat. */
+export interface NasArray {
+  name: string;
+  /** raid0 / raid1 / raid5 / raid6 / raid10 / raidf1 / linear… */
+  level: string | null;
+  /** data: holds a volume; cache: SSD cache; system/swap: Synology's own OS arrays. */
+  role: "data" | "cache" | "system" | "swap";
+  /** md array_state (clean, active, degraded, broken, inactive…) or the mdstat state. */
+  state: string | null;
+  sizeBytes: number | null;
+  slotsTotal: number | null;
+  slotsUp: number | null;
+  /** mdstat slot map, e.g. "UU_" (U = up, _ = missing). */
+  slotMap: string | null;
+  degraded: boolean;
+  /** `slot` is the md descriptor index, not a physical bay slot. */
+  members: Array<{ device: string; partition: string; slot: number; state: "active" | "faulty" | "spare" }>;
+  /** A resync / recovery (rebuild) / reshape / check (scrub) in progress. */
+  sync: {
+    action: "resync" | "recovery" | "reshape" | "check" | "repair" | string;
+    progressPct: number | null;
+    etaMinutes: number | null;
+    speedKBps: number | null;
+    pending: boolean;
+  } | null;
+}
+
+/** A platform volume (Synology volumetab). */
+export interface NasVolume {
+  device: string;
+  path: string;
+  /** Platform status (normal, degraded, crashed…). */
+  status: string;
+  building: boolean | null;
+  /** The volume is served through an SSD cache device; null when unknown. */
+  ssdCache: boolean | null;
+}
+
+/** A UPS read through NUT (`upsc`). */
+export interface NasUps {
+  name: string;
+  model: string | null;
+  /** Raw NUT status flags, e.g. "OL", "OB DISCHRG", "OL CHRG", "OFF", "BYPASS". */
+  status: string;
+  onBattery: boolean;
+  lowBattery: boolean;
+  offline: boolean;
+  bypass: boolean;
+  replaceBattery: boolean;
+  overload: boolean;
+  chargePct: number | null;
+  runtimeSeconds: number | null;
+  loadPct: number | null;
+  nominalW: number | null;
+  /** Whole-UPS output power: reported by the UPS or estimated from load × nominal. Never NAS-only. */
+  powerW: number | null;
+  powerSource: "reported" | "estimated" | null;
+  inputVoltage: number | null;
+  batteryVoltage: number | null;
+  lastTest: string | null;
+}
+
+/** NAS-specific readings (kind "nas" only), refreshed on the slow NAS poll. */
+export interface NasMetrics {
+  platform: { vendor: "synology" | "ugreen" | "generic"; model: string | null; os: string | null };
+  drives: NasDrive[];
+  arrays: NasArray[];
+  volumes: NasVolume[];
+  ups: NasUps | null;
+  sampledAt: number;
+}
+
+/** Per-unit NAS options (SparkConfig.nas); the server fills defaults. */
+export interface NasOptions {
+  /** Seconds between NAS surveys (15–3600); null uses the server default (POLL_INTERVAL_DRIVES). */
+  drivePollSeconds: number | null;
+  /** Allow smartctl on generic Linux when the platform has no own verdicts (default true). */
+  smartctl: boolean;
+  /** Read a NUT UPS through upsc (default true). */
+  upsMonitoring: boolean;
+  /** NUT UPS name (ups or ups@host); null = the first UPS upsc lists. */
+  upsName: string | null;
+  hddWarnC: number;
+  hddCriticalC: number;
+  ssdWarnC: number;
+  ssdCriticalC: number;
+  /** Warn when an SSD's remaining life is at or below this percentage. */
+  ssdLifeWarnPct: number;
+}
+
 export interface SparkMetrics {
   gpu: GpuMetrics | null;
   cpu: CpuMetrics | null;
@@ -1131,6 +1281,8 @@ export interface SparkMetrics {
   tailscale?: TailscaleMetrics | null;
   /** Display-carveout probe result when monitoring is enabled; null when off or not yet polled. */
   attic?: AtticMetrics | null;
+  /** NAS units: drives, RAID arrays, volumes and UPS; null until the first NAS poll. */
+  nas?: NasMetrics | null;
   /**
    * Mac-agent units: model runtimes detected on the machine. null for other
    * transports (DGX Sparks, macs read over SSH) — an empty array only when the
@@ -1241,8 +1393,10 @@ export interface SparkSnapshot {
   name: string;
   /** Why the last liveness check failed, when offline. null/absent when online. */
   offlineReason?: string | null;
-  /** Unit type: spark (DGX Spark), host (dedicated GPU Linux box), or mac (Apple Silicon). */
-  kind?: "spark" | "host" | "mac";
+  /** Unit type: spark (DGX Spark), host (dedicated GPU Linux box), mac (Apple Silicon), or nas (GPU-less Linux NAS). */
+  kind?: "spark" | "host" | "mac" | "nas";
+  /** NAS units: the configured options (thresholds, UPS, cadence); absent for other kinds. */
+  nasOptions?: NasOptions | null;
   /** OS of an SSH-collected unit; Windows units have no model launchers or CPU temperature. */
   platform?: "linux" | "darwin" | "windows";
   online: boolean;

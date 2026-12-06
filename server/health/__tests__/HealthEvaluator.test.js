@@ -378,3 +378,113 @@ test("roce: packet loss and receiver pressure are separate findings with separat
   assert.match(both[1].detail, /out_of_buffer/);
   assert.doesNotMatch(both[1].detail, /local_ack_timeout_err/);
 });
+
+test("a GPU-less NAS snapshot raises no GPU findings", () => {
+  const h = new HealthEvaluator();
+  // A NAS keeps metrics.gpu absent (the monitor skips the domain), so neither
+  // a failed probe nor a fabricated idle reading may surface as a finding.
+  assert.deepEqual(h.evaluate({ gpu: null }, "gpu"), []);
+  assert.deepEqual(h.evaluate({ gpu: null }), []);
+});
+
+const nasDrive = (o = {}) => ({ device: "sata1", slot: "Drive 1", model: "ST4000VN006", kind: "hdd", temperatureC: 35, health: "ok", healthReasons: [], smart: null, remainingLifePct: null, ...o });
+const nasEval = (nas, thresholds = null) => new HealthEvaluator().evaluate({ nas, nasThresholds: thresholds });
+
+test("nas: a healthy reading raises nothing; Synology system arrays with an empty bay are fine", () => {
+  const arrays = [{ name: "md0", level: "raid1", role: "system", degraded: false, slotsTotal: 4, slotsUp: 3, members: [], sync: null }];
+  assert.deepEqual(nasEval({ drives: [nasDrive()], arrays, ups: { name: "ups", onBattery: false } }), []);
+  assert.deepEqual(nasEval(null), []);
+});
+
+test("nas: a degraded array is critical, a rebuild alone is a warning, a scrub is nothing", () => {
+  const degraded = nasEval({
+    arrays: [{ name: "md2", level: "raid5", degraded: true, slotsUp: 2, slotsTotal: 3, members: [{ device: "sda", state: "faulty" }], sync: { action: "recovery", progressPct: 8.5, etaMinutes: 312 } }],
+  });
+  assert.deepEqual(ids(degraded), ["nas-array"]);
+  assert.equal(degraded[0].severity, "critical");
+  assert.match(degraded[0].detail, /md2 \(raid5\) is degraded: 2 of 3 disks up, faulty sda, recovery 8\.5%, about 5\.2 h left/);
+  const rebuilding = nasEval({ arrays: [{ name: "md2", level: "raid1", degraded: false, sync: { action: "resync", progressPct: 40, etaMinutes: 20 } }] });
+  assert.equal(rebuilding[0].severity, "warn");
+  assert.deepEqual(nasEval({ arrays: [{ name: "md2", degraded: false, sync: { action: "check", progressPct: 10 } }] }), []);
+});
+
+test("nas: drive verdicts and failure-predicting counters", () => {
+  const failing = nasEval({ drives: [nasDrive({ health: "failing", healthReasons: ["smart:failing"] })] });
+  assert.equal(failing[0].id, "nas-drive-health");
+  assert.equal(failing[0].severity, "critical");
+  const pending = nasEval({ drives: [nasDrive({ smart: { pendingSectors: 3, offlineUncorrectable: 0 } })] });
+  assert.equal(pending[0].severity, "warn");
+  assert.match(pending[0].detail, /Drive 1 \(ST4000VN006\): SMART counters \(3 pending sectors\)/);
+  // Reallocated sectors alone are counted, not alarmed.
+  assert.deepEqual(nasEval({ drives: [nasDrive({ smart: { reallocatedSectors: 4 } })] }), []);
+});
+
+test("nas: drive temperature uses HDD and flash thresholds, overridable per unit", () => {
+  assert.deepEqual(ids(nasEval({ drives: [nasDrive({ temperatureC: 52 })] })), ["nas-drive-temp"]);
+  assert.equal(nasEval({ drives: [nasDrive({ temperatureC: 56 })] })[0].severity, "critical");
+  assert.deepEqual(nasEval({ drives: [nasDrive({ kind: "nvme", temperatureC: 60 })] }), []);
+  assert.deepEqual(nasEval({ drives: [nasDrive({ temperatureC: 52 })] }, { hddWarnC: 55, hddCriticalC: 60 }), []);
+  assert.deepEqual(nasEval({ drives: [nasDrive({ temperatureC: null })] }), []);
+});
+
+test("nas: SSD wear and UPS state", () => {
+  const worn = nasEval({ drives: [nasDrive({ kind: "nvme", remainingLifePct: 9 })] });
+  assert.deepEqual(ids(worn), ["nas-ssd-life"]);
+  assert.deepEqual(nasEval({ drives: [nasDrive({ kind: "nvme", remainingLifePct: 9 })] }, { ssdLifeWarnPct: 5 }), []);
+  const onBattery = nasEval({ ups: { name: "ups", onBattery: true, lowBattery: false, chargePct: 80, runtimeSeconds: 1200 } });
+  assert.equal(onBattery[0].id, "nas-ups");
+  assert.equal(onBattery[0].severity, "warn");
+  assert.equal(onBattery[0].detail, "ups: running on battery (80% charge, 20 min runtime).");
+  assert.equal(nasEval({ ups: { name: "ups", onBattery: true, lowBattery: true } })[0].severity, "critical");
+  assert.deepEqual(ids(nasEval({ ups: { name: "ups", replaceBattery: true } })), ["nas-ups-battery"]);
+});
+
+test("nas: every finding id carries translatable title and hint keys", () => {
+  const all = [
+    ...nasEval({ arrays: [{ name: "md2", degraded: true, members: [] }] }),
+    ...nasEval({ drives: [nasDrive({ health: "warning", temperatureC: 60, kind: "ssd", remainingLifePct: 1 })] }),
+    ...nasEval({ ups: { name: "ups", onBattery: true, replaceBattery: true } }),
+  ];
+  for (const f of all) {
+    assert.equal(f.i18n?.title?.key, `health.${f.id}.title.${f.severity}`);
+    assert.equal(f.i18n?.hint?.key, `health.${f.id}.hint`);
+  }
+});
+
+test("nas: a broken array is critical and a failed spare is a warning", () => {
+  const broken = nasEval({ arrays: [{ name: "md5", level: "raid0", state: "broken", degraded: true, members: [] }] });
+  assert.equal(broken[0].severity, "critical");
+  assert.match(broken[0].detail, /md5 \(raid0\) is broken/);
+  const spare = nasEval({ arrays: [{ name: "md2", level: "raid1", degraded: false, members: [{ device: "sdc", state: "faulty" }, { device: "sda", state: "active" }] }] });
+  assert.equal(spare[0].severity, "warn");
+  assert.match(spare[0].detail, /failed member outside its active set: sdc/);
+  assert.equal(spare[0].title, "A storage array has a failed spare");
+});
+
+test("nas: a malformed member list on one array does not hide another array's failure", () => {
+  const out = nasEval({
+    arrays: [
+      { name: "md2", level: "raid5", state: "broken", degraded: true, members: [] },
+      { name: "md3", level: "raid1", degraded: false, members: {} },
+    ],
+  });
+  assert.equal(out.find((f) => f.id === "nas-array")?.severity, "critical");
+});
+
+test("nas: UPS off, on bypass, or low on mains are not reported as a power cut", () => {
+  assert.deepEqual(ids(nasEval({ ups: { name: "ups", offline: true } })), ["nas-ups-battery"]);
+  assert.deepEqual(ids(nasEval({ ups: { name: "ups", bypass: true } })), ["nas-ups-battery"]);
+  const lowOnMains = nasEval({ ups: { name: "ups", onBattery: false, lowBattery: true } });
+  assert.equal(lowOnMains[0].id, "nas-ups");
+  assert.doesNotMatch(lowOnMains[0].hint, /Mains power is out/);
+  // OFF LB: no OL flag, so the hint must not claim the UPS is on mains.
+  const lowOff = nasEval({ ups: { name: "ups", status: "OFF LB", offline: true, lowBattery: true } });
+  assert.doesNotMatch(lowOff.find((f) => f.id === "nas-ups").hint, /on mains/);
+  const lowOl = nasEval({ ups: { name: "ups", status: "OL LB", lowBattery: true } });
+  assert.match(lowOl.find((f) => f.id === "nas-ups").hint, /on mains/);
+});
+
+test("nas: one malformed array cannot hide an unrelated UPS finding", () => {
+  const findings = nasEval({ arrays: [{ name: "md2", degraded: true, members: "oops" }], ups: { name: "ups", onBattery: true } });
+  assert.ok(ids(findings).includes("nas-ups"));
+});

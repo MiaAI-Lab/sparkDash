@@ -24,6 +24,8 @@ import { GpuClockSection } from "./GpuClockSection";
 import { GpuPowerSection } from "./GpuPowerSection";
 import { XIcon } from "./ui/icons";
 import { MacAgentFields } from "./MacAgentFields";
+import { NasOptionsFields } from "./NasOptionsFields";
+import { hasNasOptionErrors } from "../shared/nasDefaults";
 import "../styles/dialogs.css";
 
 interface EditSparkDialogProps {
@@ -138,6 +140,12 @@ export function EditSparkDialog({
   if (!mounted) return null;
 
   const role: SparkRole = resolveSparkRole(config ?? {});
+  const llmMonitoringEnabled = config
+    ? config.kind === "nas"
+      ? config.llmMonitoring === true
+      : config.llmMonitoring !== false
+    : false;
+  const nasInvalid = config?.kind === "nas" && hasNasOptionErrors(config.nas);
 
   const update = (patch: Partial<SparkConfig>) => {
     setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -147,8 +155,15 @@ export function EditSparkDialog({
     update({
       role: next,
       workerNode: next === "worker",
-      // Leaving Worker: turn monitoring back on (worker forces it false in state).
-      llmMonitoring: next === "worker" ? false : next === "head" ? true : true,
+      // Leaving Worker: turn monitoring back on for GPU units, keep NAS off unless explicitly enabled.
+      llmMonitoring:
+        next === "worker"
+          ? false
+          : next === "head"
+            ? true
+            : config?.kind === "nas"
+              ? config.llmMonitoring === true
+              : true,
     });
   };
 
@@ -222,7 +237,8 @@ export function EditSparkDialog({
         (config.kind ?? "spark") !== (savedConfig.kind ?? "spark") ||
         (config.platform ?? "linux") !== (savedConfig.platform ?? "linux") ||
         config.role !== savedConfig.role ||
-        Boolean(config.llmMonitoring) !== Boolean(savedConfig.llmMonitoring) ||
+        llmMonitoringEnabled !==
+          (savedConfig.kind === "nas" ? savedConfig.llmMonitoring === true : savedConfig.llmMonitoring !== false) ||
         Boolean(config.comfyMonitoring) !== Boolean(savedConfig.comfyMonitoring) ||
         Boolean(config.hermesMonitoring) !== Boolean(savedConfig.hermesMonitoring) ||
         Boolean(config.tailscaleMonitoring) !== Boolean(savedConfig.tailscaleMonitoring) ||
@@ -232,6 +248,8 @@ export function EditSparkDialog({
       const result = formDirty
         ? await testSparkConfig({
             ...config,
+            isLocal: config.kind === "nas" ? false : config.isLocal,
+            llmMonitoring: llmMonitoringEnabled,
             ssh: {
               ...config.ssh,
               host: config.ssh.host || config.lanIp,
@@ -251,7 +269,7 @@ export function EditSparkDialog({
   };
 
   const handleSave = async () => {
-    if (!config) return;
+    if (!config || nasInvalid) return;
     if (!config.isLocal && config.ssh.auth === "pass" && (!config.ssh.hasPassword || sshTargetChanged) && !password) {
       setError("passwordRequiredError");
       return;
@@ -271,15 +289,16 @@ export function EditSparkDialog({
         lanIp: config.lanIp,
         cx7Ip: config.cx7Ip,
         macAddress: config.macAddress || null,
-        isLocal: config.isLocal,
+        isLocal: config.kind === "nas" ? false : config.isLocal,
         role,
         workerNode: role === "worker",
         workerLabel: role === "worker" ? (config.workerLabel?.trim() || null) : null,
         workerHeadId: role === "worker" ? (config.workerHeadId?.trim() || null) : null,
         llmMonitoring:
-          role === "worker" ? false : role === "head" ? true : config.llmMonitoring !== false,
+          role === "worker" ? false : role === "head" ? true : llmMonitoringEnabled,
         comfyMonitoring: Boolean(config.comfyMonitoring),
         agent: config.kind === "mac" ? config.agent ?? null : null,
+        nas: config.kind === "nas" ? config.nas ?? null : null,
         comfyPort: (() => {
           const n = Number(config.comfyPort);
           return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 8188;
@@ -334,7 +353,7 @@ export function EditSparkDialog({
 
   const handleDelete = async () => {
     if (!config) return;
-    if (!confirm(t("edit.removeConfirm", { device: config.kind === "host" ? t("deviceLabels.hostNoun") : t("deviceLabels.sparkNoun"), name: config.name }))) return;
+    if (!confirm(t("edit.removeConfirm", { device: config.kind === "host" ? t("deviceLabels.hostNoun") : config.kind === "nas" ? t("deviceLabels.nasNoun") : t("deviceLabels.sparkNoun"), name: config.name }))) return;
     setSaving(true);
     setError(null);
     try {
@@ -361,7 +380,7 @@ export function EditSparkDialog({
       >
         <div className="modal-sheet__header">
           <h2 className="modal-sheet__title" id="edit-spark-title">
-            {config?.kind === "host" ? t("deviceLabels.editHost") : t("deviceLabels.editSpark")}
+            {config?.kind === "host" ? t("deviceLabels.editHost") : config?.kind === "nas" ? t("deviceLabels.editNas") : t("deviceLabels.editSpark")}
           </h2>
           <button type="button" className="modal-sheet__close" onClick={onClose} aria-label={t("actions.close")}>
             <XIcon className="h-4 w-4" />
@@ -380,7 +399,13 @@ export function EditSparkDialog({
                   onChange={(e) => update(unitTypePatch(e.target.value as UnitType, config))}
                 >
                   {UNIT_TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.value === "spark" ? t("unitTypes.spark") : o.value === "host" ? t("unitTypes.host") : t("unitTypes.windows")}</option>
+                    <option key={o.value} value={o.value}>
+                      {o.value === "spark" ? t("unitTypes.spark")
+                        : o.value === "host" ? t("unitTypes.host")
+                        : o.value === "windows" ? t("unitTypes.windows")
+                        : o.value === "mac" ? t("unitTypes.mac")
+                        : t("unitTypes.nas")}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -429,7 +454,16 @@ export function EditSparkDialog({
                 <MacAgentFields agent={config.agent} onChange={(agent) => update({ agent })} />
               )}
 
-              {config.kind !== "host" && config.kind !== "mac" && (
+              {config.kind === "nas" && (
+                <NasOptionsFields
+                  nas={config.nas}
+                  disabled={saving}
+                  onChange={(nas) => update({ nas })}
+                  idPrefix="edit-nas"
+                />
+              )}
+
+              {config.kind === "spark" && (
                 <div>
                   <label className="field-label">{t("fields.cx7")}</label>
                   <input
@@ -463,7 +497,7 @@ export function EditSparkDialog({
               </div>
               )}
 
-              {config.platform !== "windows" && (
+              {config.platform !== "windows" && config.kind !== "nas" && (
                 <label className="check-row">
                   <input
                     type="checkbox"
@@ -499,9 +533,8 @@ export function EditSparkDialog({
                 <label className="check-row">
                   <input
                     type="checkbox"
-                    checked={config.llmMonitoring !== false}
+                    checked={llmMonitoringEnabled}
                     onChange={(e) => update({ llmMonitoring: e.target.checked })}
-                    
                   />
                   <span>{t("edit.llmMonitoring")}</span>
                   <span
@@ -612,7 +645,7 @@ export function EditSparkDialog({
                   </label>
                 </div>
 
-                {config.kind !== "host" && config.kind !== "mac" && config.platform !== "darwin" && (
+                {config.kind !== "host" && config.kind !== "mac" && config.kind !== "nas" && config.platform !== "darwin" && (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                     <label className="flex min-w-0 items-center gap-2">
                       <input
@@ -780,7 +813,7 @@ export function EditSparkDialog({
                 </>
               )}
 
-              {sparkId && config.kind !== "host" && config.platform !== "windows" && config.platform !== "darwin" && (
+              {sparkId && config.kind !== "host" && config.kind !== "nas" && config.platform !== "windows" && config.platform !== "darwin" && (
                 <GpuClockSection sparkId={sparkId} />
               )}
               {sparkId && config.kind === "host" && config.platform !== "windows" && config.platform !== "darwin" && (
@@ -824,7 +857,7 @@ export function EditSparkDialog({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || loading || !config?.name || (!config?.isLocal && !config?.lanIp) || needsPassword}
+              disabled={saving || loading || !config?.name || (!config?.isLocal && !config?.lanIp) || needsPassword || nasInvalid}
               className="btn btn--primary"
             >
               {saving ? t("actions.saving") : t("actions.save")}

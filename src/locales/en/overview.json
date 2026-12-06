@@ -381,5 +381,32 @@
     "cancel": "Cancel",
     "failedRetry": "Restart failed — retry",
     "sparkDash": "Restart sparkDash"
+  },
+  "nas": {
+    "arrayHealthy": "Healthy",
+    "arrayDegraded": "Degraded",
+    "arrayRebuilding": "Rebuilding {{percent}}%",
+    "arrayResyncing": "Resyncing {{percent}}%",
+    "arrayScrubbing": "Scrubbing {{percent}}%",
+    "arrayReshaping": "Reshaping {{percent}}%",
+    "arraySyncing": "Syncing {{percent}}%",
+    "arrayRebuildingState": "Rebuilding · {{state}}",
+    "arrayResyncingState": "Resyncing · {{state}}",
+    "arrayScrubbingState": "Scrubbing · {{state}}",
+    "arrayReshapingState": "Reshaping · {{state}}",
+    "arraySyncingState": "Syncing · {{state}}",
+    "syncPending": "Pending",
+    "syncUnknown": "Unknown",
+    "drivesSummary": "{{count}} drives · hottest {{temp}}",
+    "drivesCountOnly": "{{count}} drives",
+    "upsOnMainsCharge": "On mains · {{charge}}%",
+    "upsOnMains": "On mains",
+    "upsOnBatteryCharge": "On battery · {{charge}}%",
+    "upsOnBattery": "On battery",
+    "upsLowBatteryCharge": "Low battery · {{charge}}%",
+    "upsLowBattery": "Low battery",
+    "upsOffline": "UPS output off",
+    "upsBypass": "On bypass — no battery protection",
+    "upsUnknown": "Unknown"
   }
 }

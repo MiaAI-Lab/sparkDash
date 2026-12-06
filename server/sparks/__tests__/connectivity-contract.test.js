@@ -72,3 +72,10 @@ test("connectivity summary is honest per capability", () => {
     },
   ]);
 });
+
+test("a NAS connection test requires an LLM API only when LLM monitoring is opted in", () => {
+  const llm = (spark) => buildConnectivityPlan(spark).find((c) => c.id === "llm");
+  assert.equal(llm({ kind: "nas", role: "standalone" }).required, false);
+  assert.equal(llm({ kind: "nas", role: "standalone", llmMonitoring: true }).required, true);
+  assert.equal(llm({ kind: "host", role: "standalone" }).required, true);
+});

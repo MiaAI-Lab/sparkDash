@@ -47,6 +47,7 @@ export function SparkHeader({ spark, onEdit, onNavigate }: SparkHeaderProps) {
   const tailscaleIp = spark.metrics.tailscale?.tailscaleIp ?? null;
   const hw = [
     hardware.gpuChip ? `${hardware.device} · ${hardware.gpuChip}` : hardware.device,
+    spark.kind === "nas" && hardware.osVersion ? hardware.osVersion : null,
     hardware.totalMemoryGB != null ? `${Math.round(hardware.totalMemoryGB)} GB` : null,
   ].filter(Boolean);
 

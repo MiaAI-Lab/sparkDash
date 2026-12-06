@@ -17,6 +17,7 @@ import { sshExec } from "./collectors/ssh.js";
 import { comfyCancelJob } from "./collectors/comfyActions.js";
 import {
   validateSparkTarget,
+  validateNasOptions,
   normalizeSshPort,
   createRateLimiter,
   assertAllowedTarget,
@@ -329,7 +330,7 @@ const inferenceActivity = new InferenceActivityStore();
 const occupancy = createOccupancyRuntime({ listSparks: () => registry.sparks });
 
 const fleetEnergyTracker = new FleetEnergyTracker({
-  nodeIds: registry.sparkIds,
+  nodeIds: registry.energySparkIds,
   filePath: FLEET_ENERGY_JSON_PATH,
   monthlyFilePath: FLEET_ENERGY_MONTHLY_JSON_PATH,
 });
@@ -672,12 +673,13 @@ app.post("/api/sparks/test", async (req, res) => {
       lanIp: body.lanIp || "",
       llmHost: body.llmHost,
       cx7Ip: body.cx7Ip || null,
-      platform: body.platform === "windows" ? "windows" : body.platform === "darwin" ? "darwin" : "linux",
-      kind: body.platform === "windows" ? "host" : body.kind,
-      isLocal: Boolean(body.isLocal),
-      role: body.role,
-      workerNode: Boolean(body.workerNode),
-      llmMonitoring: body.llmMonitoring,
+      platform: body.kind === "nas" ? "linux" : body.platform === "windows" ? "windows" : body.platform === "darwin" ? "darwin" : "linux",
+      kind: body.platform === "windows" && body.kind !== "nas" ? "host" : body.kind,
+      // Test what saving would keep: a NAS is always a remote, standalone unit with LLM monitoring opt-in.
+      isLocal: body.kind === "nas" ? false : Boolean(body.isLocal),
+      role: body.kind === "nas" ? "standalone" : body.role,
+      workerNode: body.kind === "nas" ? false : Boolean(body.workerNode),
+      llmMonitoring: body.kind === "nas" ? body.llmMonitoring === true : body.llmMonitoring,
       llmPort: resolveLlmPort(body),
       comfyPort: resolveComfyPort(body),
       comfyMonitoring: Boolean(body.comfyMonitoring),
@@ -718,7 +720,7 @@ app.post("/api/sparks", (req, res) => {
       return res.status(400).json({ error: validationError });
     }
     const spark = registry.addSpark(req.body);
-    fleetEnergyTracker.invalidateMembership(registry.sparkIds);
+    fleetEnergyTracker.invalidateMembership(registry.energySparkIds);
     startMonitor(spark);
     recordEvent({
       type: "spark.added",
@@ -758,6 +760,10 @@ app.patch("/api/sparks/:id", (req, res) => {
         return res.status(400).json({ error: validationError });
       }
     }
+    if (body.nas !== undefined) {
+      const nasError = validateNasOptions(body.nas);
+      if (nasError) return res.status(400).json({ error: nasError });
+    }
 
     // Password-only update: hot-apply without full monitor restart
     const keys = Object.keys(body).filter((k) => k !== "ssh");
@@ -796,7 +802,7 @@ app.delete("/api/sparks/:id", (req, res) => {
   try {
     const removed = registry.removeSpark(req.params.id);
     if (!removed) return res.status(404).json({ error: "Spark not found" });
-    fleetEnergyTracker.invalidateMembership(registry.sparkIds);
+    fleetEnergyTracker.invalidateMembership(registry.energySparkIds);
     stopMonitor(req.params.id);
     launcherManager.removeSpark(req.params.id);
     launcherStatusCache.delete(req.params.id);
@@ -966,6 +972,11 @@ function launcherContext(req, res) {
   const spark = registry.getSpark(req.params.id);
   if (!spark) {
     res.status(404).json({ error: "Spark not found" });
+    return null;
+  }
+  if (spark.kind === "nas") {
+    // A NAS is a read-only monitor: sparkDash does not start processes on it.
+    res.status(400).json({ error: "Starting and stopping models from sparkDash is not supported on NAS units" });
     return null;
   }
   if (spark.platform === "windows") {
@@ -2493,6 +2504,10 @@ app.post("/api/sparks/shutdown-all", async (_req, res) => {
     ...registry.sparks.filter((s) => s.isLocal),
   ];
   for (const spark of ordered) {
+    if (spark.kind === "nas") {
+      results.push({ id: spark.id, ok: false, skipped: true, error: "NAS units are monitored read-only — skipped" });
+      continue;
+    }
     const monitor = monitors.get(spark.id);
     if (!monitor?.online) {
       results.push({ id: spark.id, ok: false, skipped: true, error: "Offline — skipped" });
@@ -2562,6 +2577,7 @@ app.post("/api/sparks/:id/shutdown", async (req, res) => {
   try {
     const spark = registry.getSpark(req.params.id);
     if (!spark) return res.status(404).json({ error: "Spark not found" });
+    if (spark.kind === "nas") return res.status(400).json({ error: "NAS units are monitored read-only; shut them down from the NAS itself" });
 
     // Local: verify the helper first — a missing or unauthorized helper is an
     // error, not a success (#379) — then send JSON before the power-off,

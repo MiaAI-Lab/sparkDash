@@ -63,7 +63,7 @@ const httpError = (status, message, code) => Object.assign(new Error(message), {
  */
 export function gpuClockUnsupportedReason(spark) {
   if (!spark) return "Spark not found";
-  if (spark.kind === "host") return "GPU clock caps are only supported on Spark units";
+  if (spark.kind === "host" || spark.kind === "nas") return "GPU clock caps are only supported on Spark units";
   if (spark.platform === "windows" || spark.platform === "darwin") {
     return "GPU clock caps are only supported on Linux Spark units";
   }

@@ -11,6 +11,7 @@ import { ComfyProbe } from "../collectors/ComfyProbe.js";
 import { HermesProbe } from "../collectors/HermesProbe.js";
 import { TailscaleProbe } from "../collectors/TailscaleProbe.js";
 import { AtticProbe } from "../collectors/AtticProbe.js";
+import { NasProbe } from "../collectors/NasProbe.js";
 import { llmDaily } from "../collectors/LlmDaily.js";
 import { HealthEvaluator } from "../health/HealthEvaluator.js";
 import { getSettings } from "../settings.js";
@@ -25,6 +26,7 @@ import {
   POLL_INTERVAL_HERMES,
   POLL_INTERVAL_TAILSCALE,
   POLL_INTERVAL_ATTIC,
+  POLL_INTERVAL_DRIVES,
   LLM_PORT,
   COMFY_PORT,
   HOST_PATHS,
@@ -113,6 +115,14 @@ export const HEALTH_CLEAR_HOLD_MS = 90_000;
 export const HEALTH_CLEAR_HOLD_BY_ID = Object.freeze({ "roce-pressure": 300_000 });
 export const healthClearHoldMs = (id) => HEALTH_CLEAR_HOLD_BY_ID[id] ?? HEALTH_CLEAR_HOLD_MS;
 
+/** Failed NAS surveys in a row after which the last reading is dropped as stale. */
+const NAS_STALE_POLLS = 3;
+
+/** What a NAS cannot report: its CPU power (no meter, and no honest model across NAS CPUs). */
+function nasUnavailable(spark) {
+  return spark?.kind === "nas" ? [{ metric: "cpu.power", reason: "NAS CPU power is not measured" }] : null;
+}
+
 const HEALTH_LABELS = {
   thermal: "GPU temperature",
   "low-power": "GPU power draw",
@@ -122,6 +132,12 @@ const HEALTH_LABELS = {
   "roce-link": "RoCE link",
   "roce-loss": "RoCE packet loss",
   "roce-pressure": "RoCE receiver pressure",
+  "nas-array": "Storage array",
+  "nas-drive-health": "Drive health",
+  "nas-drive-temp": "Drive temperature",
+  "nas-ssd-life": "SSD wear",
+  "nas-ups": "UPS power",
+  "nas-ups-battery": "UPS battery",
 };
 
 export class SparkMonitor {
@@ -184,6 +200,9 @@ export class SparkMonitor {
     /** @type {AtticProbe | null} */
     this.atticProbe = this._atticMonitoringEnabled(spark) ? new AtticProbe(spark) : null;
 
+    /** @type {NasProbe | null} — drives, RAID, volumes and UPS; NAS units only. */
+    this.nasProbe = spark?.kind === "nas" ? new NasProbe(spark) : null;
+
     /** @type {HermesProbe | null} */
     this.hermesProbe = this._hermesMonitoringEnabled(spark)
       ? new HermesProbe(spark)
@@ -207,6 +226,8 @@ export class SparkMonitor {
     // Online status from dedicated liveness checks (not metric poll success)
     this.online = false;
     this.lastOnlineOk = 0;
+    /** Bumped each time SSH metrics are dropped as stale, so a poll that straddles it can tell. */
+    this._sshInvalidations = 0;
     /** Why liveness last failed — surfaced so a broken unit is diagnosable. */
     this.offlineReason = null;
     /** Consecutive liveness failures, used for the retry backoff. */
@@ -221,7 +242,8 @@ export class SparkMonitor {
 
     // Cached metrics per domain — never null objects for UI safety
     this._metrics = {
-      gpu: this.collector._defaultGpu(),
+      // A NAS has no GPU: keep the domain absent instead of a default-zeros object.
+      gpu: this.spark.kind === "nas" ? null : this.collector._defaultGpu(),
       cpu: this.collector._defaultCpu(),
       ram: this.collector._defaultRam(),
       storage: [],
@@ -232,9 +254,11 @@ export class SparkMonitor {
       residentModels: [],
       comfy: null,
       tailscale: null,
+      /** NAS units only: platform, drives, RAID arrays, volumes and UPS (NasProbe). */
+      nas: null,
       /** Mac-agent units only: detected model runtimes + what it could not read. */
       runtimes: null,
-      unavailable: null,
+      unavailable: nasUnavailable(spark),
       attic: null,
     };
     this._lastUpdate = {};
@@ -249,9 +273,9 @@ export class SparkMonitor {
     this._llmLastActiveAt = new Map();
 
     // Hardware summary: kind "spark" uses the static DGX Spark specs; kinds
-    // "host" (dedicated GPU Linux box) and "mac" (Apple Silicon) detect real
-    // hardware once in the background so the header doesn't mislabel the
-    // machine as a Spark.
+    // "host" (dedicated GPU Linux box), "nas" (GPU-less Linux NAS) and "mac"
+    // (Apple Silicon) detect real hardware once in the background so the
+    // header doesn't mislabel the machine as a Spark.
     this._hardwareSummary = this._staticHardwareSummary(spark);
     this._stopped = false;
     this._detectHardwareInBackground();
@@ -273,6 +297,7 @@ export class SparkMonitor {
     /** @type {ReturnType<typeof setInterval> | null} */
     this._runtimesIntervalId = null;
     this._atticIntervalId = null;
+    this._nasIntervalId = null;
     this._running = false;
     this._runGeneration = 0;
     /** @type {Record<string, boolean | symbol>} in-flight domain guards */
@@ -293,11 +318,12 @@ export class SparkMonitor {
     const wasHermes = this._hermesMonitoringEnabled(this.spark);
     const wasTailscale = this._tailscaleMonitoringEnabled(this.spark);
     const wasAttic = this._atticMonitoringEnabled(this.spark);
+    const prevNasPollMs = this._nasPollMs(this.spark);
     this.collector.invalidatePendingCollections();
     this._runGeneration += 1;
     this._inflight = {};
     this._metricCollectionSuccessful = { gpu: false, cpu: false };
-    const kindChanged = (this.spark?.kind === "mac") !== (spark?.kind === "mac");
+    const kindChanged = this.spark?.kind !== spark?.kind;
     // The agent endpoint is baked into the collector, so moving or removing it
     // needs a fresh collector just like a kind change does.
     const transportChanged =
@@ -307,8 +333,10 @@ export class SparkMonitor {
       this.collector.dispose?.();
       this.collector = createCollector(spark);
       if (this._running) this.collector.useNvidiaSmiStreams?.(this._fastIntervals);
+      // A kind switch to or from a NAS changes whether a GPU domain exists at all.
+      this._metrics.gpu = spark.kind === "nas" ? null : this.collector._defaultGpu();
       this._metrics.runtimes = null;
-      this._metrics.unavailable = null;
+      this._metrics.unavailable = nasUnavailable(spark);
       this._metrics.agentOnline = null;
       this._hardwareSummary = this._staticHardwareSummary(spark);
       this._detectHardwareInBackground();
@@ -385,6 +413,19 @@ export class SparkMonitor {
       this._metrics.attic = null;
     }
 
+    // NAS probe — create / update / clear (kind "nas" only)
+    if (spark.kind === "nas") {
+      if (this.nasProbe) {
+        this.nasProbe.setTarget(spark);
+      } else {
+        this.nasProbe = new NasProbe(spark);
+      }
+    } else {
+      this.nasProbe = null;
+      this._metrics.nas = null;
+      delete this._lastSuccess.nas;
+    }
+
     // Hermes probe — create / update / clear
     if (this._hermesMonitoringEnabled()) {
       if (this.hermesProbe) {
@@ -415,6 +456,9 @@ export class SparkMonitor {
     }
     if (this._running && wasAttic !== this._atticMonitoringEnabled()) {
       this._restartAtticPollInterval();
+    }
+    if (this._running && (kindChanged || prevNasPollMs !== this._nasPollMs(spark))) {
+      this._restartNasPollInterval();
     }
   }
 
@@ -589,6 +633,32 @@ export class SparkMonitor {
   }
 
   /**
+   * NAS survey cadence: the unit's `nas.drivePollSeconds` when set, else
+   * POLL_INTERVAL_DRIVES. Slow on purpose so idle drives keep spinning down.
+   * @param {object} [spark]
+   */
+  _nasPollMs(spark = this.spark) {
+    const seconds = Number(spark?.nas?.drivePollSeconds);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : POLL_INTERVAL_DRIVES;
+  }
+
+  /**
+   * NAS drives / RAID / volumes / UPS (kind "nas" only). When no probe exists, nothing runs.
+   */
+  _restartNasPollInterval() {
+    if (this._nasIntervalId != null) {
+      clearInterval(this._nasIntervalId);
+      this._intervals = this._intervals.filter((id) => id !== this._nasIntervalId);
+      this._nasIntervalId = null;
+    }
+    if (this.nasProbe && this._running) {
+      this._nasIntervalId = setInterval(() => this._pollDomain("nas"), this._nasPollMs());
+      this._intervals.push(this._nasIntervalId);
+      void this._pollDomain("nas");
+    }
+  }
+
+  /**
    * Opt-in Hermes Agent monitoring (all roles; default off).
    * @param {object} [spark]
    */
@@ -716,6 +786,7 @@ export class SparkMonitor {
     this._restartTailscalePollInterval();
     this._restartRuntimesPollInterval();
     this._restartAtticPollInterval();
+    this._restartNasPollInterval();
     // Liveness on a slightly slower cadence
     this._intervals.push(setInterval(() => this._checkOnline(), POLL_INTERVAL_LIVENESS));
     console.log(`[SparkMonitor] ${this.spark.id} started`);
@@ -738,6 +809,7 @@ export class SparkMonitor {
     this._tailscaleIntervalId = null;
     this._runtimesIntervalId = null;
     this._atticIntervalId = null;
+    this._nasIntervalId = null;
     this._inflight = {};
     for (const probe of this.llmProbes.values()) {
       try {
@@ -767,6 +839,7 @@ export class SparkMonitor {
       name: this.spark.name,
       kind: this.spark.kind || "spark",
       ...(this.spark.kind === "mac" ? { macTransport: this.spark.agent ? "agent" : "ssh" } : {}),
+      ...(this.spark.kind === "nas" ? { nasOptions: this.spark.nas ?? null } : {}),
       platform: this.spark.platform || "linux",
       online: this.online,
       /** Last liveness failure, or null. "offline" with no reason is a bug. */
@@ -818,6 +891,7 @@ export class SparkMonitor {
         comfy: comfyOn ? this._metrics.comfy : null,
         tailscale: tailscaleOn ? this._metrics.tailscale : null,
         attic: atticOn ? this._metrics.attic : null,
+        nas: this.spark.kind === "nas" ? this._metrics.nas : null,
       },
     };
   }
@@ -879,6 +953,8 @@ export class SparkMonitor {
           unifiedMemory: this._metrics.unifiedMemory,
           network: this._metrics.network,
           roce: this._metrics.roce,
+          nas: this._metrics.nas,
+          nasThresholds: this.spark?.kind === "nas" ? this.spark.nas ?? null : null,
           llm: this._metrics.llm,
           headLlmProgressAt: this._headLlmProgressAt(),
         runtimes: this._metrics.runtimes,
@@ -930,6 +1006,11 @@ export class SparkMonitor {
     // Measured progress disproves a stall; do not retain the old warning for 90 seconds.
     if (this._healthEval.lowPowerProgressing) this._healthSeen.delete("low-power");
     for (const f of findings) this._healthSeen.set(f.id, { finding: f, at: now });
+    // No NAS sample (stale, offline) is not evidence of recovery: keep the last
+    // drive / RAID / UPS findings until a fresh survey says otherwise.
+    if (this.spark?.kind === "nas" && this._metrics.nas == null) {
+      for (const [id, rec] of this._healthSeen) if (id.startsWith("nas-")) rec.at = now;
+    }
     const out = [...findings];
     const present = new Set(findings.map((f) => f.id));
     for (const [id, rec] of this._healthSeen) {
@@ -962,6 +1043,8 @@ export class SparkMonitor {
         return Array.isArray(result);
       case "llm":
         return Array.isArray(result); // an engine that is down is still a successful probe
+      case "nas":
+        return result != null && typeof result === "object";
       default:
         return false;
     }
@@ -1084,10 +1167,13 @@ export class SparkMonitor {
    */
   _invalidateSshMetrics() {
     if (this.spark.isLocal) return;
+    this._sshInvalidations += 1;
     const c = this.collector;
     // Their data is gone; the series must restart from the first fresh poll after recovery.
-    for (const key of ["gpu", "cpu", "ram", "memory", "network", "storage", "roce"]) delete this._lastSuccess[key];
-    this._metrics.gpu = c._defaultGpu();
+    for (const key of ["gpu", "cpu", "ram", "memory", "network", "storage", "roce", "nas"]) delete this._lastSuccess[key];
+    // A NAS has no GPU domain at all; its drive / RAID / UPS sample is as stale as the rest.
+    this._metrics.gpu = this.spark.kind === "nas" ? null : c._defaultGpu();
+    this._metrics.nas = null;
     this._metrics.cpu = c._defaultCpu();
     this._metrics.ram = c._defaultRam();
     this._metrics.storage = [];
@@ -1160,6 +1246,9 @@ export class SparkMonitor {
     }
     // Skip storage auto-poll when disabled for this spark
     if (domain === "storage" && this.spark.storagePollDisabled) return;
+    // A NAS has no GPU and no unified memory (both read through nvidia-smi): skipping
+    // them keeps metrics.gpu absent instead of a failed probe or a fabricated idle reading.
+    if ((domain === "gpu" || domain === "memory") && this.spark.kind === "nas") return;
     // Worker nodes: no local LLM API
     if (domain === "llm" && !this._llmMonitoringEnabled()) return;
     // Resident models are discovered over SSH, so only for units whose LLM
@@ -1171,7 +1260,9 @@ export class SparkMonitor {
     // Only agent-backed units can report runtimes / declared gaps.
     if (domain === "runtimes" && typeof this.collector.collectRuntimes !== "function") return;
     if (domain === "attic" && !this._atticMonitoringEnabled()) return;
+    if (domain === "nas" && !this.nasProbe) return;
     const runGeneration = this._runGeneration;
+    const sshInvalidations = this._sshInvalidations;
     const pollToken = Symbol(domain);
     this._inflight[domain] = pollToken;
     try {
@@ -1224,6 +1315,9 @@ export class SparkMonitor {
         case "attic":
           result = this.atticProbe ? await this.atticProbe.probe() : null;
           break;
+        case "nas":
+          result = await this.nasProbe.probe();
+          break;
         case "hermes":
           result = this.hermesProbe ? await this.hermesProbe.check() : null;
           break;
@@ -1234,6 +1328,9 @@ export class SparkMonitor {
       // latent class of bug worth killing, and a replaced monitor could
       // otherwise race the tail-end await onto the wrong object.
       if (!this._running || this._runGeneration !== runGeneration) return;
+      // A survey that finishes after liveness declared the unit offline must not
+      // repopulate the snapshot that _invalidateSshMetrics just cleared.
+      if (domain === "nas" && this._sshInvalidations !== sshInvalidations) result = null;
       switch (domain) {
         case "residentModels":
           // A failed discovery (result null) must neither look like "no models" nor
@@ -1300,6 +1397,18 @@ export class SparkMonitor {
           break;
         case "attic":
           this._metrics.attic = result;
+          break;
+        case "nas":
+          // null = the whole read failed (SSH gone, unparsable output): keep the
+          // previous reading so one bad poll doesn't look like "all unknown".
+          if (result) {
+            this._metrics.nas = result;
+            this._applyNasPlatform(result.platform);
+          } else if (this._metrics.nas && Date.now() - (this._lastSuccess.nas ?? 0) > NAS_STALE_POLLS * this._nasPollMs()) {
+            // A few failed surveys in a row: drop the old reading rather than show it as current.
+            this._metrics.nas = null;
+          }
+          this._updateHealth();
           break;
         case "hermes":
           this.applyHermesCheck(result);
@@ -1496,12 +1605,12 @@ export class SparkMonitor {
   // ─── Hardware summary ─────────────────────────────────────
   /**
    * Static summary used for kind "spark" (DGX Spark specs) and as the
-   * pre-detection fallback for kind "host". kind "host" is then enriched
-   * with real hardware from `detectHardware()` once available; kind "mac"
-   * likewise starts from a generic Apple Silicon summary.
+   * pre-detection fallback for kind "host" and kind "nas". Those kinds are
+   * then enriched with real hardware from `detectHardware()` once available;
+   * kind "mac" likewise starts from a generic Apple Silicon summary.
    */
   _detectHardwareInBackground() {
-    if (this.spark?.kind !== "host" && this.spark?.kind !== "mac") return;
+    if (this.spark?.kind !== "host" && this.spark?.kind !== "mac" && this.spark?.kind !== "nas") return;
     const collector = this.collector;
     const detectPromise =
       this.spark?.kind === "host" && this.spark?.platform === "windows"
@@ -1510,15 +1619,43 @@ export class SparkMonitor {
     void detectPromise
       .then((detected) => {
         if (this._stopped || !detected || collector !== this.collector) return;
-        this._hardwareSummary = { ...this._hardwareSummary, ...detected };
+        // The Linux detector labels every box a "Linux GPU host"; a NAS keeps
+        // its own label (refined by the NAS probe's platform identity).
+        const { device, ...rest } = detected;
+        this._hardwareSummary =
+          this.spark?.kind === "nas"
+            ? { ...this._hardwareSummary, ...rest, gpuChip: null, gpuCount: undefined, cudaDriver: null }
+            : { ...this._hardwareSummary, ...detected };
       })
       .catch(() => {});
+  }
+
+  /**
+   * NAS platform identity → hardware header ("Synology DS423+", "DSM 7.4.1-…").
+   * @param {{ vendor?: string, model?: string|null, os?: string|null } | null | undefined} platform
+   */
+  _applyNasPlatform(platform) {
+    if (this.spark?.kind !== "nas" || !platform) return;
+    const vendor = platform.vendor === "synology" ? "Synology" : platform.vendor === "ugreen" ? "UGREEN" : null;
+    const device = platform.model ? [vendor, platform.model].filter(Boolean).join(" ") : vendor ? `${vendor} NAS` : "Linux NAS";
+    this._hardwareSummary = { ...this._hardwareSummary, device, osVersion: platform.os ?? null };
   }
 
   _staticHardwareSummary(spark) {
     if (spark?.kind === "mac") {
       return {
         device: "Apple Silicon Mac",
+        cpuModel: null,
+        cpuCores: null,
+        totalMemoryGB: null,
+        gpuChip: null,
+        cudaDriver: null,
+        storageModel: null,
+      };
+    }
+    if (spark?.kind === "nas") {
+      return {
+        device: "Linux NAS",
         cpuModel: null,
         cpuCores: null,
         totalMemoryGB: null,
@@ -1553,7 +1690,8 @@ export class SparkMonitor {
 /**
  * Metrics collector for a unit: Apple Silicon Macs with an on-device agent are
  * read from that agent (vitals + runtime inventory); Macs without one use stock
- * macOS tools over SSH; every other kind uses the Linux/NVIDIA collector.
+ * macOS tools over SSH; every other kind — including a NAS, whose GPU domain
+ * the monitor skips — uses the Linux/NVIDIA collector.
  * @param {object} spark
  */
 export function createCollector(spark) {

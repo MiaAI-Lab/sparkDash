@@ -22,7 +22,7 @@ export function ShutdownAll({ sparks, className = "" }: { sparks: SparkSnapshot[
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const onlineCount = sparks.filter((s) => s.online).length;
+  const onlineCount = sparks.filter((s) => s.online && s.kind !== "nas").length;
 
   async function run() {
     if (onlineCount === 0) return;

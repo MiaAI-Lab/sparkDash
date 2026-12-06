@@ -31,6 +31,7 @@ test("only Linux units are supported", () => {
   assert.doesNotThrow(() => assertSupported({ id: "h", kind: "host", platform: "linux" }), "Linux GPU hosts are supported");
   assert.throws(() => assertSupported({ id: "w", kind: "host", platform: "windows" }), (e) => e.status === 400 && /Linux/.test(e.message));
   assert.throws(() => assertSupported({ id: "m", kind: "spark", platform: "darwin" }), (e) => e.status === 400);
+  assert.throws(() => assertSupported({ id: "n", kind: "nas", platform: "linux" }), (e) => e.status === 400 && /read-only/.test(e.message), "NAS units stay read-only");
   assert.throws(() => assertSupported(undefined), (e) => e.status === 404);
 });
 

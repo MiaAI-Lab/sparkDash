@@ -2,7 +2,8 @@ import { PlatformBadge, gapFor, honestValue } from "../ui/platform";
 import { RuntimeChips } from "../ui/RuntimeChips";
 import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { GpuDevice, SparkSnapshot } from "../../api/types";
+import type { GpuDevice, NasDrive, SparkSnapshot } from "../../api/types";
+import { classifyUpsStatus, driveTempTone } from "../../shared/nasDefaults";
 import { resolveSparkRole } from "../../api/sparkRole";
 import { usableHead } from "../../shared/sparkHead";
 import { wakeSpark } from "../../api/client";
@@ -133,6 +134,8 @@ function SparkCardImpl({
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
   const online = spark.online;
+  // A NAS has no GPU: its card shows RAM/CPU instead of the VRAM/GPU rows.
+  const isNas = spark.kind === "nas";
   const role = resolveSparkRole(spark);
   const llmList = Array.isArray(spark.metrics.llm) ? spark.metrics.llm : [];
   const llmIdx = llmList.findIndex((l) => l.available);
@@ -194,7 +197,11 @@ function SparkCardImpl({
   const cards = gpu?.gpus && gpu.gpus.length > 1 ? gpu.gpus : null;
 
   // The same "main disk" as the Storage Manager's card and summary (shared policy: "/" first, never /boot/efi).
-  const rootDisk = mainFilesystem(spark.metrics.storage, metricsView);
+  // A NAS keeps its OS on a small "/" (DSM: an 8 GB system partition); its data volume is the main disk.
+  const storageRows = Array.isArray(spark.metrics.storage) ? spark.metrics.storage : [];
+  const rootDisk =
+    (spark.kind === "nas" ? mainFilesystem(storageRows.filter((d) => d.label !== "/"), metricsView) : null) ??
+    mainFilesystem(spark.metrics.storage, metricsView);
 
   const comfy = spark.comfyMonitoring ? spark.metrics?.comfy : undefined;
   const hermes = spark.hermes;
@@ -272,7 +279,7 @@ function SparkCardImpl({
         ? t("card.vramInUseWithHolders", { holders: gpuHolders.join(", "), memory: formatMb(memUsed), usage: Math.round(usage) })
         : t("card.vramInUse", { memory: formatMb(memUsed), usage: Math.round(usage) })
       : null;
-  const showLauncher = role !== "worker" && !llm && !spark.llmMovedTo && spark.llmMonitoring !== false && spark.platform !== "windows";
+  const showLauncher = role !== "worker" && !llm && !spark.llmMovedTo && spark.llmMonitoring !== false && spark.platform !== "windows" && spark.kind !== "nas";
 
   const showTps = role !== "worker" && !!llm;
   const isStrata = llm?.backend === "strata";
@@ -314,8 +321,104 @@ function SparkCardImpl({
       })
     : undefined;
 
+  const nas = isNas ? (spark.metrics.nas ?? null) : null;
+  const nasArrayChip = (() => {
+    if (!nas || nas.arrays.length === 0) return null;
+    const syncing = nas.arrays.find((a) => a.sync != null);
+    const degraded = nas.arrays.some((a) => a.degraded);
+    if (syncing?.sync) {
+      const action = syncing.sync.action;
+      const syncIndeterminate = syncing.sync.pending || syncing.sync.progressPct == null;
+      const text = syncIndeterminate
+        ? (() => {
+            const state = syncing.sync.pending ? t("nas.syncPending") : t("nas.syncUnknown");
+            return action === "recovery"
+              ? t("nas.arrayRebuildingState", { state })
+              : action === "resync"
+                ? t("nas.arrayResyncingState", { state })
+                : action === "check" || action === "repair"
+                  ? t("nas.arrayScrubbingState", { state })
+                  : action === "reshape"
+                    ? t("nas.arrayReshapingState", { state })
+                    : t("nas.arraySyncingState", { state });
+          })()
+        : (() => {
+            const pct = Math.round(syncing.sync.progressPct!);
+            return action === "recovery"
+              ? t("nas.arrayRebuilding", { percent: pct })
+              : action === "resync"
+                ? t("nas.arrayResyncing", { percent: pct })
+                : action === "check" || action === "repair"
+                  ? t("nas.arrayScrubbing", { percent: pct })
+                  : action === "reshape"
+                    ? t("nas.arrayReshaping", { percent: pct })
+                    : t("nas.arraySyncing", { percent: pct });
+          })();
+      // A scrub (check/repair) is routine maintenance; a rebuild or resync is not.
+      const scrub = action === "check" || action === "repair";
+      return { text, tone: degraded ? ("bad" as const) : scrub ? ("neutral" as const) : ("warn" as const) };
+    }
+    if (degraded) return { text: t("nas.arrayDegraded"), tone: "bad" as const };
+    return { text: t("nas.arrayHealthy"), tone: "good" as const };
+  })();
+  const nasDrivesChip = (() => {
+    if (!nas || nas.drives.length === 0) return null;
+    let hottest: NasDrive | null = null;
+    let worstTone: "normal" | "warn" | "bad" = "normal";
+    for (const d of nas.drives) {
+      if (d.temperatureC != null && (hottest == null || d.temperatureC > hottest.temperatureC!)) {
+        hottest = d;
+      }
+      const tone = driveTempTone(d.temperatureC, d.kind, spark.nasOptions);
+      if (tone === "bad") worstTone = "bad";
+      else if (tone === "warn" && worstTone === "normal") worstTone = "warn";
+    }
+    const text =
+      hottest?.temperatureC != null
+        ? t("nas.drivesSummary", { count: nas.drives.length, temp: fmtTemp(hottest.temperatureC) })
+        : t("nas.drivesCountOnly", { count: nas.drives.length });
+    return {
+      text,
+      tone: worstTone === "bad" ? ("bad" as const) : worstTone === "warn" ? ("warn" as const) : ("neutral" as const),
+    };
+  })();
+  const nasUpsChip = (() => {
+    const ups = nas?.ups;
+    if (!ups) return null;
+    const charge = ups.chargePct != null ? Math.round(ups.chargePct) : null;
+    const classified = classifyUpsStatus(ups);
+    if (classified.kind === "offline") {
+      return { text: t("nas.upsOffline"), tone: classified.tone };
+    }
+    if (classified.kind === "lowBattery") {
+      return {
+        text: charge != null ? t("nas.upsLowBatteryCharge", { charge }) : t("nas.upsLowBattery"),
+        tone: classified.tone,
+      };
+    }
+    if (classified.kind === "onBattery") {
+      return {
+        text: charge != null ? t("nas.upsOnBatteryCharge", { charge }) : t("nas.upsOnBattery"),
+        tone: classified.tone,
+      };
+    }
+    if (classified.kind === "bypass") {
+      return { text: t("nas.upsBypass"), tone: classified.tone };
+    }
+    if (classified.kind === "onMains") {
+      return {
+        text: charge != null ? t("nas.upsOnMainsCharge", { charge }) : t("nas.upsOnMains"),
+        tone: classified.tone,
+      };
+    }
+    return { text: ups.status.trim() || t("nas.upsUnknown"), tone: classified.tone };
+  })();
+
   const chips = (
     <div className="ov-chips">
+      {online && nasArrayChip ? <Tag tone={nasArrayChip.tone}>{nasArrayChip.text}</Tag> : null}
+      {online && nasDrivesChip ? <Tag tone={nasDrivesChip.tone}>{nasDrivesChip.text}</Tag> : null}
+      {online && nasUpsChip ? <Tag tone={nasUpsChip.tone}>{nasUpsChip.text}</Tag> : null}
       {online && throttle && slowed ? (
         <Tag tone="warn" title={throttle.detail || t("card.gpuClockThrottled")}>
           {throttle.thermal ? t("card.thermalThrottle") : t("card.hardwareSlowdown")}
@@ -374,7 +477,7 @@ function SparkCardImpl({
 
       {online ? <HealthChips findings={spark.health} /> : null}
 
-      {!online || !gpu ? (
+      {!online || (!gpu && !isNas) ? (
         <div className="ov-sc__off">
           <span>{online ? t("card.waitingForMetrics") : t("card.hostUnreachable")}</span>
           {!online && spark.kind === "host" ? (
@@ -397,7 +500,7 @@ function SparkCardImpl({
             <div className="ov-sc__stats">
               {um?.memoryPressure !== undefined ? (
                 <MacPhysicalMemoryBar memory={um} />
-              ) : cards ? (
+              ) : isNas ? null : cards ? (
                 cards.map((card) => <GpuCardBar key={card.index} card={card} fmtTemp={fmtTemp} />)
               ) : breakdown ? (
                 <VramBreakdownBar
@@ -405,7 +508,7 @@ function SparkCardImpl({
                   breakdown={breakdown}
                   showLegend
                 />
-              ) : (
+              ) : gpu ? (
                 <Bar
                   label={gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
                   caption={vramAvailable && memTotal > 0 ? `${fmtStorage(memUsed, false)} / ${fmtStorage(memTotal, true)}` : "—"}
@@ -413,8 +516,8 @@ function SparkCardImpl({
                   color={memColor}
                   sub={memTotal > 0 && memAvail > 0 ? { label: t("card.available"), value: formatMb(memAvail) } : null}
                 />
-              )}
-              {cards ? null : (
+              ) : null}
+              {!gpu || cards ? null : (
                 <Bar
                   label={t("card.gpu")}
                   caption={gpuUsageGap ? gpuUsageGap.text : gpu.metricAvailability?.usage === false ? "—" : `${Math.round(usage)}%`}
@@ -423,7 +526,7 @@ function SparkCardImpl({
                   color={ringColor}
                 />
               )}
-              {spark.kind === "host" && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
+              {(spark.kind === "host" || isNas) && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
                 <Bar
                   label={t("card.ram")}
                   caption={`${fmtStorage(spark.metrics.ram.used, false)} / ${fmtStorage(spark.metrics.ram.total, true)}`}
@@ -431,7 +534,7 @@ function SparkCardImpl({
                   color="var(--color-info)"
                 />
               ) : null}
-              {cards ? null : (
+              {!gpu || cards ? null : (
                 <>
                   <Bar
                     label={t("card.gpuTemp")}

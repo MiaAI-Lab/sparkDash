@@ -20,6 +20,8 @@ import { TestResultList } from "./TestResultList";
 import { resolveSparkRole } from "../api/sparkRole";
 import type { SparkRole } from "../api/types";
 import { MacAgentFields } from "./MacAgentFields";
+import { NasOptionsFields } from "./NasOptionsFields";
+import { hasNasOptionErrors } from "../shared/nasDefaults";
 import "../styles/dialogs.css";
 
 interface AddSparkDialogProps {
@@ -151,8 +153,14 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
   const buildPayload = (): SparkConfig => {
     const connectError = validateConnect(config);
     if (connectError && connectError.startsWith("Password")) throw new Error(connectError);
+    const isNas = config.kind === "nas";
+    const llmMonitoring = isNas
+      ? config.llmMonitoring === true
+      : config.llmMonitoring ?? role !== "worker";
     return {
       ...config,
+      isLocal: isNas ? false : config.isLocal,
+      llmMonitoring,
       id: slugifyId(config.name),
       ssh: {
         ...config.ssh,
@@ -180,6 +188,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
   };
 
   const handleSave = async () => {
+    if (config.kind === "nas" && hasNasOptionErrors(config.nas)) return;
     setSaving(true);
     setError(null);
     try {
@@ -207,6 +216,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
   };
 
   const stepReady = canAdvance(step, config);
+  const nasInvalid = config.kind === "nas" && hasNasOptionErrors(config.nas);
 
   return createPortal(
     <div
@@ -242,12 +252,18 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                   onChange={(e) => update(unitTypePatch(e.target.value as UnitType, config))}
                 >
                   {UNIT_TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.value === "spark" ? t("unitTypes.spark") : o.value === "host" ? t("unitTypes.host") : t("unitTypes.windows")}</option>
+                    <option key={o.value} value={o.value}>
+                      {o.value === "spark" ? t("unitTypes.spark")
+                        : o.value === "host" ? t("unitTypes.host")
+                        : o.value === "windows" ? t("unitTypes.windows")
+                        : o.value === "mac" ? t("unitTypes.mac")
+                        : t("unitTypes.nas")}
+                    </option>
                   ))}
                 </select>
               </div>
 
-              {config.platform !== "windows" && (
+              {config.platform !== "windows" && config.kind !== "nas" && (
                 <label className="check-row">
                   <input
                     type="checkbox"
@@ -293,7 +309,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                 <MacAgentFields agent={config.agent} onChange={(agent) => update({ agent })} />
               )}
 
-              {config.kind !== "host" && config.kind !== "mac" && (
+              {config.kind === "spark" && (
                 <div className="field">
                   <label htmlFor="add-spark-cx7">{t("fields.cx7")}</label>
                   <input
@@ -397,7 +413,10 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                       role="radio"
                       aria-checked={role === r.id}
                       className={`role-opt${role === r.id ? " is-on" : ""}`}
-                      onClick={() => update(rolePatch(r.id))}
+                      onClick={() => {
+                        const patch = rolePatch(r.id);
+                        update(config.kind === "nas" ? { ...patch, llmMonitoring: false } : patch);
+                      }}
                     >
                       {r.label}
                       <small>{r.hint}</small>
@@ -510,6 +529,14 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                   </div>
                 </div>
               )}
+              {config.kind === "nas" && (
+                <NasOptionsFields
+                  nas={config.nas}
+                  disabled={saving}
+                  onChange={(nas) => update({ nas })}
+                  idPrefix="add-nas"
+                />
+              )}
             </>
           )}
 
@@ -535,10 +562,10 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
               <button
                 type="button"
                 onClick={handleSave}
-                disabled={saving || !stepReady}
+                disabled={saving || !stepReady || nasInvalid}
                 className="btn btn--primary"
               >
-                {saving ? t("actions.saving") : config.kind === "host" ? t("deviceLabels.addHost") : t("deviceLabels.addSpark")}
+                {saving ? t("actions.saving") : config.kind === "host" ? t("deviceLabels.addHost") : config.kind === "nas" ? t("deviceLabels.addNas") : t("deviceLabels.addSpark")}
               </button>
             )}
           </div>

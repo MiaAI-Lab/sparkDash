@@ -55,3 +55,31 @@ test("a counter that went backwards (device reset) reads 0, not a negative speed
   c._diskRate("sda", 5000, 5000, 1000);
   assert.deepEqual(c._diskRate("sda", 10, 10, 6000), { readSpeed: 0, writeSpeed: 0 });
 });
+
+test("a NAS lists each filesystem once: container bind mounts and /tmp loop images are dropped", () => {
+  const df = [
+    "Filesystem             Type  1B-blocks          Used     Available Use% Mounted on",
+    "/dev/md0               ext4  8378122240  1561346048  6698000384  19% /",
+    "/dev/loop0             ext4  27652096    786432      24680448     4% /tmp/SynologyAuthService",
+    "/dev/mapper/cachedev_0 btrfs 7676724305920 4881250000000 2795474305920 64% /volume1/@appdata/ContainerManager/all_shares/camera",
+    "/dev/mapper/cachedev_0 btrfs 7676724305920 4881250000000 2795474305920 64% /volume1",
+    "/dev/mapper/cachedev_0 btrfs 7676724305920 4881250000000 2795474305920 64% /volume1/@appdata/ContainerManager/all_shares/docker",
+  ].join("\n");
+  const nas = new SystemCollector({ id: "nas", kind: "nas", isLocal: false, ssh: { host: "10.0.0.20", user: "me" } });
+  assert.deepEqual(nas._parseRemoteStorage(df, 0).map((d) => d.label), ["/", "/volume1"]);
+  // Other kinds keep every mount, as before.
+  assert.equal(remote()._parseRemoteStorage(df, 0).length, 5);
+});
+
+test("a device-mapper volume (DSM cachedev, LVM) reads its rate from the dm-N counters", () => {
+  const df = [
+    "Filesystem              Type  1B-blocks         Used     Available Use% Mounted on",
+    "/dev/mapper/cachedev_0  btrfs 10000000000000 6400000000000 3600000000000 64% /volume1",
+  ].join("\n");
+  const io = (sectors) => [df, MARKER, stat("dm-4", sectors, sectors), "@dm dm-4 cachedev_0"].join("\n");
+  const c = remote();
+  c._parseRemoteStorage(io(1000), 10_000);
+  const [vol] = c._parseRemoteStorage(io(2024), 11_000);
+  assert.equal(vol.readSpeed, 1024 * 512);
+  assert.equal(vol.writeSpeed, 1024 * 512);
+});

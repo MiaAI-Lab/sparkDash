@@ -17,9 +17,9 @@ export function mainDisk(spark: SparkSnapshot): { usedBytes: number; totalBytes:
   return main ? { usedBytes: main.used * MB, totalBytes: main.total * MB } : null;
 }
 
-/** Storage Manager supports Linux units, including DGX Sparks and Linux GPU hosts. */
+/** Storage Manager supports Linux units, including DGX Sparks and Linux GPU hosts; NAS units stay read-only. */
 export function isStorageSpark(spark: SparkSnapshot): boolean {
-  return spark.platform !== "darwin" && spark.platform !== "windows";
+  return spark.platform !== "darwin" && spark.platform !== "windows" && spark.kind !== "nas";
 }
 
 export function usageTone(pct: number): "good" | "warn" | "bad" {
