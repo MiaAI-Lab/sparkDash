@@ -27,6 +27,8 @@ const MAX_DRIVES = 32;
 const MAX_ARRAYS = 32;
 const MAX_ATTRS = 64;
 const DEVICE_RE = /^[a-z0-9]+$/i;
+/** 64 MiB in 512-byte sectors: anything smaller is not a data drive. */
+const MIN_DRIVE_SECTORS = 131072;
 
 /** Default per-unit options (spark.nas); SparkRegistry normalizes user input onto these. */
 export { NAS_DEFAULTS };
@@ -93,10 +95,13 @@ export function buildSurveyCommand({ upsMonitoring = true, upsName = null } = {}
       ` for k in ${SYNO_DISK_KEYS.join(" ")}; do [ -r \"$d/$k\" ] && printf '%s\\t%s\\t%s\\n' \"$n\" \"$k\" \"$(head -c 256 \"$d/$k\" 2>/dev/null | tr '\\n\\t' '  ')\"; done;` +
       " [ -r \"$d/smart_info_list.cache\" ] && printf '%s\\tsmart_attrs\\t%s\\n' \"$n\" \"$(head -c 12288 \"$d/smart_info_list.cache\" 2>/dev/null | tr '\\n\\t' '  ')\"; done; fi",
     "echo '@@BLOCK'",
-    // name, size (512-byte sectors), rotational, model, serial
+    // name, size (512-byte sectors), rotational, model, serial, firmware. SATA disks have no sysfs
+    // serial: udev's world-readable record (ID_SERIAL_SHORT) has it, as on UGOS Pro or Debian.
     "for d in /sys/block/*; do b=${d##*/}; case $b in loop*|ram*|zram*|nbd*|sr*|fd*|dm-*|md*|synoboot*|mmcblk*|pktcdvd*|rom*) continue;; esac;" +
-      " printf '%s\\t%s\\t%s\\t%s\\t%s\\n' \"$b\" \"$(cat \"$d/size\" 2>/dev/null)\" \"$(cat \"$d/queue/rotational\" 2>/dev/null)\"" +
-      " \"$(cat \"$d/device/model\" 2>/dev/null | tr -s ' \\t\\n' '   ')\" \"$(cat \"$d/device/serial\" 2>/dev/null | tr -d ' \\t\\n')\"; done",
+      " s=$(cat \"$d/device/serial\" 2>/dev/null | tr -d ' \\t\\n'); [ -n \"$s\" ] || s=$(sed -n 's/^E:ID_SERIAL_SHORT=//p' \"/run/udev/data/b$(cat \"$d/dev\" 2>/dev/null)\" 2>/dev/null | head -n1);" +
+      " f=$(cat \"$d/device/firmware_rev\" \"$d/device/rev\" 2>/dev/null | head -n1 | tr -d ' \\t');" +
+      " printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$b\" \"$(cat \"$d/size\" 2>/dev/null)\" \"$(cat \"$d/queue/rotational\" 2>/dev/null)\"" +
+      " \"$(cat \"$d/device/model\" 2>/dev/null | tr -s ' \\t\\n' '   ')\" \"$s\" \"$f\"; done",
     "echo '@@HWMON'",
     // drivetemp reads can reach the drive; DSM already keeps temperatures, so skip it there.
     "[ -d /run/synostorage/disks ] || for h in /sys/class/hwmon/hwmon*; do [ \"$(cat \"$h/name\" 2>/dev/null)\" = drivetemp ] || continue; t=$(cat \"$h/temp1_input\" 2>/dev/null); [ -n \"$t\" ] || continue;" +
@@ -429,15 +434,18 @@ export function parseSynoDisks(text) {
 export function parseBlock(text) {
   const out = new Map();
   for (const line of String(text || "").split("\n")) {
-    const [name, size, rot, model, serial] = line.split("\t");
+    const [name, size, rot, model, serial, firmware] = line.split("\t");
     if (!name || !DEVICE_RE.test(name)) continue;
     const sectors = intOrNull(size);
-    if (sectors === 0) continue; // empty card readers, unpopulated slots
+    // Empty card readers and unpopulated slots (0), and tiny devices that are no data drive
+    // (a cloud-init seed, a USB key's boot partition): under 64 MiB.
+    if (sectors != null && sectors < MIN_DRIVE_SECTORS) continue;
     out.set(name, {
       capacityBytes: sectors != null ? sectors * 512 : null,
       rotational: rot === "1" ? true : rot === "0" ? false : null,
       model: cleanText(model),
       serial: cleanText(serial, 40),
+      firmware: cleanText(firmware, 16),
     });
   }
   return out;
@@ -686,6 +694,7 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
       d.capacityBytes = b.capacityBytes;
       d.model = b.model;
       d.serial = b.serial;
+      d.firmware = b.firmware ?? d.firmware;
     }
     const s = syno.get(device);
     d.kind = driveKind(device, s?.type, b?.rotational ?? null);
@@ -700,7 +709,7 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
       const vendor = cleanText(s.vendor, 32);
       d.vendor = vendor && vendor.toLowerCase() !== "unknown" ? vendor : null;
       d.serial = cleanText(s.serial, 40) ?? d.serial;
-      d.firmware = cleanText(s.firm, 24);
+      d.firmware = cleanText(s.firm, 24) ?? d.firmware;
       const t = numOrNull(s.temperature);
       if (t != null && t > -40 && t < 150) {
         d.temperatureC = t;
