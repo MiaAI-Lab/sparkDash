@@ -2980,7 +2980,7 @@ export class SystemCollector {
     // PowerShell starts slowly and Get-CimInstance is not cheap on older Windows
     // hosts: the combined system+disk+adapter script can take over 6 s on a
     // 10th-gen i7. A unit reached over a relay, where the first connection also
-    // pays the tunnel cost, then loses an 8 s budget and reads as offline. The
+    // pays the tunnel cost, can lose the previous 15 s budget and read as offline. The
     // budget is explicitly generous; replies are cached and shared per poll.
     this._windowsTimeoutMs ??= 20000;
     const hit = this._windowsCache.get(key);
