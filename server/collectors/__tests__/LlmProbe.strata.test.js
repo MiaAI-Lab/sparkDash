@@ -354,3 +354,12 @@ test("engines with foreign health shapes are never probed on /v1/status", async 
     assert.ok(!state.calls.includes("/v1/status"), `unexpected probe for ${JSON.stringify(health)}`);
   }
 });
+
+test("Maya serve reports configured concurrency.serving from /v1/status as slotsTotal (#452)", async () => {
+  const { probe, state } = setupMaya();
+  state.v1Status = () => response({ service: "maya", concurrency: { serving: 4, requested: 4 } });
+  const snap = await probe.probe();
+  assert.equal(snap.backend, "strata");
+  assert.equal(snap.slotsTotal, 4);
+  assert.equal(snap.slotsActive, 0);
+});

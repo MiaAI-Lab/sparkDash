@@ -839,6 +839,11 @@ export class LlmProbe {
           if (health?.service === "strata" || health?.service === "maya") {
             this.serverIsOpenAI = true;
             this.backendType = "strata";
+            const serving = health?.concurrency?.serving;
+            this._strataStatusCapacity =
+              typeof serving === "number" && Number.isFinite(serving) && serving > 0
+                ? Math.round(serving)
+                : null;
             return;
           }
           otherServer = isPlain(health) &&
@@ -850,6 +855,7 @@ export class LlmProbe {
       if (this.backendType === "strata") {
         if (!otherServer) return;
         this.backendType = null;
+        this._strataStatusCapacity = null;
       }
     }
     // Skip the llama.cpp /slots probe once we've positively identified an
@@ -2641,7 +2647,7 @@ export class LlmProbe {
     const decoding = slots.filter((s) => s?.state === "decoding");
     const occupied = reading.length + decoding.length;
     const capacity = nonnegative(live.parallel);
-    this.slotsTotal = capacity > 0 ? capacity : slots.length || 1;
+    this.slotsTotal = capacity > 0 ? capacity : (Math.max(slots.length, this._strataStatusCapacity || 0) || 1);
     this.slotsActive = slots.length > 0 ? occupied : (live.state === "reading" || live.state === "generating" ? 1 : 0);
     this.requestsRunning = nonnegative(live.running) ?? this.slotsActive;
     // FIFO queued, engine waiting and admitting are different/overlapping
