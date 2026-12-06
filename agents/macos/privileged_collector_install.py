@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -12,6 +13,9 @@ from pathlib import Path
 APP_BUNDLE_NAME = "SparkDash Mac Agent.app"
 APP_EXECUTABLE_NAME = "SparkDash Mac Agent"
 APP_BUNDLE_ID = "ai.onyx.sparkdash-mac-agent"
+# Hardened Runtime makes dyld ignore DYLD_* injection, so no code runs under
+# the Full Disk Access identity before the launcher's root check.
+CODESIGN_OPTIONS = "runtime"
 
 LAUNCHER_C_SOURCE = r"""
 #include <errno.h>
@@ -173,8 +177,25 @@ def _launcher_hash(icon_bytes, source):
     digest.update(b"\0")
     digest.update(APP_EXECUTABLE_NAME.encode("utf-8"))
     digest.update(b"\0")
+    digest.update(CODESIGN_OPTIONS.encode("utf-8"))
+    digest.update(b"\0")
     digest.update(icon_bytes)
     return digest.hexdigest()
+
+
+def has_hardened_runtime(app):
+    """True when the bundle's code signature carries the Hardened Runtime flag."""
+    try:
+        info = subprocess.run(
+            ["/usr/bin/codesign", "-dv", str(app)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\(([^)]*)\)", info.stderr, re.M)
+    return bool(match) and "runtime" in match.group(1).split(",")
 
 
 def _existing_bundle_valid(dest_app, expected_hash):
@@ -204,7 +225,7 @@ def _existing_bundle_valid(dest_app, expected_hash):
             capture_output=True,
             check=False,
         )
-        return verify.returncode == 0
+        return verify.returncode == 0 and has_hardened_runtime(dest_app)
     except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
         return False
 
@@ -262,7 +283,8 @@ def ensure_app_bundle(source_dir, install_dir, *, icon_path=None):
         os.chmod(exe_path, 0o755)
 
         subprocess.run(
-            ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", APP_BUNDLE_ID, str(staging_app)],
+            ["/usr/bin/codesign", "--force", "--sign", "-", "--options", CODESIGN_OPTIONS,
+             "--identifier", APP_BUNDLE_ID, str(staging_app)],
             capture_output=True,
             check=True,
         )
@@ -297,83 +319,22 @@ def ensure_app_bundle(source_dir, install_dir, *, icon_path=None):
         shutil.rmtree(build_root, ignore_errors=True)
 
 
-def remove_app_bundle(install_dir):
-    """Delete an installed launcher bundle so a stale Full Disk Access binary never lingers."""
-    for path in (Path(install_dir) / APP_BUNDLE_NAME, Path(install_dir) / f".{APP_BUNDLE_NAME}.old"):
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-        elif path.exists():
-            shutil.rmtree(path)
-
-
-def resolve_privileged_python(comm=None):
-    """Return a root-owned Python.app executable for LaunchDaemon TCC attribution, or None."""
-    if comm is None:
-        try:
-            proc = subprocess.run(
-                ["ps", "-p", str(os.getpid()), "-o", "comm="],
-                capture_output=True,
-                text=True,
-                timeout=2.0,
-                check=False,
-            )
-            comm = proc.stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            return None
-    if not isinstance(comm, str) or not comm.strip().startswith("/"):
-        return None
-    resolved = Path(os.path.realpath(comm.strip()))
-    if ".app/Contents/MacOS/" not in str(resolved):
-        return None
-    app_bundle = next((p for p in resolved.parents if p.name.endswith(".app")), None)
-    if app_bundle is None:
-        return None
-    try:
-        info = resolved.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111) or info.st_uid != 0 or (info.st_mode & 0o022):
-        return None
-    in_bundle = True
-    for parent in resolved.parents:
-        try:
-            pinfo = parent.lstat()
-        except OSError:
-            return None
-        if not stat.S_ISDIR(pinfo.st_mode) or pinfo.st_uid != 0:
-            return None
-        if in_bundle:
-            if pinfo.st_mode & 0o022:
-                return None
-            if parent == app_bundle:
-                in_bundle = False
-        else:
-            if pinfo.st_mode & 0o002:
-                return None
-    return str(resolved)
-
-
-def build_plist(template, install_dir, storage_categories=False, python_bin=None, use_app_bundle=None):
+def build_plist(template, install_dir, storage_categories=False, use_app_bundle=None):
     with open(template, "rb") as stream:
         data = plistlib.load(stream)
     args = [
         value.replace("INSTALL_DIR", str(install_dir)) for value in data["ProgramArguments"]
     ]
     if storage_categories:
-        if python_bin is not None:
-            target = python_bin or None
-        elif use_app_bundle or (use_app_bundle is None and can_build_app_bundle()):
-            target = str(app_bundle_executable(install_dir))
-        else:
-            target = resolve_privileged_python()
-        if target and args and args[0] == "/usr/bin/python3":
-            args[0] = str(target)
-            if target == str(app_bundle_executable(install_dir)):
-                # The launcher adds `-I <installed agent>` itself and accepts only agent flags.
-                pinned = ["-I", str(agent_script_path(install_dir))]
-                if args[1:3] != pinned:
-                    raise ValueError("privileged plist template must start with /usr/bin/python3 -I <agent>")
-                del args[1:3]
+        # Only the root-only launcher may carry Full Disk Access. Without a
+        # toolchain to build it, the daemon stays on /usr/bin/python3 and
+        # TCC-protected categories report as restricted.
+        if use_app_bundle or (use_app_bundle is None and can_build_app_bundle()):
+            # The launcher adds `-I <installed agent>` itself and accepts only agent flags.
+            pinned = ["-I", str(agent_script_path(install_dir))]
+            if args[:1] != ["/usr/bin/python3"] or args[1:3] != pinned:
+                raise ValueError("privileged plist template must start with /usr/bin/python3 -I <agent>")
+            args[:3] = [str(app_bundle_executable(install_dir))]
         if "--storage-categories" not in args:
             args.append("--storage-categories")
     data["ProgramArguments"] = args
@@ -438,8 +399,6 @@ def install_payload(source, install_dir, plist_source, plist_dest):
     args = plist_data.get("ProgramArguments") or []
     if args and args[0] == str(app_bundle_executable(install_dir)):
         ensure_app_bundle(source, install_dir)
-    else:
-        remove_app_bundle(install_dir)
     for name, contents in payloads.items():
         replace_root_file(install_dir / name, contents)
     replace_root_file(plist_dest, plist)

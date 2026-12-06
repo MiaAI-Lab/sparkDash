@@ -1091,7 +1091,7 @@ def storage_category_scan(
             path_dev=path_dev,
         )
         if categories:
-            result.append({"volume": mount, "categories": categories})
+            result.append({"volume": mount, "dev": path_dev(mount), "categories": categories})
     return result
 
 
@@ -1179,49 +1179,17 @@ _FDA_CHECK_PATHS = (
 BRANDED_APP_BUNDLE_NAME = "SparkDash Mac Agent.app"
 
 
-def resolve_fda_target(
-    executable: str | None = None,
-    comm: str | None = None,
-    installed_app: str | Path | None = None,
-) -> str:
-    """Resolve the single macOS .app bundle or binary that needs Full Disk Access.
+INSTALLED_APP_BUNDLE = Path("/Library/Application Support/ai.onyx.sparkdash-mac-agent") / BRANDED_APP_BUNDLE_NAME
 
-    When `SparkDash Mac Agent.app` has been installed alongside the agent (by
-    `install-privileged-collector.sh --storage-categories`), prefer that branded
-    bundle so Full Disk Access uses one consistent entry across every Mac.
-    Otherwise resolve the outermost `.app` bundle (e.g. `Xcode.app` rather than
-    nested `Python.app`) or realpath interpreter binary.
+
+def resolve_fda_target(installed_app: str | Path | None = None) -> str | None:
+    """The installed `SparkDash Mac Agent.app`, the only item that should get Full Disk Access.
+
+    There is deliberately no interpreter fallback: granting Full Disk Access to
+    python3 or Python.app would extend it to every Python program on the Mac.
     """
-    if executable is None and comm is None:
-        candidates = (
-            [Path(installed_app)]
-            if installed_app is not None
-            else [
-                Path(__file__).resolve().parent / BRANDED_APP_BUNDLE_NAME,
-                Path("/Library/Application Support/ai.onyx.sparkdash-mac-agent") / BRANDED_APP_BUNDLE_NAME,
-            ]
-        )
-        for app_path in candidates:
-            if app_path.is_dir():
-                return str(app_path)
-    if comm is None:
-        comm = run(["ps", "-p", str(os.getpid()), "-o", "comm="], timeout=2.0).strip()
-    candidate = comm if comm and comm.startswith("/") else (executable or sys.executable)
-    resolved = os.path.realpath(candidate) if candidate else ""
-    if resolved:
-        cur = Path(resolved)
-        for parent in reversed((cur, *cur.parents)):
-            if parent.name.endswith(".app"):
-                return str(parent)
-    fallback = executable or sys.executable
-    if fallback:
-        resolved_fb = os.path.realpath(fallback)
-        cur = Path(resolved_fb)
-        for parent in reversed((cur, *cur.parents)):
-            if parent.name.endswith(".app"):
-                return str(parent)
-        return resolved_fb
-    return resolved
+    app = Path(installed_app) if installed_app is not None else INSTALLED_APP_BUNDLE
+    return str(app) if app.is_dir() else None
 
 
 def setup_fda(
@@ -1239,9 +1207,16 @@ def setup_fda(
         expanded = expand_category_path(raw, home=scan_home)
         if expanded:
             checks.append((expanded, dir_state(expanded)))
-    print(f"Full Disk Access target: {target}")
     for path, state in checks:
         print(f"  {state:7s}  {path}")
+    if target is None:
+        print(
+            f"{BRANDED_APP_BUNDLE_NAME} is not installed. Reinstall with "
+            "`install-privileged-collector.sh --storage-categories` (needs the Xcode Command Line Tools). "
+            "Do not grant Full Disk Access to python3 or Python.app: every Python program would inherit it."
+        )
+        return 1
+    print(f"Full Disk Access target: {target}")
     any_denied = any(state == "denied" for _, state in checks)
     should_open = (
         (sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION"))
@@ -1262,8 +1237,7 @@ def setup_fda(
         print(
             "All checked folders are readable in this session (if running from Terminal/SSH, "
             "access may be inherited from your terminal app). Ensure the background daemon "
-            f"also has {target} enabled in Full Disk Access (`install-privileged-collector.sh "
-            "--storage-categories` creates and launches SparkDash Mac Agent.app so every Mac uses one consistent entry)."
+            f"also has {target} enabled in Full Disk Access."
         )
     return 0
 
@@ -2069,10 +2043,15 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
     disks = disk_stats()
     volumes = storage_probe.sample() if storage_probe else None
     if volumes:
-        by_volume = {v.get("volume"): v.get("categories") or [] for v in volumes if isinstance(v, dict)}
+        by_volume = {v.get("volume"): v for v in volumes if isinstance(v, dict)}
         for disk in disks:
-            cats = by_volume.get(disk.get("label"))
+            scanned = by_volume.get(disk.get("label")) or {}
+            cats = scanned.get("categories")
             if not cats:
+                continue
+            # A different disk mounted at the same path must not inherit the
+            # previous disk's breakdown until the next scan.
+            if scanned.get("dev") is not None and _path_dev(str(disk.get("label"))) != scanned["dev"]:
                 continue
             # System Data is the residual: whatever df counts as used on that
             # volume that the category scan could not attribute. Restricted

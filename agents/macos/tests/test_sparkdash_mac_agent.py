@@ -6,6 +6,7 @@ Run:  python3 -m unittest discover -s agents/macos/tests
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import plistlib
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 import urllib.error
@@ -890,80 +892,12 @@ class PrivilegedInstallationTests(unittest.TestCase):
                 HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist",
                 dest,
                 storage_categories=True,
-                python_bin="",
+                use_app_bundle=False,
             )
         )
         self.assertIn("--storage-categories", with_flag["ProgramArguments"])
-        self.assertEqual(with_flag["ProgramArguments"][0], "/usr/bin/python3")
-
-    def test_resolve_privileged_python_and_build_plist_uses_python_app_for_storage_categories(self):
-        dest = Path("/Library/Application Support/sparkdash-collector")
-        xcode_py = (
-            "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/"
-            "Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
-        )
-        clt_py = (
-            "/Library/Developer/CommandLineTools/Library/Frameworks/"
-            "Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
-        )
-        plist_bytes = installer.build_plist(
-            HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist",
-            dest,
-            storage_categories=True,
-            python_bin=xcode_py,
-        )
-        parsed = plistlib.loads(plist_bytes)
-        self.assertEqual(parsed["ProgramArguments"][0], xcode_py)
-        self.assertIn("--storage-categories", parsed["ProgramArguments"])
-
-        def make_lstat(overrides):
-            def _lstat(path_obj):
-                s = str(path_obj)
-                if s in overrides:
-                    return overrides[s]
-                if s.endswith("/MacOS/Python"):
-                    return SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
-                if s == "/Applications":
-                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0)
-                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
-            return _lstat
-
-        with patch.object(Path, "lstat", autospec=True, side_effect=make_lstat({})), \
-             patch.object(installer.os.path, "realpath", side_effect=lambda p: p):
-            self.assertEqual(installer.resolve_privileged_python(xcode_py), xcode_py)
-            self.assertEqual(installer.resolve_privileged_python(clt_py), clt_py)
-            # Non-.app binary must be rejected.
-            self.assertIsNone(installer.resolve_privileged_python("/opt/custom/bin/python3"))
-            self.assertIsNone(installer.resolve_privileged_python(""))
-            self.assertIsNone(installer.resolve_privileged_python("python3"))
-
-        # User-owned binary or parent -> rejected.
-        with patch.object(
-            Path, "lstat", autospec=True,
-            side_effect=make_lstat({xcode_py: SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=501)}),
-        ), patch.object(installer.os.path, "realpath", side_effect=lambda p: p):
-            self.assertIsNone(installer.resolve_privileged_python(xcode_py))
-
-        with patch.object(
-            Path, "lstat", autospec=True,
-            side_effect=make_lstat({"/Applications": SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=501)}),
-        ), patch.object(installer.os.path, "realpath", side_effect=lambda p: p):
-            self.assertIsNone(installer.resolve_privileged_python(xcode_py))
-
-        # World-writable ancestor above bundle -> rejected.
-        with patch.object(
-            Path, "lstat", autospec=True,
-            side_effect=make_lstat({"/Applications": SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)}),
-        ), patch.object(installer.os.path, "realpath", side_effect=lambda p: p):
-            self.assertIsNone(installer.resolve_privileged_python(xcode_py))
-
-        # Group-writable directory inside .app bundle -> rejected.
-        bundle_macos = str(Path(xcode_py).parent)
-        with patch.object(
-            Path, "lstat", autospec=True,
-            side_effect=make_lstat({bundle_macos: SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0)}),
-        ), patch.object(installer.os.path, "realpath", side_effect=lambda p: p):
-            self.assertIsNone(installer.resolve_privileged_python(xcode_py))
+        # Without the launcher there is no interpreter fallback to hand Full Disk Access to.
+        self.assertEqual(with_flag["ProgramArguments"][:2], ["/usr/bin/python3", "-I"])
 
     def test_build_plist_uses_branded_app_bundle_for_storage_categories_when_enabled(self):
         dest = Path("/Library/Application Support/sparkdash-collector")
@@ -996,16 +930,6 @@ class PrivilegedInstallationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer.launcher_source(Path("/bad\npath"))
 
-    def test_install_without_bundle_removes_a_stale_launcher(self):
-        with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
-            install_dir = Path(directory)
-            stale = install_dir / installer.APP_BUNDLE_NAME / "Contents" / "MacOS"
-            stale.mkdir(parents=True)
-            (stale / installer.APP_EXECUTABLE_NAME).write_bytes(b"x")
-            installer.remove_app_bundle(install_dir)
-            self.assertFalse((install_dir / installer.APP_BUNDLE_NAME).exists())
-            installer.remove_app_bundle(install_dir)  # idempotent when absent
-
     def test_ensure_app_bundle_compiles_signs_icons_executes_and_is_idempotent(self):
         if not installer.can_build_app_bundle():
             self.skipTest("macOS clang/codesign toolchain unavailable")
@@ -1030,6 +954,7 @@ class PrivilegedInstallationTests(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(verify.returncode, 0, verify.stderr)
+                self.assertTrue(installer.has_hardened_runtime(app_path))
 
                 stat_before = exe_path.stat()
                 app_again = installer.ensure_app_bundle(HERE, install_dir, icon_path=icon_png)
@@ -1653,6 +1578,19 @@ class StorageCategoryTests(unittest.TestCase):
             {"id": "systemData", "megabytes": 200000 - 100000},
         ])
 
+    def test_categories_never_attach_to_a_different_disk_at_the_same_mount(self):
+        probe = SimpleNamespace(sample=lambda: [
+            {"volume": "/Volumes/ExternalSSD", "dev": 5, "categories": [{"id": "documents", "megabytes": 100000}]},
+        ])
+        with patch.object(agent, "_path_dev", return_value=7):
+            snap = self._snapshot_with_categories(probe)
+        external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
+        self.assertNotIn("categories", external)
+        with patch.object(agent, "_path_dev", return_value=5):
+            snap = self._snapshot_with_categories(probe)
+        external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
+        self.assertEqual(external["categories"][0], {"id": "documents", "megabytes": 100000})
+
     def test_categories_stay_absent_without_probe(self):
         snap = self._snapshot_with_categories(None)
         self.assertTrue(snap["disks"])
@@ -1776,67 +1714,44 @@ class StorageCategoryTests(unittest.TestCase):
         self.assertEqual(next(c for c in cats if c["id"] == "documents"),
                          {"id": "documents", "megabytes": 1, "restricted": True})
 
-    def test_resolve_fda_target_extracts_app_bundle_and_setup_fda_runs_cleanly(self):
+    def test_resolve_fda_target_is_only_the_installed_bundle(self):
         with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
             installed = Path(directory) / agent.BRANDED_APP_BUNDLE_NAME
             installed.mkdir()
             self.assertEqual(agent.resolve_fda_target(installed_app=installed), str(installed))
-            missing = Path(directory) / "Absent.app"
-            with patch.object(agent, "run", return_value="/System/Python.app/Contents/MacOS/Python"):
-                self.assertEqual(agent.resolve_fda_target(installed_app=missing), "/System/Python.app")
-        app_exec = "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
-        self.assertEqual(
-            agent.resolve_fda_target(executable="/usr/bin/python3", comm=app_exec),
-            "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app",
-        )
-        xcode_exec = "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
-        self.assertEqual(
-            agent.resolve_fda_target(executable="/usr/bin/python3", comm=xcode_exec),
-            "/Applications/Xcode.app",
-        )
-        self.assertEqual(
-            agent.resolve_fda_target(executable="/opt/custom/bin/python3", comm=""),
-            os.path.realpath("/opt/custom/bin/python3"),
-        )
+            # No interpreter fallback, whatever Python is running.
+            self.assertIsNone(agent.resolve_fda_target(installed_app=Path(directory) / "Absent.app"))
+
+    def test_setup_fda_opens_the_bundle_and_refuses_without_one(self):
         opened = []
-        with patch.object(agent, "resolve_fda_target", return_value="/System/Python.app"), \
-             patch.object(agent, "_resolve_scan_home", return_value="/Users/alice"), \
+        with patch.object(agent, "_resolve_scan_home", return_value="/Users/alice"), \
              patch.object(agent.sys, "platform", "darwin"), \
              patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SSH_CONNECTION", None)
-            # open_ui=True opens Finder + Settings
-            rc = agent.setup_fda(
-                open_ui=True,
-                opener=lambda cmd, **kw: opened.append(cmd),
-                dir_state=lambda p: "denied" if p.endswith("Documents") else "ok",
-            )
-            self.assertEqual(rc, 0)
-            self.assertEqual(opened, [
-                ["open", "-R", "/System/Python.app"],
-                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
-            ])
-            # open_ui=None on darwin (non-SSH) opens even when Terminal inherits FDA ("ok" everywhere)
-            opened.clear()
-            rc_auto = agent.setup_fda(
-                open_ui=None,
-                opener=lambda cmd, **kw: opened.append(cmd),
-                dir_state=lambda p: "ok",
-            )
-            self.assertEqual(rc_auto, 0)
-            self.assertEqual(opened, [
-                ["open", "-R", "/System/Python.app"],
-                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
-            ])
-            # open_ui=False skips Finder + Settings
-            opened.clear()
-            rc_no_open = agent.setup_fda(
-                open_ui=False,
-                opener=lambda cmd, **kw: opened.append(cmd),
-                dir_state=lambda p: "denied",
-            )
-            self.assertEqual(rc_no_open, 0)
+            app = "/Library/Application Support/ai.onyx.sparkdash-mac-agent/SparkDash Mac Agent.app"
+            with patch.object(agent, "resolve_fda_target", return_value=app):
+                rc = agent.setup_fda(
+                    open_ui=None,
+                    opener=lambda cmd, **kw: opened.append(cmd),
+                    dir_state=lambda p: "denied" if p.endswith("Documents") else "ok",
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(opened, [
+                    ["open", "-R", app],
+                    ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
+                ])
+                opened.clear()
+                self.assertEqual(agent.setup_fda(open_ui=False, opener=lambda cmd, **kw: opened.append(cmd),
+                                                 dir_state=lambda p: "denied"), 0)
+                self.assertEqual(opened, [])
+            out = io.StringIO()
+            with patch.object(agent, "resolve_fda_target", return_value=None), redirect_stdout(out):
+                rc = agent.setup_fda(open_ui=True, opener=lambda cmd, **kw: opened.append(cmd),
+                                     dir_state=lambda p: "denied")
+            self.assertEqual(rc, 1)
             self.assertEqual(opened, [])
-
+            self.assertIn("Do not grant Full Disk Access to python3", out.getvalue())
+            self.assertNotIn("Python.app under", out.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

@@ -137,6 +137,8 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                     ["-n", "launchctl", "bootstrap", "system", PLIST],
                     ["-n", "launchctl", "kickstart", "-k", TARGET],
                     ["-n", "launchctl", "print", TARGET],
+                    # The bundle goes only after the reload is confirmed.
+                    APP_CLEANUP,
                 ]
                 self.assertEqual(lifecycle, expected)
                 self.assertIn("Privileged collector is on", result.stdout)
@@ -148,12 +150,14 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("Privileged collector is on", result.stdout)
                 self.assertEqual(calls[-1][1:3], ["launchctl", action])
+                self.assertNotIn(APP_CLEANUP, calls)
 
     def test_install_accepts_storage_categories_flag_and_rejects_unknown_flags(self):
-        result, _calls = self.run_script(
+        result, calls = self.run_script(
             "install-privileged-collector.sh", args=("--storage-categories",), prints=["absent", "loaded"],
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(APP_CLEANUP, calls)
         self.assertIn("--setup-fda", result.stdout)
         bad, bad_calls = self.run_script("install-privileged-collector.sh", args=("--unknown-flag",))
         self.assertNotEqual(bad.returncode, 0)
