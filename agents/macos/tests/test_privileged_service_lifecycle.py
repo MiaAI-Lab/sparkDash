@@ -8,6 +8,8 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import privileged_collector_install as installer  # noqa: E402
 LABEL = "ai.onyx.sparkdash-mac-agent.privileged"
 TARGET = f"system/{LABEL}"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
@@ -157,7 +159,8 @@ class PrivilegedLifecycleTests(unittest.TestCase):
             "install-privileged-collector.sh", args=("--storage-categories",), prints=["absent", "loaded"],
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(APP_CLEANUP, calls)
+        # The launcher is kept only when the new daemon actually runs it.
+        self.assertEqual(APP_CLEANUP in calls, not installer.can_build_app_bundle())
         self.assertIn("--setup-fda", result.stdout)
         bad, bad_calls = self.run_script("install-privileged-collector.sh", args=("--unknown-flag",))
         self.assertNotEqual(bad.returncode, 0)

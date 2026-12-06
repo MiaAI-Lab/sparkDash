@@ -1530,7 +1530,8 @@ class StorageCategoryTests(unittest.TestCase):
         self.assertEqual(obj["exclude_volumes"], {"/Volumes/TimeMachine"})
         self.assertEqual(obj["extra_paths"], {"developer": ["/opt/homebrew"]})
 
-    def _snapshot_with_categories(self, storage_probe):
+    def _snapshot_with_categories(self, storage_probe, devs=None):
+        devs = devs if devs is not None else {"/System/Volumes/Data": 1, "/Volumes/ExternalSSD": 5}
         df = ("Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n"
               "/dev/disk3s5 500000000 134227000 365773000 27% 512 0 0 /System/Volumes/Data\n"
               "/dev/disk5s1 1000000000 204800000 795200000 21% 512 0 0 /Volumes/ExternalSSD\n")
@@ -1542,7 +1543,8 @@ class StorageCategoryTests(unittest.TestCase):
         agent.probe_reachability = lambda *a: []
         try:
             with patch.object(agent, "_is_readonly_mount", return_value=False), \
-                 patch.object(agent, "_is_timemachine_volume", return_value=False):
+                 patch.object(agent, "_is_timemachine_volume", return_value=False), \
+                 patch.object(agent, "_path_dev", side_effect=devs.get):
                 return agent.collect_snapshot(
                     INVENTORY, allow_powermetrics=False, cpu_probe=None,
                     storage_probe=storage_probe, procs={}, listeners={},
@@ -1556,11 +1558,11 @@ class StorageCategoryTests(unittest.TestCase):
         probe = SimpleNamespace(
             _config={"external_volumes": True, "exclude_volumes": set()},
             sample=lambda: [
-                {"volume": "/System/Volumes/Data", "categories": [
+                {"volume": "/System/Volumes/Data", "dev": 1, "categories": [
                     {"id": "applications", "megabytes": 12000},
                     {"id": "trash", "megabytes": 800},
                 ]},
-                {"volume": "/Volumes/ExternalSSD", "categories": [
+                {"volume": "/Volumes/ExternalSSD", "dev": 5, "categories": [
                     {"id": "documents", "megabytes": 100000},
                 ]},
             ],
@@ -1579,17 +1581,25 @@ class StorageCategoryTests(unittest.TestCase):
         ])
 
     def test_categories_never_attach_to_a_different_disk_at_the_same_mount(self):
-        probe = SimpleNamespace(sample=lambda: [
-            {"volume": "/Volumes/ExternalSSD", "dev": 5, "categories": [{"id": "documents", "megabytes": 100000}]},
-        ])
-        with patch.object(agent, "_path_dev", return_value=7):
-            snap = self._snapshot_with_categories(probe)
-        external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
-        self.assertNotIn("categories", external)
-        with patch.object(agent, "_path_dev", return_value=5):
-            snap = self._snapshot_with_categories(probe)
-        external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
-        self.assertEqual(external["categories"][0], {"id": "documents", "megabytes": 100000})
+        def probe(dev):
+            return SimpleNamespace(sample=lambda: [
+                {"volume": "/Volumes/ExternalSSD", "dev": dev, "categories": [{"id": "documents", "megabytes": 100000}]},
+            ])
+        for dev, attached in ((7, False), (None, False), (5, True)):
+            with self.subTest(dev=dev):
+                snap = self._snapshot_with_categories(probe(dev))
+                external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
+                self.assertEqual("categories" in external, attached)
+
+    def test_scan_drops_a_volume_swapped_or_unmounted_while_measuring(self):
+        for devs, kept in (([5, 5], True), ([5, 7], False), ([None, None], False), ([5, None], False)):
+            with self.subTest(devs=devs):
+                reads = iter(devs)
+                with patch.object(agent, "_scan_volume_categories",
+                                  return_value=[{"id": "documents", "megabytes": 1}]):
+                    result = agent.storage_category_scan(["/Volumes/X"], path_dev=lambda _p: next(reads))
+                self.assertEqual(result, [{"volume": "/Volumes/X", "dev": 5,
+                                           "categories": [{"id": "documents", "megabytes": 1}]}] if kept else [])
 
     def test_categories_stay_absent_without_probe(self):
         snap = self._snapshot_with_categories(None)
@@ -1718,7 +1728,11 @@ class StorageCategoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
             installed = Path(directory) / agent.BRANDED_APP_BUNDLE_NAME
             installed.mkdir()
-            self.assertEqual(agent.resolve_fda_target(installed_app=installed), str(installed))
+            with patch.object(agent, "_signed_with_hardened_runtime", return_value=True):
+                self.assertEqual(agent.resolve_fda_target(installed_app=installed), str(installed))
+            # A leftover launcher without the Hardened Runtime is never offered.
+            with patch.object(agent, "_signed_with_hardened_runtime", return_value=False):
+                self.assertIsNone(agent.resolve_fda_target(installed_app=installed))
             # No interpreter fallback, whatever Python is running.
             self.assertIsNone(agent.resolve_fda_target(installed_app=Path(directory) / "Absent.app"))
 

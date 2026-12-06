@@ -58,9 +58,9 @@ sudo -n launchctl enable "system/${LABEL}"
 sudo -n launchctl bootstrap system "$DEST"
 sudo -n launchctl kickstart -k "system/${LABEL}"
 sudo -n launchctl print "system/${LABEL}" >/dev/null
-if [ "$STORAGE_CATEGORIES" -eq 0 ]; then
-  # The reloaded daemon no longer uses the launcher; a Full Disk Access binary
-  # must not linger once nothing runs it.
+if [ "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$TMP")" != "$INSTALL_DIR/SparkDash Mac Agent.app/Contents/MacOS/SparkDash Mac Agent" ]; then
+  # The reloaded daemon does not run the launcher (no --storage-categories, or
+  # no toolchain to build it); a Full Disk Access binary must not linger.
   sudo -n rm -rf "$INSTALL_DIR/SparkDash Mac Agent.app" "$INSTALL_DIR/.SparkDash Mac Agent.app.old"
 fi
 echo "Privileged collector is on http://127.0.0.1:8791/metrics"

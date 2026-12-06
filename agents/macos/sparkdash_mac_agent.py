@@ -1082,6 +1082,9 @@ def storage_category_scan(
             volumes.extend(external_volumes(df_text=df_text, exclude_volumes=exclude_vols))  # type: ignore[arg-type]
     result: list[dict[str, object]] = []
     for mount in volumes:
+        # Tag the breakdown with the device it measured: read st_dev before and
+        # after, and drop the result if the mount was absent or swapped meanwhile.
+        dev_before = path_dev(mount)
         categories = _scan_volume_categories(
             mount,
             config=cfg,
@@ -1090,8 +1093,8 @@ def storage_category_scan(
             list_dir=list_dir,
             path_dev=path_dev,
         )
-        if categories:
-            result.append({"volume": mount, "dev": path_dev(mount), "categories": categories})
+        if categories and dev_before is not None and path_dev(mount) == dev_before:
+            result.append({"volume": mount, "dev": dev_before, "categories": categories})
     return result
 
 
@@ -1189,7 +1192,18 @@ def resolve_fda_target(installed_app: str | Path | None = None) -> str | None:
     python3 or Python.app would extend it to every Python program on the Mac.
     """
     app = Path(installed_app) if installed_app is not None else INSTALLED_APP_BUNDLE
-    return str(app) if app.is_dir() else None
+    # A launcher left over from an older install (no Hardened Runtime) must never be granted.
+    return str(app) if app.is_dir() and _signed_with_hardened_runtime(app) else None
+
+
+def _signed_with_hardened_runtime(app: Path) -> bool:
+    try:
+        info = subprocess.run(["/usr/bin/codesign", "-dv", str(app)], capture_output=True, text=True,
+                              timeout=5.0, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\(([^)]*)\)", info.stderr, re.M)
+    return bool(match) and "runtime" in match.group(1).split(",")
 
 
 def setup_fda(
@@ -1211,7 +1225,7 @@ def setup_fda(
         print(f"  {state:7s}  {path}")
     if target is None:
         print(
-            f"{BRANDED_APP_BUNDLE_NAME} is not installed. Reinstall with "
+            f"No hardened {BRANDED_APP_BUNDLE_NAME} is installed. Reinstall with "
             "`install-privileged-collector.sh --storage-categories` (needs the Xcode Command Line Tools). "
             "Do not grant Full Disk Access to python3 or Python.app: every Python program would inherit it."
         )
@@ -2051,7 +2065,8 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
                 continue
             # A different disk mounted at the same path must not inherit the
             # previous disk's breakdown until the next scan.
-            if scanned.get("dev") is not None and _path_dev(str(disk.get("label"))) != scanned["dev"]:
+            dev = scanned.get("dev")
+            if dev is None or _path_dev(str(disk.get("label"))) != dev:
                 continue
             # System Data is the residual: whatever df counts as used on that
             # volume that the category scan could not attribute. Restricted
