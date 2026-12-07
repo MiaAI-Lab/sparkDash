@@ -36,6 +36,7 @@ export function useSnapshot() {
   // A browser cannot see why an upgrade was refused — it just gets a close.
   // When a socket dies before its first snapshot, ask the server whether the
   // token is the reason, and if so let the app prompt for one.
+  // fetchAuthStatus is bounded by REQUEST_TIMEOUT_MS, so this check cannot hang.
   const checkAuthAfterRefusal = useCallback(() => {
     const token = getToken();
     if (authCheckedFor.current === token) return;

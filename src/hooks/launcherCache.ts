@@ -50,6 +50,10 @@ export function invalidateLaunchers(sparkId: string): void {
  * The launcher list with statuses for a Spark, shared by every card and panel. A result younger
  * than `maxAgeMs` is reused, and concurrent callers share one request (the SSH probe is slow).
  * `force` skips the staleness check but still joins a request already in flight.
+ *
+ * A stalled server cannot hang the polling loop: `fetchLaunchers` is bounded by
+ * REQUEST_TIMEOUT_MS (see ../api/timeout.ts) and rejects with ApiTimeoutError instead.
+ * On rejection the cache keeps the previous entry; the next call simply retries.
  */
 export function fetchLaunchersCached(
   sparkId: string,

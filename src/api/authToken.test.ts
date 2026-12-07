@@ -94,16 +94,32 @@ describe("authToken signals and status", () => {
   it("asks /api/auth/status with the candidate token instead of the stored one", async () => {
     setToken("stored");
     const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify({ tokenRequired: true, authenticated: true }), { status: 200 })
+      async (_url: string, init?: RequestInit) => new Response(JSON.stringify({ tokenRequired: true, authenticated: true }), { status: 200 })
     );
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(fetchAuthStatus("candidate")).resolves.toEqual({ tokenRequired: true, authenticated: true });
-    expect(fetchMock).toHaveBeenCalledWith("/api/auth/status", {
-      headers: { Authorization: "Bearer candidate" },
-    });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ headers: { Authorization: "Bearer candidate" } });
 
     await fetchAuthStatus();
-    expect((fetchMock.mock.calls[1] as unknown[])[1]).toEqual({ headers: { Authorization: "Bearer stored" } });
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ headers: { Authorization: "Bearer stored" } });
+  });
+
+  it("rejects ApiTimeoutError when /api/auth/status stalls, never hanging useSnapshot", async () => {
+    const { REQUEST_TIMEOUT_MS, ApiTimeoutError } = await import("./timeout");
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason ?? new DOMException("signal is aborted", "AbortError"))
+        );
+      })
+    );
+    const promise = fetchAuthStatus();
+    // Attach the assertion before advancing timers so the rejection is handled.
+    const assertion = expect(promise).rejects.toBeInstanceOf(ApiTimeoutError);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await assertion;
+    vi.useRealTimers();
   });
 });
