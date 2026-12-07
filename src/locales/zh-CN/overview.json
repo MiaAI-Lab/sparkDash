@@ -213,7 +213,9 @@
     "cacheChip": "{{active}}% 活跃 · {{kept}}% 保留",
     "cacheChipTitle": "共享池 {{capacity}} 个位置，每请求 {{context}} 个位置，{{streams}} 路并发；快照存储 {{store}}",
     "cacheStoreBytes": "{{held}} / {{budget}} 字节",
-    "cacheStoreUnreported": "未报告"
+    "cacheStoreUnreported": "未报告",
+    "metricsStale": "数据可能过期",
+    "metricsStaleTitle": "显示的是上一次轮询的最后已知值——轮询失败或超时。"
   },
   "launcher": {
     "modelsUnavailable": "模型不可用",

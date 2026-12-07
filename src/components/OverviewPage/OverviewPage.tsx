@@ -36,6 +36,8 @@ interface OverviewPageProps {
   showActivityFeed?: boolean;
   /** Which KPI tiles are shown; a missing key means shown. */
   kpis?: KpiVisibility;
+  /** Telemetry is stale (snapshot poll failed/timed out): SparkCards mark the affected readings. */
+  metricsStale?: boolean;
   /** VRAM bar split by engine / system / free, judged by headroom. On by default. */
   showVramBreakdown?: boolean;
   temperatureUnit?: "celsius" | "fahrenheit";
@@ -57,6 +59,7 @@ export function OverviewPage({
   showLlmTokenTotals = true,
   showActivityFeed = true,
   kpis,
+  metricsStale = false,
   showVramBreakdown = true,
   temperatureUnit = "celsius",
   onSelectSpark,
@@ -358,6 +361,7 @@ export function OverviewPage({
                 headSpark={ctx?.head ?? null}
                 vramContext={ctx?.vram ?? null}
                 siblingServing={ctx?.siblingServing ?? false}
+                metricsStale={metricsStale}
                 temperatureUnit={temperatureUnit}
                 onSelect={onSelectSpark}
               />

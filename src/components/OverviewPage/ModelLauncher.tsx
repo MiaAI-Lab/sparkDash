@@ -5,6 +5,7 @@ import { fetchLaunchersCached, getCachedLaunchers, invalidateLaunchers, patchCac
 import { LlmLauncherDialog } from "../SparkPage/LlmLauncherDialog";
 import { formatMb } from "../../shared/formatBytes";
 import { PlusIcon } from "../ui/icons";
+import { StaleTag } from "../ui/StaleTag";
 import { useTranslation } from "react-i18next";
 
 const REFRESH_MS = 30_000;
@@ -54,6 +55,8 @@ export function ModelLauncher({
   const [override, setOverride] = useState(false);
   const [confirmLow, setConfirmLow] = useState(false);
   const lowMemory = freeMb != null && freeMb < lowFreeMb;
+  /** Launcher discovery failed or timed out: whatever busy/freeMb is shown is a last-known reading. */
+  const staleBadge = failed ? <StaleTag /> : null;
   /** Ignores results that arrive after unmount or a Spark switch. */
   const aliveRef = useRef(true);
   const afterStartTimer = useRef<number | undefined>(undefined);
@@ -123,7 +126,7 @@ export function ModelLauncher({
     body = (
       <div className="ov-launch__hint">
         {failed ? t("launcher.modelsUnavailable") : t("launcher.lookingForModels")}
-        {failed && busy ? ` · ${busy}.` : ""}
+        {failed && busy ? <> · {busy}. {staleBadge}</> : ""}
       </div>
     );
   } else if (loading) {
@@ -150,6 +153,7 @@ export function ModelLauncher({
         </div>
         <div className="ov-launch__hint">
           {busy}.{" "}
+          {staleBadge}
           {busyHolders
             ? t("launcher.addLlmPort")
             : t("launcher.startCouldRunOut")}
@@ -161,7 +165,7 @@ export function ModelLauncher({
         ) : null}
         {confirmLow ? (
           <div className="ov-launch__err" role="alert">
-            {t("launcher.lowMemoryWarning", { free: formatMb(freeMb ?? 0) })}
+            {t("launcher.lowMemoryWarning", { free: formatMb(freeMb ?? 0) })} {staleBadge}
           </div>
         ) : null}
         <div className="ov-launch__more">
