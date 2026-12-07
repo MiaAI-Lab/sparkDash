@@ -68,9 +68,8 @@ describe("AccessTokenPrompt", () => {
     act(() => button("Save").click());
     await settle();
 
-    expect(fetchMock).toHaveBeenLastCalledWith("/api/auth/status", {
-      headers: { Authorization: "Bearer s3cret" },
-    });
+    const authCall = [...fetchMock.mock.calls].find((call) => call[0] === "/api/auth/status")?.[1];
+    expect(authCall).toMatchObject({ headers: { Authorization: "Bearer s3cret" } });
     expect(getToken()).toBe("s3cret");
     act(() => vi.advanceTimersByTime(300));
     expect(dialog()).toBeNull();

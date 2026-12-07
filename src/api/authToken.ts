@@ -10,6 +10,8 @@
  * - onAuthRequired: the server rejected our credentials (App opens the token dialog)
  */
 
+import { REQUEST_TIMEOUT_MS, ApiTimeoutError } from "./timeout";
+
 const STORAGE_KEY = "sparkdashToken";
 
 export function getToken(): string {
@@ -102,8 +104,15 @@ export interface AuthStatus {
  * even when the token is missing or wrong.
  */
 export async function fetchAuthStatus(token: string = getToken()): Promise<AuthStatus> {
-  const res = await fetch("/api/auth/status", { headers: authHeaders(token) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body = (await res.json()) as Partial<AuthStatus>;
-  return { tokenRequired: Boolean(body.tokenRequired), authenticated: Boolean(body.authenticated) };
+  // Bounded by REQUEST_TIMEOUT_MS so useSnapshot's reconnect check can never hang.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new ApiTimeoutError("/api/auth/status")), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/auth/status", { headers: authHeaders(token), signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = (await res.json()) as Partial<AuthStatus>;
+    return { tokenRequired: Boolean(body.tokenRequired), authenticated: Boolean(body.authenticated) };
+  } finally {
+    clearTimeout(timer);
+  }
 }

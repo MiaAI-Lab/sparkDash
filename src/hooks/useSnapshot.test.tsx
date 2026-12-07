@@ -136,7 +136,7 @@ describe("useSnapshot connection lifecycle", () => {
   });
 
   it("asks for a token once when the server refuses the socket for it", async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
       new Response(JSON.stringify({ tokenRequired: true, authenticated: false }), { status: 200 })
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -147,7 +147,7 @@ describe("useSnapshot connection lifecycle", () => {
       act(() => MockSocket.instances[0].close());
       await flush();
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock).toHaveBeenCalledWith("/api/auth/status", { headers: {} });
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ headers: {} });
       expect(reasons).toEqual(["rejected"]);
 
       // Retries with the same (missing) token do not re-ask every 2 seconds.

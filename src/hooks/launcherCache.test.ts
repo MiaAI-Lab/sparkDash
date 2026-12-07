@@ -90,4 +90,16 @@ describe("fetchLaunchersCached", () => {
     expect(getCachedLaunchers("s1")?.statuses?.a).toBe("running");
     expect(getCachedLaunchers("s2")).toBeNull();
   });
+
+  it("propagates ApiTimeoutError when fetchLaunchers times out and lets the next call retry", async () => {
+    // Import from ../api/timeout directly: ../api/client is mocked in this file.
+    const { ApiTimeoutError } = await import("../api/timeout");
+    fetchLaunchers.mockResolvedValueOnce(res({ a: "stopped", b: "stopped" }));
+    await fetchLaunchersCached("s1");
+    fetchLaunchers.mockRejectedValueOnce(new ApiTimeoutError("/api/sparks/s1/llm-launchers"));
+    await expect(fetchLaunchersCached("s1", { force: true })).rejects.toBeInstanceOf(ApiTimeoutError);
+    expect(getCachedLaunchers("s1")).not.toBeNull();
+    fetchLaunchers.mockResolvedValueOnce(res({ a: "running", b: "stopped" }));
+    expect((await fetchLaunchersCached("s1", { force: true })).statuses?.a).toBe("running");
+  });
 });

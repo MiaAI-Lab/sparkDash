@@ -69,8 +69,35 @@ import type {
   StorageAdvice,
 } from "./types";
 import { authHeaders, reportAuthRequired } from "./authToken";
+import { REQUEST_TIMEOUT_MS, ApiTimeoutError } from "./timeout";
+
+export { REQUEST_TIMEOUT_MS, ApiTimeoutError, isApiTimeoutError } from "./timeout";
 
 const BASE = "";
+
+/**
+ * Fetch wrapped with a REQUEST_TIMEOUT_MS AbortController bound, so a stalled
+ * server rejects with ApiTimeoutError instead of hanging the caller forever.
+ * A caller-provided `opts.signal` is still honored (its abort propagates,
+ * defaulting to AbortError).
+ */
+async function boundedFetch(path: string, opts?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const abortOnTimeout = () => controller.abort(new ApiTimeoutError(`${BASE}${path}`));
+  const forwardCallerAbort = () => controller.abort(opts?.signal?.reason);
+  if (opts?.signal?.aborted) {
+    forwardCallerAbort();
+  } else {
+    opts?.signal?.addEventListener("abort", forwardCallerAbort);
+  }
+  const timer = setTimeout(abortOnTimeout, REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(`${BASE}${path}`, { ...opts, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    opts?.signal?.removeEventListener("abort", forwardCallerAbort);
+  }
+}
 
 /** A failed API call. `message` is the server's text; `code` is a machine-readable reason when the route gives one. */
 export class ApiError extends Error {
@@ -94,7 +121,7 @@ export async function apiFetch<T>(path: string, opts?: RequestInit): Promise<T> 
   // (OPTIONS) in some proxy setups.
   const headers: Record<string, string> = {};
   if (opts?.body) headers["Content-Type"] = "application/json";
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await boundedFetch(path, {
     ...opts,
     headers: { ...headers, ...authHeaders(), ...(opts?.headers as Record<string, string> | undefined) },
   });
@@ -1054,7 +1081,7 @@ const teBase = (sparkId: string) => `/api/sparks/${encodeURIComponent(sparkId)}/
 async function teFetch<T>(path: string, opts?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders() };
   if (opts?.body) headers["Content-Type"] = "application/json";
-  const res = await fetch(`${BASE}${path}`, { ...opts, headers: { ...headers, ...(opts?.headers as Record<string, string> | undefined) } });
+  const res = await boundedFetch(path, { ...opts, headers: { ...headers, ...(opts?.headers as Record<string, string> | undefined) } });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as Record<string, unknown>);
     throw new ToolEvalApiError(

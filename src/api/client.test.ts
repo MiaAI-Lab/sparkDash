@@ -7,6 +7,58 @@ async function loadClient() {
   return import("./client");
 }
 
+/** Fetch stub whose promise settles only when the passed AbortSignal aborts. */
+function stalledFetchMock(): ReturnType<typeof vi.fn> {
+  return vi.fn((_url: string, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () =>
+        reject(init.signal?.reason ?? new DOMException("signal is aborted", "AbortError"))
+      );
+    })
+  );
+}
+
+describe("apiFetch timeout", () => {
+  afterEach(() => {
+    localStorage.removeItem("sparkdashToken");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("rejects ApiTimeoutError when the fetch never settles, not a network error", async () => {
+    localStorage.setItem("sparkdashToken", "t");
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetchMock());
+    const { REQUEST_TIMEOUT_MS, ApiTimeoutError, fetchHealth } = await loadClient();
+    const promise = fetchHealth();
+    // Attach the assertion before advancing timers so the rejection is handled.
+    const assertion = expect(promise).rejects.toBeInstanceOf(ApiTimeoutError);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await assertion;
+  });
+
+  it("does not alter behaviour when the server responds normally", async () => {
+    vi.useFakeTimers();
+    const payload = { ok: true };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(payload));
+    vi.stubGlobal("fetch", fetchMock);
+    const { fetchHealth } = await loadClient();
+    expect(await fetchHealth()).toEqual(payload);
+  });
+
+  it("still honors a caller-supplied AbortSignal (adviseStorageDelete contract)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetchMock());
+    const { apiFetch } = await loadClient();
+    const controller = new AbortController();
+    const promise = apiFetch("/api/sparks/s1/storage/advise", { method: "POST", signal: controller.signal });
+    controller.abort();
+    await expect(promise).rejects.toSatisfy(
+      (err: unknown) => err instanceof Error && (err as Error).name === "AbortError"
+    );
+  });
+});
+
 describe("fetchInferenceActivity", () => {
   afterEach(() => { localStorage.removeItem("sparkdashToken"); vi.unstubAllGlobals(); });
   it("uses the ordinary authenticated dashboard GET without sending an inference key", async () => {
@@ -16,7 +68,7 @@ describe("fetchInferenceActivity", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { fetchInferenceActivity } = await loadClient();
     expect(await fetchInferenceActivity()).toEqual(payload);
-    expect(fetchMock).toHaveBeenCalledWith("/api/inference/activity", { headers: { Authorization: "Bearer dashboard-token" } });
+    expect(fetchMock).toHaveBeenCalledWith("/api/inference/activity", { headers: { Authorization: "Bearer dashboard-token" }, signal: expect.anything() });
   });
 });
 
