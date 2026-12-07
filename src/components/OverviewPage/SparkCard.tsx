@@ -16,6 +16,7 @@ import { HealthChips, worstSeverity } from "../ui/HealthFindings";
 import { AppLink } from "../ui/AppLink";
 import { idToPath } from "../../constants";
 import { VramBreakdownBar } from "../ui/VramBreakdownBar";
+import { StaleTag } from "../ui/StaleTag";
 import { MacPhysicalMemoryBar } from "../ui/MacPhysicalMemoryBar";
 import { HEADROOM_THRESHOLDS_MB, computeVramBreakdown, memoryModelFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
 import { ImageIcon, PowerOnIcon } from "../ui/icons";
@@ -46,6 +47,7 @@ function Bar({
   title,
   sub,
   footer,
+  stale,
 }: {
   label: string;
   caption: string;
@@ -56,6 +58,8 @@ function Bar({
   sub?: { label: string; value: string } | null;
   /** Readings that belong to this bar, under it (a GPU card's load, temperature and power). */
   footer?: ReactNode;
+  /** Mark the caption as a last-known reading: the poll that produced it failed or timed out. */
+  stale?: boolean;
 }) {
   const p = Math.max(0, Math.min(100, Math.round(pct)));
   return (
@@ -63,6 +67,7 @@ function Bar({
       <div className="ov-lbl">
         <span title={title}>{label}</span>
         <b className="mono">{caption}</b>
+        {stale ? <StaleTag /> : null}
       </div>
       <div className="ov-bar" role="progressbar" aria-label={label} aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
         <i style={{ width: `${p}%`, background: color }} />
@@ -79,7 +84,7 @@ function Bar({
 }
 
 /** One card of a multi-GPU host: its VRAM bar ("GPU 0 VRAM"), with its load, temperature and power under it. */
-function GpuCardBar({ card, fmtTemp }: { card: GpuDevice; fmtTemp: (c: number) => string }) {
+function GpuCardBar({ card, fmtTemp, stale }: { card: GpuDevice; fmtTemp: (c: number) => string; stale?: boolean }) {
   const { t } = useTranslation("overview");
   const avail = card.metricAvailability;
   const vramKnown = avail?.vramUsed !== false && avail?.vramTotal !== false && card.vram.total > 0;
@@ -94,6 +99,7 @@ function GpuCardBar({ card, fmtTemp }: { card: GpuDevice; fmtTemp: (c: number) =
       caption={vramKnown ? `${fmtStorage(card.vram.used, false)} / ${fmtStorage(card.vram.total, true)}` : "—"}
       pct={vramKnown ? vramPct : 0}
       color={vramPct >= 90 ? "var(--color-danger)" : vramPct >= 85 ? "var(--color-warning)" : "var(--color-info)"}
+      stale={stale}
       footer={
         <div className="ov-gpu-stats">
           <span>
@@ -116,6 +122,7 @@ function SparkCardImpl({
   headSpark,
   vramContext = null,
   siblingServing = false,
+  metricsStale = false,
   temperatureUnit,
   onSelect,
 }: {
@@ -126,6 +133,8 @@ function SparkCardImpl({
   vramContext?: VramBreakdownContext | null;
   /** True when another non-worker Spark in the fleet is currently serving an LLM endpoint. */
   siblingServing?: boolean;
+  /** Telemetry is stale (snapshot poll failed/timed out): mark the affected readings so they are not read as fresh. */
+  metricsStale?: boolean;
   temperatureUnit: Unit;
   onSelect?: (id: string) => void;
 }) {
@@ -398,7 +407,7 @@ function SparkCardImpl({
               {um?.memoryPressure !== undefined ? (
                 <MacPhysicalMemoryBar memory={um} />
               ) : cards ? (
-                cards.map((card) => <GpuCardBar key={card.index} card={card} fmtTemp={fmtTemp} />)
+                cards.map((card) => <GpuCardBar key={card.index} card={card} fmtTemp={fmtTemp} stale={metricsStale} />)
               ) : breakdown ? (
                 <VramBreakdownBar
                   label={breakdown.systemMB != null ? t("memory.unifiedMemory") : t("memory.vram")}
@@ -411,6 +420,7 @@ function SparkCardImpl({
                   caption={vramAvailable && memTotal > 0 ? `${fmtStorage(memUsed, false)} / ${fmtStorage(memTotal, true)}` : "—"}
                   pct={vramAvailable ? memPct : 0}
                   color={memColor}
+                  stale={metricsStale}
                   sub={memTotal > 0 && memAvail > 0 ? { label: t("card.available"), value: formatMb(memAvail) } : null}
                 />
               )}
@@ -421,6 +431,7 @@ function SparkCardImpl({
                   title={gpuUsageGap?.title}
                   pct={gpuUsageGap || gpu.metricAvailability?.usage === false ? 0 : usage}
                   color={ringColor}
+                  stale={metricsStale}
                 />
               )}
               {spark.kind === "host" && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (

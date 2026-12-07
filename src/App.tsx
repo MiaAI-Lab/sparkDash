@@ -656,6 +656,7 @@ function DashboardApp() {
                   serverAlerts={serverAlerts}
                   showOverviewSearch={settings?.showOverviewSearch ?? false}
                   showLlmTokenTotals={settings?.showLlmTokenTotals ?? true}
+                  metricsStale={telemetryStale}
                   showActivityFeed={settings?.showActivityFeed ?? true}
                   kpis={{
                     decode: settings?.showKpiDecode ?? true,
