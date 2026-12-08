@@ -39,6 +39,12 @@
     <key>ProcessType</key>
     <string>Background</string>
 
+    <key>LowPriorityIO</key>
+    <true/>
+
+    <key>LowPriorityBackgroundIO</key>
+    <true/>
+
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>

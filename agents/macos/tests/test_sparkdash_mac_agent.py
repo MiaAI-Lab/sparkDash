@@ -1665,6 +1665,9 @@ class StorageCategoryTests(unittest.TestCase):
         with patch.object(agent, "storage_category_scan", side_effect=flaky_scan):
             probe.start()
             self.assertTrue(done.wait(2.0), "probe did not retry within retry_interval")
+            deadline = time.monotonic() + 2.0
+            while probe.sample() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
             probe.stop()
         self.assertFalse(overlap)
         self.assertGreaterEqual(len(calls), 2)
@@ -1775,6 +1778,412 @@ class StorageCategoryTests(unittest.TestCase):
             self.assertEqual(opened, [])
             self.assertIn("Do not grant Full Disk Access to python3", out.getvalue())
             self.assertNotIn("Python.app under", out.getvalue())
+
+class EfficiencyAndPowerTests(unittest.TestCase):
+    def test_cpu_percent_from_ticks_handles_wraparound_and_zero_delta(self):
+        prev = [(0xFFFFFFF0, 10, 100, 0), (50, 50, 100, 0)]
+        cur = [(0x00000006, 20, 168, 0), (50, 50, 100, 0)]
+        # Core 0: du=22, ds=10, di=68, dn=0 => busy=32/100 = 32.0%
+        # Core 1: all deltas 0 => 0.0%
+        sample = agent._cpu_percent_from_ticks(prev, cur)
+        self.assertEqual(sample["source"], "mach")
+        self.assertEqual(sample["perCorePercent"], [32.0, 0.0])
+        self.assertEqual(sample["usagePercent"], 16.0)
+
+    def test_native_probes_spawn_zero_background_threads_in_serve_mode(self):
+        if agent.sys.platform != "darwin":
+            self.skipTest("native macOS Mach/BSD probes require darwin")
+        cpu_probe = agent.CpuProbe()
+        net_probe = agent.NetworkProbe()
+        cpu_probe.start()
+        net_probe.start()
+        try:
+            self.assertIsNone(cpu_probe._thread, "native CpuProbe should not spawn an idle thread")
+            self.assertIsNone(net_probe._thread, "native NetworkProbe should not spawn an idle thread")
+            sample = cpu_probe.sample()
+            self.assertIsNotNone(sample)
+            self.assertEqual(sample["source"], "mach")
+            self.assertIsInstance(sample["perCorePercent"], list)
+            self.assertGreater(len(sample["perCorePercent"]), 0)
+            self.assertIsNotNone(net_probe.counters_for("lo0"))
+        finally:
+            cpu_probe.stop()
+            net_probe.stop()
+
+    def test_serve_caches_reuses_static_and_slow_probes_and_scales_on_battery(self):
+        battery = [False]
+        caches = agent._ServeCaches(battery_check=lambda: battery[0])
+        calls = {"n": 0}
+
+        def produce():
+            calls["n"] += 1
+            return f"v{calls['n']}"
+
+        self.assertEqual(caches.get_or_compute("static", None, produce), "v1")
+        self.assertEqual(caches.get_or_compute("static", None, produce), "v1")
+        self.assertEqual(calls["n"], 1)
+
+        self.assertEqual(caches.effective_ttl(10.0), 10.0)
+        battery[0] = True
+        caches._battery_at = None  # force re-check
+        self.assertEqual(caches.effective_ttl(10.0), 10.0 * agent.BATTERY_TTL_MULTIPLIER)
+
+    def test_sample_cache_stretches_default_ttl_on_battery_without_marking_stale(self):
+        cache = agent.SampleCache({}, False, ttl=agent.SAMPLE_TTL_S)
+        cache._caches = agent._ServeCaches(battery_check=lambda: True)
+        self.assertEqual(cache._effective_ttl(), agent.BATTERY_SAMPLE_TTL_S)
+        cache._sample = {"schema": agent.SCHEMA, "unavailable": []}
+        cache._at = 100.0
+        with patch.object(agent.time, "monotonic", return_value=104.0):
+            resp = cache._response()
+        self.assertFalse(resp["sampleStale"], "4s age must stay fresh under 6s battery TTL")
+
+    def test_storage_probe_delta_trigger_rescans_only_changed_volume(self):
+        calls = []
+        done = threading.Event()
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if volumes is None:
+                return [
+                    {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]},
+                    {"volume": "/Volumes/MacData", "dev": 2, "categories": [{"id": "documents", "megabytes": 900}]},
+                ]
+            done.set()
+            return [
+                {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 800}]},
+            ]
+
+        used_map = {"/System/Volumes/Data": 1000, "/Volumes/MacData": 2000}
+        dev_map = {"/System/Volumes/Data": 1, "/Volumes/MacData": 2}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", side_effect=lambda d, m: dev_map.get(m)), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/MacData"}):
+            probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0, idle_pause_s=300.0)
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(calls[0])
+
+                # Small change (< 128 MB) does not trigger a rescan.
+                used_map["/System/Volumes/Data"] = 1050
+                self.assertFalse(probe.notify_activity([
+                    {"label": "/System/Volumes/Data", "device": "disk3s5", "used": 999999},
+                    {"label": "/Volumes/MacData", "device": "disk4s1", "used": 2010},
+                ]))
+
+                # Large download (+300 MB) on internal volume wakes a targeted single-volume scan.
+                used_map["/System/Volumes/Data"] = 1300
+                self.assertTrue(probe.notify_activity([
+                    {"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1300},
+                    {"label": "/Volumes/MacData", "device": "disk4s1", "used": 2010},
+                ]))
+                self.assertTrue(done.wait(2.0), "delta-triggered rescan did not run")
+                time.sleep(0.05)
+                self.assertEqual(calls[1], ["/System/Volumes/Data"])
+                by_vol = {v["volume"]: v for v in probe.sample()}
+                self.assertEqual(by_vol["/System/Volumes/Data"]["categories"][0]["megabytes"], 800)
+                self.assertEqual(by_vol["/Volumes/MacData"]["categories"][0]["megabytes"], 900)
+            finally:
+                probe.stop()
+
+    def test_storage_probe_respects_exclusions_and_detects_same_path_swap(self):
+        calls = []
+        swapped_done = threading.Event()
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if volumes is None:
+                return [
+                    {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]},
+                    {"volume": "/Volumes/Work", "dev": 10, "categories": [{"id": "documents", "megabytes": 400}]},
+                ]
+            swapped_done.set()
+            return [
+                {"volume": "/Volumes/Work", "dev": 11, "categories": [{"id": "documents", "megabytes": 410}]},
+            ]
+
+        used_map = {"/System/Volumes/Data": 1000, "/Volumes/Work": 2000, "/Volumes/Excluded": 5000}
+        dev_map = {"/System/Volumes/Data": 1, "/Volumes/Work": 10, "/Volumes/Excluded": 20}
+        cfg = {"external_volumes": True, "exclude_volumes": {"/Volumes/Excluded"}}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", side_effect=lambda d, m: dev_map.get(m)), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}):
+            probe = agent.StorageCategoryProbe(
+                interval=3600.0, config=cfg, delta_mb=128, min_rescan_s=0.0, idle_pause_s=300.0,
+            )
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+
+                # Excluded and network mounts must never be queued for targeted scans.
+                self.assertFalse(probe.notify_activity([
+                    {"label": "/Volumes/Excluded", "device": "disk5s1", "used": 5000},
+                    {"label": "/Volumes/NAS", "device": "//nas/share", "used": 8000},
+                ]))
+                self.assertEqual(len(calls), 1)
+
+                # Same-path volume swap (dev 10 -> 11) with identical usage must still rescan.
+                dev_map["/Volumes/Work"] = 11
+                self.assertTrue(probe.notify_activity([
+                    {"label": "/Volumes/Work", "device": "disk6s1", "used": 2000},
+                ]))
+                self.assertTrue(swapped_done.wait(2.0), "same-path volume swap did not trigger rescan")
+                self.assertEqual(calls[1], ["/Volumes/Work"])
+            finally:
+                probe.stop()
+
+    def test_storage_probe_debounce_holds_when_polled_during_active_scan(self):
+        in_scan = threading.Event()
+        release_scan = threading.Event()
+        calls = []
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if len(calls) == 2:
+                in_scan.set()
+                release_scan.wait(2.0)
+            return [{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]}]
+
+        used_map = {"/System/Volumes/Data": 1000}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", return_value=1), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data"}):
+            probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=60.0, idle_pause_s=300.0)
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                # Simulate >60s elapsed so one delta scan starts.
+                probe._last_scan_at = time.monotonic() - 120.0
+                used_map["/System/Volumes/Data"] = 1500
+                self.assertTrue(probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1500}]))
+                self.assertTrue(in_scan.wait(2.0))
+                # Poll again WHILE scan #2 is still running against old baseline: must NOT queue scan #3.
+                probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1500}])
+                release_scan.set()
+                time.sleep(0.15)
+                self.assertEqual(len(calls), 2, "polling during an active scan must not trigger a back-to-back rescan")
+            finally:
+                release_scan.set()
+                probe.stop()
+
+    def test_native_mach_reads_do_not_leak_host_port_send_rights(self):
+        if agent.sys.platform != "darwin":
+            self.skipTest("Mach port check requires darwin")
+        import ctypes
+        native = agent._get_native()
+        self.assertIsNotNone(native)
+        libc = native._libc
+        libc.mach_port_get_refs.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_uint)]
+        libc.mach_port_get_refs.restype = ctypes.c_int
+
+        def refs():
+            r = ctypes.c_uint(0)
+            kr = libc.mach_port_get_refs(native._task_port, native._host_port, 0, ctypes.byref(r))
+            self.assertEqual(kr, 0)
+            return r.value
+
+        before = refs()
+        for _ in range(10):
+            self.assertIsNotNone(native.vm_stat())
+            self.assertIsNotNone(native.cpu_ticks())
+        after = refs()
+        self.assertEqual(after, before, f"host port send rights leaked: {before} -> {after}")
+
+    def test_serve_caches_caps_battery_powermetrics_ttl_and_force_invalidates_route(self):
+        caches = agent._ServeCaches(battery_check=lambda: True)
+        val, age = caches.get_or_compute_with_age(
+            "powermetrics", agent.POWERMETRICS_TTL_S, lambda: "pm1",
+            max_battery_ttl=agent.POWERMETRICS_BATTERY_TTL_S,
+        )
+        self.assertEqual((val, age), ("pm1", 0.0))
+        # At 9s (> POWERMETRICS_BATTERY_TTL_S=8s), battery cache must expire instead of 10s+.
+        caches._entries["powermetrics"] = (time.monotonic() - 9.0, "pm1")
+        val2, age2 = caches.get_or_compute_with_age(
+            "powermetrics", agent.POWERMETRICS_TTL_S, lambda: "pm2",
+            max_battery_ttl=agent.POWERMETRICS_BATTERY_TTL_S,
+        )
+        self.assertEqual((val2, age2), ("pm2", 0.0))
+
+        # Forced SampleCache.get(force=True) invalidates cached default_interface.
+        caches.get_or_compute("default_interface", 30.0, lambda: "en0")
+        caches.invalidate("default_interface", "powermetrics")
+        self.assertNotIn("default_interface", caches._entries)
+        self.assertNotIn("powermetrics", caches._entries)
+
+    def test_storage_probe_poll_during_periodic_full_scan_does_not_retrigger_scan(self):
+        probe = agent.StorageCategoryProbe(interval=60.0, delta_mb=128, min_rescan_s=60.0)
+        probe._sample = [{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]}]
+        probe._last_scan_at = time.monotonic() - 120.0  # overdue periodic interval
+        probe._scanning = set()  # full scan currently running
+        probe._wake.clear()
+        with patch.object(agent, "_volume_used_mb", return_value=1000), \
+             patch.object(agent, "_df_row_dev", return_value=1):
+            woke = probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1000}])
+        self.assertFalse(woke, "poll during an active full scan must not wake a second full scan")
+        self.assertFalse(probe._wake.is_set())
+
+    def test_storage_probe_refresh_drops_network_shares_and_clears_baseline_on_discarded_swap(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0)
+        probe._sample = [
+            {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]},
+            {"volume": "/Volumes/Work", "dev": 10, "categories": [{"id": "documents", "megabytes": 200}]},
+        ]
+        probe._volume_used_mb = {"/System/Volumes/Data": 1000, "/Volumes/Work": 2000}
+        probe._volume_dev = {"/System/Volumes/Data": 1, "/Volumes/Work": 10}
+        probe._last_scan_at = time.monotonic() - 120.0
+
+        # Network share "/Volumes/NetShare" with stripped device "disk7" is filtered out by df -kl.
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}), \
+             patch.object(agent, "storage_category_scan", return_value=[]) as scan_mock:
+            self.assertTrue(probe._refresh(volumes=["/Volumes/NetShare"]))
+            scan_mock.assert_not_called()
+
+        # When targeted scan discards "/Volumes/Work" (mid-scan swap: dev 10 -> 11), both baselines
+        # are cleared so the next poll re-queues it even at the same used MB.
+        dev_seq = iter([10, 11])
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}), \
+             patch.object(agent, "_path_dev", side_effect=lambda _m: next(dev_seq)), \
+             patch.object(agent, "storage_category_scan", return_value=[]):
+            self.assertTrue(probe._refresh(volumes=["/Volumes/Work"]))
+        self.assertNotIn("/Volumes/Work", probe._volume_used_mb)
+        self.assertNotIn("/Volumes/Work", probe._volume_dev)
+        with patch.object(agent, "_volume_used_mb", return_value=2000), \
+             patch.object(agent, "_df_row_dev", return_value=11), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False):
+            self.assertTrue(probe.notify_activity([{"label": "/Volumes/Work", "device": "disk6s1", "used": 2000}]))
+            self.assertIn("/Volumes/Work", probe._pending_volumes)
+
+    def test_storage_probe_stable_empty_volume_keeps_baseline_without_rescan_loop(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0)
+        probe._sample = [
+            {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]},
+        ]
+        probe._volume_used_mb = {"/System/Volumes/Data": 1000}
+        probe._volume_dev = {"/System/Volumes/Data": 1}
+        probe._last_scan_at = time.monotonic() - 120.0
+
+        # Stable empty external volume (dev stays 30, 0 categories returned): baseline must be kept.
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Empty"}), \
+             patch.object(agent, "_path_dev", return_value=30), \
+             patch.object(agent, "_volume_used_mb", return_value=50), \
+             patch.object(agent, "storage_category_scan", return_value=[]):
+            self.assertTrue(probe._refresh(volumes=["/Volumes/Empty"]))
+        self.assertEqual(probe._volume_used_mb.get("/Volumes/Empty"), 50)
+        self.assertEqual(probe._volume_dev.get("/Volumes/Empty"), 30)
+
+        # Subsequent polls at the same device & usage must NOT re-queue "/Volumes/Empty".
+        probe._last_scan_at = time.monotonic() - 120.0
+        with patch.object(agent, "_volume_used_mb", return_value=50), \
+             patch.object(agent, "_df_row_dev", return_value=30), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False):
+            self.assertFalse(probe.notify_activity([{"label": "/Volumes/Empty", "device": "disk8s1", "used": 50}]))
+            self.assertNotIn("/Volumes/Empty", probe._pending_volumes)
+
+    def test_sample_cache_hit_touches_activity_outside_lock_without_statvfs(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0)
+        cache = agent.SampleCache({}, False, storage_probe=probe, ttl=60.0)
+        cache._sample = {
+            "schema": agent.SCHEMA,
+            "disks": [{"label": "/Volumes/StalledNFS", "device": "//nas/share", "used": 100}],
+            "unavailable": [],
+        }
+        cache._at = time.monotonic()
+        lock_held_during_touch = []
+        orig_touch = probe.touch_activity
+
+        def spy_touch():
+            # If SampleCache._lock were held, non-blocking acquire would fail.
+            acquired = cache._lock.acquire(blocking=False)
+            lock_held_during_touch.append(not acquired)
+            if acquired:
+                cache._lock.release()
+            return orig_touch()
+
+        with patch.object(probe, "touch_activity", side_effect=spy_touch), \
+             patch.object(agent, "_volume_used_mb", side_effect=AssertionError("cache hit must not call statvfs")):
+            resp = cache.get()
+        self.assertEqual(resp["schema"], agent.SCHEMA)
+        self.assertEqual(lock_held_during_touch, [False])
+
+    def test_sample_cache_hit_returns_immediately_while_refresh_statvfs_is_stalled(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0)
+        cache = agent.SampleCache({}, False, storage_probe=probe, ttl=60.0)
+        cache._sample = {"schema": agent.SCHEMA, "disks": [], "unavailable": []}
+        cache._at = time.monotonic()
+
+        in_statvfs = threading.Event()
+        release_statvfs = threading.Event()
+
+        def stalled_used_mb(_mount):
+            in_statvfs.set()
+            release_statvfs.wait(2.0)
+            return 1000
+
+        with patch.object(agent, "storage_category_scan",
+                          return_value=[{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]}]), \
+             patch.object(agent, "_volume_used_mb", side_effect=stalled_used_mb):
+            refresh_thread = threading.Thread(target=probe._refresh, daemon=True)
+            refresh_thread.start()
+            try:
+                self.assertTrue(in_statvfs.wait(2.0), "refresh did not reach statvfs")
+                started = time.monotonic()
+                resp = cache.get()
+                elapsed = time.monotonic() - started
+                self.assertEqual(resp["schema"], agent.SCHEMA)
+                self.assertLess(elapsed, 0.25, "cache hit blocked on stalled refresh statvfs")
+            finally:
+                release_statvfs.set()
+                refresh_thread.join(2.0)
+
+    def test_sample_cache_advances_gpu_sample_age_without_mutating_cached_sample(self):
+        cache = agent.SampleCache({}, True, ttl=60.0)
+        cache._sample = {
+            "schema": agent.SCHEMA,
+            "gpu": {"powermetrics": "ok", "sampleAgeSeconds": 3.5},
+            "unavailable": [],
+        }
+        cache._at = 100.0
+        with patch.object(agent.time, "monotonic", return_value=106.0):
+            resp = cache._response()
+        self.assertEqual(resp["gpu"]["sampleAgeSeconds"], 9.5)
+        self.assertEqual(cache._sample["gpu"]["sampleAgeSeconds"], 3.5)
+
+    def test_du_command_uses_taskpolicy_background_and_nice_on_macos(self):
+        with patch.object(agent.sys, "platform", "darwin"), \
+             patch.object(agent.os.path, "exists", return_value=True):
+            cmd = agent._du_command(["/Applications"])
+        self.assertEqual(cmd, ["/usr/sbin/taskpolicy", "-b", "/usr/bin/nice", "-n", "19", "du", "-xsk", "--", "/Applications"])
+
+    def test_launchd_plists_enable_background_and_low_priority_io(self):
+        for name in ("ai.onyx.sparkdash-mac-agent.plist", "ai.onyx.sparkdash-mac-agent.privileged.plist"):
+            text = (HERE / name).read_text(encoding="utf-8")
+            self.assertIn("<key>ProcessType</key>\n    <string>Background</string>", text, name)
+            self.assertIn("<key>LowPriorityIO</key>\n    <true/>", text, name)
+            self.assertIn("<key>LowPriorityBackgroundIO</key>\n    <true/>", text, name)
+
 
 if __name__ == "__main__":
     unittest.main()
