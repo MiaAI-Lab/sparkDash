@@ -29,7 +29,7 @@ The front door must proxy both `/api/*` and `/ws`, preserve WebSocket upgrades, 
 
 Tailscale Serve needs nothing more. Behind a reverse proxy on a custom domain, list that domain in `SPARKDASH_ALLOWED_HOSTS` (comma-separated); a loopback bind refuses other sites and names it does not recognise, and the refusal page says which name to add.
 
-Direct `BIND_HOST=0.0.0.0` requires `SPARKDASH_TOKEN`. Without a token, remote bind fails closed for mutations and WebSocket telemetry. A firewall-only or “trusted LAN” deployment is not a supported substitute.
+Direct `BIND_HOST=0.0.0.0` requires `SPARKDASH_TOKEN`. Without a token, a remote bind is fail-closed at request time: mutations and WebSocket telemetry are refused outright, and tokenless GETs of dashboard data are served only while `SPARKDASH_ALLOW_OPEN_REMOTE` is unset or `1` (`0` refuses to start such a bind at all). A firewall-only or “trusted LAN” deployment is not a supported substitute.
 
 ## Existing Docker installations
 

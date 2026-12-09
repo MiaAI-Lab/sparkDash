@@ -32,7 +32,9 @@ services:
     pid: host
     environment:
       - BIND_HOST=${BIND_HOST:-127.0.0.1}
-      - SPARKDASH_ALLOW_OPEN_REMOTE=${SPARKDASH_ALLOW_OPEN_REMOTE:-1}
+      # Mutations and WS always require a token on a remote bind; this switch
+      # governs tokenless GETs only (see docs/REMOTE-ACCESS.md).
+      - SPARKDASH_ALLOW_OPEN_REMOTE=${SPARKDASH_ALLOW_OPEN_REMOTE:-0}
       - PORT=5555
       - LLM_PORT=8888
       - NODE_ENV=development

@@ -63,10 +63,13 @@ services:
       # - ${HOME}/.ssh/id_ed25519:/root/.ssh/id_ed25519:ro
     environment:
       # Secure default: host-networked service listens only on loopback.
-      # See docs/REMOTE-ACCESS.md; direct non-loopback binds fail closed.
+      # Mutations and WebSocket telemetry always require SPARKDASH_TOKEN on a
+      # non-loopback bind; SPARKDASH_ALLOW_OPEN_REMOTE only governs tokenless
+      # GETs, and 0 refuses to start a tokenless remote bind at all.
+      # See docs/REMOTE-ACCESS.md.
       - BIND_HOST=${BIND_HOST:-127.0.0.1}
       - SPARKDASH_TOKEN=${SPARKDASH_TOKEN:-}
-      - SPARKDASH_ALLOW_OPEN_REMOTE=${SPARKDASH_ALLOW_OPEN_REMOTE:-1}
+      - SPARKDASH_ALLOW_OPEN_REMOTE=${SPARKDASH_ALLOW_OPEN_REMOTE:-0}
       - SPARKDASH_ALLOWED_HOSTS=${SPARKDASH_ALLOWED_HOSTS:-}
       - SPARKDASH_MQTT_PASSWORD=${SPARKDASH_MQTT_PASSWORD:-}
       - SPARKDASH_HA_TOKEN=${SPARKDASH_HA_TOKEN:-}
