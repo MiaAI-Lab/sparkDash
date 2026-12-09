@@ -23,7 +23,7 @@ import type { AuthMode, SparkSnapshot } from "../../api/types";
 import { isWorkerSpark } from "../../api/sparkRole";
 import { ACTIVITY_ID, API_KEYS_ID, benchId, COST_ID, ENERGY_ID, idToPath, KIOSK_ID, LLM_SERVERS_ID, llmServerIdOf, OVERVIEW_ID, SHOWCASE_ID, STORAGE_ID, TEMPS_ID, TOKENS_ID, TRAINING_ID } from "../../constants";
 import { NAV_BENCH_TYPES, benchNavActive } from "../bench/benchCatalog";
-import { BoltIcon, BotIcon, ChevronDownIcon, CoinsIcon, DiskIcon, ExpandIcon, GearIcon, GithubIcon, GlobeIcon, GridIcon, KeyIcon, ListIcon, PanelLeftIcon, PlusIcon, SearchIcon, TerminalIcon, ThermometerIcon, TokensIcon, XLogoIcon } from "../ui/icons";
+import { BoltIcon, BotIcon, ChevronDownIcon, CoinsIcon, DiskIcon, ExpandIcon, GearIcon, GridIcon, KeyIcon, ListIcon, PanelLeftIcon, PlusIcon, SearchIcon, TerminalIcon, ThermometerIcon, TokensIcon } from "../ui/icons";
 import { OpenAccessChip } from "../OpenAccessChip";
 import { ThemeSwitch } from "../ThemeSwitch";
 import { isThrottling, railSubLabel } from "./sparkSummary";
@@ -502,20 +502,6 @@ export function AppSidebar({
           <span>{connected ? refreshInterval ? t("sidebar.livePoll", { seconds: Math.round(refreshInterval / 100) / 10 }) : t("sidebar.live") : t("sidebar.reconnecting")}</span>
         </div>
         <OpenAccessChip authMode={authMode} />
-        <div className="rail-credit">
-          <span>{t("sidebar.credit")}</span>
-          <span className="rail-credit__links">
-            <a href="https://mia-ai.net/" target="_blank" rel="noopener noreferrer" title={t("sidebar.website")} aria-label={t("sidebar.website")}>
-              <GlobeIcon className="h-3.5 w-3.5" />
-            </a>
-            <a href="https://github.com/MiaAI-Lab/sparkDash" target="_blank" rel="noopener noreferrer" title={t("sidebar.github")} aria-label={t("sidebar.github")}>
-              <GithubIcon className="h-3.5 w-3.5" />
-            </a>
-            <a href="https://x.com/MiaAI_lab" target="_blank" rel="noopener noreferrer" title={t("sidebar.x")} aria-label={t("sidebar.x")}>
-              <XLogoIcon className="h-3 w-3" />
-            </a>
-          </span>
-        </div>
       </div>
     </aside>
   );
