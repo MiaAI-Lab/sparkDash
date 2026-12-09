@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { HOST_PATHS, SPARKS_JSON_PATH } from "./config.js";
-import { allowOpenRemote } from "./auth.js";
+import { allowOpenRemote, configuredToken } from "./auth.js";
 
 export function isLoopbackHost(host) {
   return host === "localhost" || host === "::1" || /^127\./.test(host || "");
@@ -14,7 +14,7 @@ export function evaluateStartupPreflight(input) {
   if (!loopback && !input.tokenConfigured) {
     if (input.allowOpenRemote) {
       warnings.push(
-        `Remote bind ${input.bindHost} is open: anyone who can reach it can change settings and power units off, because SPARKDASH_TOKEN is not set and SPARKDASH_ALLOW_OPEN_REMOTE is unset or 1. Set SPARKDASH_TOKEN for authenticated remote access, or SPARKDASH_ALLOW_OPEN_REMOTE=0 to refuse to start without one.`
+        `Remote bind ${input.bindHost} is open for GETs only: anyone who can reach it can read dashboard data, because SPARKDASH_TOKEN is not set and SPARKDASH_ALLOW_OPEN_REMOTE is unset or 1. Mutations and WebSocket telemetry are refused without a token. Set SPARKDASH_TOKEN for full authenticated remote access, or SPARKDASH_ALLOW_OPEN_REMOTE=0 to refuse to start without one.`
       );
     } else {
       errors.push(
@@ -64,7 +64,9 @@ export function inspectStartupPreflight(bindHost) {
   }
   return evaluateStartupPreflight({
     bindHost,
-    tokenConfigured: Boolean(process.env.SPARKDASH_TOKEN || process.env.DASHBOARD_TOKEN),
+    // Same predicate as the auth gate: a whitespace-only token is not a
+    // configured token, so a remote bind with one fails/warns like an unset one.
+    tokenConfigured: Boolean(configuredToken()),
     allowOpenRemote: allowOpenRemote(),
     configWritable: pathWritable(configDir),
     secretsKey: {

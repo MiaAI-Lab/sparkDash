@@ -99,7 +99,7 @@ test("the WebSocket upgrade accepts ?token= from the raw request URL", () => {
   });
 });
 
-test("tokenRequired mirrors exactly when the WebSocket upgrade and mutations demand a token", () => {
+test("tokenRequired mirrors when the token gates the WebSocket upgrade and mutations", () => {
   const combos = [];
   for (const SPARKDASH_TOKEN of [undefined, "s3cret"])
     for (const BIND_HOST of ["127.0.0.1", "0.0.0.0"])
@@ -110,9 +110,12 @@ test("tokenRequired mirrors exactly when the WebSocket upgrade and mutations dem
     withEnv(env, () => {
       const { tokenRequired } = authStatus(req());
       const label = JSON.stringify(env);
-      // Without a token, the upgrade and a mutation are refused exactly when a token is required.
-      assert.equal(!authorizeUpgrade(req()), tokenRequired, `ws upgrade ${label}`);
-      assert.equal(!passesMiddleware(req({ method: "POST" })), tokenRequired, `mutation ${label}`);
+      // Refused exactly when a configured token demands one, or when the bind
+      // is remote with no token at all (fail closed: no token value exists
+      // that would admit it — SPARKDASH_ALLOW_OPEN_REMOTE governs GETs only).
+      const remote = env.BIND_HOST !== "127.0.0.1";
+      assert.equal(!authorizeUpgrade(req()), tokenRequired || remote, `ws upgrade ${label}`);
+      assert.equal(!passesMiddleware(req({ method: "POST" })), tokenRequired || remote, `mutation ${label}`);
       if (tokenRequired) {
         // ...and the configured token is what unlocks them.
         assert.equal(authorizeUpgrade(req({ query: "s3cret" })), true, `ws upgrade with token ${label}`);
@@ -246,8 +249,17 @@ test("a refused browser navigation gets a page naming the host; an API call gets
 test("a non-loopback bind is unaffected by Host and Origin", () => {
   withEnv({ BIND_HOST: "0.0.0.0" }, () => {
     assert.equal(passesMiddleware(browser("rebound.example:5555")), true);
-    assert.equal(passesMiddleware(browser("10.0.0.5:5555", { origin: "https://evil.example", method: "POST" })), true);
-    assert.equal(authorizeUpgrade(browser("10.0.0.5:5555", { origin: "https://evil.example" })), true);
+    // Mutations/telemetry on a remote bind are token-gated, never name-gated:
+    // a hostile Origin changes nothing — a no-token remote request is refused
+    // exactly as one without an Origin is (fail-closed, SPARKDASH_ALLOW_OPEN_REMOTE
+    // governs GETs only).
+    assert.equal(passesMiddleware(browser("10.0.0.5:5555", { origin: "https://evil.example", method: "POST" })), false);
+    assert.equal(authorizeUpgrade(browser("10.0.0.5:5555", { origin: "https://evil.example" })), false);
+  });
+  withEnv({ BIND_HOST: "0.0.0.0", SPARKDASH_TOKEN: "s3cret" }, () => {
+    // With a configured token, no Host or Origin can interfere either way.
+    assert.equal(passesMiddleware(browser("10.0.0.5:5555", { origin: "https://evil.example", method: "POST", bearer: "s3cret" })), true);
+    assert.equal(authorizeUpgrade(browser("10.0.0.5:5555", { origin: "https://evil.example", bearer: "s3cret" })), true);
   });
 });
 

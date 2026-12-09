@@ -157,6 +157,12 @@ export function createAuthMiddleware() {
     const method = (req.method || "GET").toUpperCase();
     const mutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
     const remote = requireRemoteAuth(process.env.BIND_HOST || "127.0.0.1");
+    // Fail closed at request time, not only at startup: a remote bind never
+    // admits mutations while no token is configured, regardless of
+    // SPARKDASH_ALLOW_OPEN_REMOTE (which governs tokenless GETs only).
+    if (remote && mutating && !configuredToken()) {
+      return res.status(403).json({ error: "Remote mutations require SPARKDASH_TOKEN" });
+    }
     if (!mutating && !remote && !configuredToken()) return next();
     if (!mutating && !remote) return next();
     if (!mutating && remote && !configuredToken()) {
@@ -181,6 +187,9 @@ export function createAuthMiddleware() {
  * `tokenRequired` is true exactly when a configured token gates the WebSocket
  * upgrade and mutations (authorizeUpgrade / createAuthMiddleware both fall
  * through to authenticate(), which only checks once a token is set).
+ * On a remote bind with no token configured, upgrades and mutations are
+ * refused as well — there is simply no token value that admits them until an
+ * operator sets one (createAuthMiddleware / authorizeUpgrade fail closed).
  * `authenticated` says whether this request's bearer/`?token=` would pass.
  * The token itself is never part of the response.
  */
@@ -196,6 +205,9 @@ export function authorizeUpgrade(req) {
     return false;
   }
   const remote = requireRemoteAuth(process.env.BIND_HOST || "127.0.0.1");
+  // Fail closed at request time: no token configured on a remote bind means no
+  // WebSocket telemetry stream, regardless of SPARKDASH_ALLOW_OPEN_REMOTE.
+  if (remote && !configuredToken()) return false;
   if (!remote && !configuredToken()) return true;
   return authenticate(req).ok;
 }
