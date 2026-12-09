@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiTimeoutError as TimeoutErrType } from "./timeout";
 
 // client.ts reads the token when the module loads, so each case stores (or
 // clears) it first and imports a fresh copy of the module.
@@ -56,6 +57,52 @@ describe("apiFetch timeout", () => {
     await expect(promise).rejects.toSatisfy(
       (err: unknown) => err instanceof Error && (err as Error).name === "AbortError"
     );
+  });
+
+  it("aborts the underlying fetch's AbortSignal at exactly REQUEST_TIMEOUT_MS", async () => {
+    localStorage.setItem("sparkdashToken", "t");
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          signals.push(init?.signal as AbortSignal);
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        })
+      )
+    );
+    const { REQUEST_TIMEOUT_MS, ApiTimeoutError, fetchHealth } = await loadClient();
+    const promise = fetchHealth();
+    // Attach the assertion before advancing timers so the rejection is handled.
+    const assertion = expect(promise).rejects.toBeInstanceOf(ApiTimeoutError);
+    expect(signals).toHaveLength(1);
+    const signal = signals[0];
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal.aborted).toBe(true);
+    await assertion;
+  });
+
+  it("surfaces ApiTimeoutError distinguishably from ApiError and plain network errors", async () => {
+    localStorage.setItem("sparkdashToken", "t");
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", stalledFetchMock());
+    const { ApiError, ApiTimeoutError, REQUEST_TIMEOUT_MS, isApiTimeoutError, fetchHealth } =
+      await loadClient();
+    const assertion = expect(fetchHealth()).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(ApiTimeoutError);
+      expect(err).not.toBeInstanceOf(ApiError);
+      expect((err as Error).name).toBe("ApiTimeoutError");
+      expect((err as TimeoutErrType).timeoutMs).toBe(REQUEST_TIMEOUT_MS);
+      expect(isApiTimeoutError(err)).toBe(true);
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await assertion;
+    expect(isApiTimeoutError(new ApiError("boom", 500))).toBe(false);
+    expect(isApiTimeoutError(new TypeError("Failed to fetch"))).toBe(false);
   });
 });
 

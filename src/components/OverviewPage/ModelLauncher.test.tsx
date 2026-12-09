@@ -12,6 +12,7 @@ vi.mock("../../api/client", () => ({
 
 import { ModelLauncher } from "./ModelLauncher";
 import { _resetLauncherCache } from "../../hooks/launcherCache";
+import { ApiTimeoutError } from "../../api/timeout";
 import { makeSpark } from "../../testing/fixtures";
 import { flush, render } from "../../testing/render";
 
@@ -231,6 +232,61 @@ describe("ModelLauncher", () => {
     const { container } = render(<ModelLauncher spark={makeSpark("quiet-no-launchers")} />);
     await flush();
     expect(container.textContent).toContain("Models unavailable");
+  });
+
+  describe("stale/unreachable badge on poll timeout", () => {
+    it("renders the stale/unreachable badge when a launcher poll times out", async () => {
+      fetchLaunchers.mockRejectedValue(new ApiTimeoutError("/api/sparks/s1/launchers"));
+      const { container } = render(
+        <ModelLauncher spark={makeSpark("s1")} busy="GPU 96% · 90 GB in use" />
+      );
+      await flush();
+      expect(container.querySelector(".ov-stale-tag")).not.toBeNull();
+      // The timed-out reading must not discard the activity the collector supplied.
+      expect(container.textContent).toContain("GPU 96% · 90 GB in use");
+    });
+
+    it("clears the stale/unreachable badge once a poll succeeds after a timeout", async () => {
+      fetchLaunchers.mockRejectedValue(new ApiTimeoutError("/api/sparks/s1/launchers"));
+      const { container } = render(<ModelLauncher spark={makeSpark("s1")} busy="GPU 96%" />);
+      await flush();
+      expect(container.querySelector(".ov-stale-tag")).not.toBeNull();
+      fetchLaunchers.mockResolvedValue(list({ a: "stopped", b: "stopped" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(container.querySelector(".ov-stale-tag")).toBeNull();
+      expect(container.textContent).toContain("GPU 96%");
+    });
+
+    it("raises no unhandled rejection when a timed-out poll races an unmount", async () => {
+      // @types/node is absent from this tsconfig; access process through a cast.
+      const proc = (globalThis as unknown as {
+        process?: { on(ev: string, cb: (...args: unknown[]) => void): void; off(ev: string, cb: (...args: unknown[]) => void): void };
+      }).process;
+      expect(proc).toBeDefined();
+      const rejections: unknown[] = [];
+      const onUnhandled = (...args: unknown[]) => rejections.push(args[0]);
+      proc!.on("unhandledRejection", onUnhandled);
+      try {
+        let rejectPoll: (err: unknown) => void = () => {};
+        fetchLaunchers.mockImplementation(
+          () => new Promise((_res, rej) => { rejectPoll = rej; })
+        );
+        const { root } = render(<ModelLauncher spark={makeSpark("s1")} />);
+        await flush();
+        act(() => root.unmount());
+        await act(async () => {
+          rejectPoll(new ApiTimeoutError("/api/sparks/s1/launchers"));
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(rejections).toHaveLength(0);
+      } finally {
+        proc!.off("unhandledRejection", onUnhandled);
+      }
+    });
   });
 
 });
