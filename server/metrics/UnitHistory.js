@@ -12,6 +12,7 @@ import {
   isKnownKey,
   keepsActiveCount,
   parseLlmKey,
+  p50Of,
   statOf,
   statOut,
   BucketRing,
@@ -28,6 +29,33 @@ const DEVICE_KEYS = ["u", "c", "p"];
 // A host never has more cards than this; it also bounds the memory a bad payload could use.
 const MAX_DEVICES = 16;
 const TIERS_FILE_VERSION = 1;
+// Raw samples kept per open bucket per series so the bucket can answer with its exact
+// median when it closes. The sampler ticks every 2 s, so even a 15-minute bucket holds
+// ~450 samples per series; the cap only bounds a pathologically fast poller.
+const MAX_BUCKET_SAMPLES = 4096;
+
+/**
+ * Fold each open bucket series' exact median (from its raw sample buffer) into its
+ * stat, so closing the bucket — or answering it while still open — carries `p50`
+ * with the weight (sample count) it was computed over. Idempotent: the buffer is
+ * the source of truth, later folds recompute from it.
+ */
+function foldMedians(open) {
+  if (!open?.samples?.size) return;
+  for (const [key, values] of open.samples) {
+    if (values.length === 0) continue;
+    const stat = open.stats.get(key);
+    if (!stat) continue;
+    const m = p50Of(values, key);
+    if (!m) {
+      delete stat.p50;
+      delete stat.p50w;
+      continue;
+    }
+    stat.p50 = m.p50;
+    stat.p50w = m.w;
+  }
+}
 
 /**
  * Per-card readings from a snapshot's `gpu.gpus[]` (vendor-neutral: index, name, usage,
@@ -271,9 +299,11 @@ class GpuSeries {
  * these series: 8 h of 2 s samples for ~13 series would add ~2–3 MB of heap and a multi-MB file
  * per unit for detail the 1-minute avg/max already summarises; the GPU chart keeps its 8 h of
  * raw readings.
- * Worst case with every bucket full: ~0.75 MB of heap and ~1.3 MB on disk per unit, plus ~0.1 MB
- * of heap and ~0.3 MB on disk per LLM endpoint (29 raw series × 1,008 slots). A further unit or
- * LLM series needs a retention/tier decision, not just a key added to UNIT_SERIES/LLM_SERIES.
+ * Worst case with every bucket full: ~0.8 MB of heap and ~2.0 MB on disk per unit, plus ~0.1 MB
+ * of heap and ~0.7 MB on disk per LLM endpoint (29 raw series × 1,008 slots). Every series now
+ * also persists a min and a per-bucket median, which roughly doubles the serialized columns; a
+ * further unit or LLM series needs a retention/tier decision, not just a key added to
+ * UNIT_SERIES/LLM_SERIES.
  *
  * Persistence is asynchronous (fs.promises, temp + rename, one unit serialized per event-loop
  * turn) every few minutes, coalesced (one save in flight at a time; a revision counter decides
@@ -439,11 +469,22 @@ export class UnitHistory {
               const avg = col.avg?.[i];
               const max = col.max?.[i];
               if (!(Number.isInteger(n) && n > 0) || !finite(avg) || !finite(max)) continue;
-              const min = finite(col.min?.[i]) ? col.min[i] : avg;
+              // A rate bucket's minimum only counts when it is a positive serving rate: a
+              // zero recorded by older builds is an idle poll (or a bucket with no active
+              // samples), and the chart falls back to its line instead of a fake floor.
+              const min = keepsActiveCount(key)
+                ? (finite(col.min?.[i]) && col.min[i] > 0 ? col.min[i] : Infinity)
+                : finite(col.min?.[i]) ? col.min[i] : avg;
               const stat = { sum: avg * n, max, min, n };
               const activeCount = col.activeCount?.[i];
               if (keepsActiveCount(key) && Number.isInteger(activeCount) && activeCount >= 0 && activeCount <= n && avg >= 0) {
                 stat.activeCount = activeCount;
+              }
+              if (finite(col.p50?.[i])) {
+                stat.p50 = col.p50[i];
+                // The weight is rebuilt from what the median ran over: the active sample
+                // count for the rate series, the sample count otherwise.
+                stat.p50w = keepsActiveCount(key) && Number.isInteger(stat.activeCount) ? stat.activeCount : n;
               }
               stats.set(key, stat);
             }
@@ -489,11 +530,17 @@ export class UnitHistory {
             const avg = col.avg?.[i];
             const max = col.max?.[i];
             if (!(Number.isInteger(n) && n > 0) || !finite(avg) || !finite(max)) continue;
-            const min = finite(col.min?.[i]) ? col.min[i] : avg;
+            const min = keepsActiveCount(key)
+              ? (finite(col.min?.[i]) && col.min[i] > 0 ? col.min[i] : Infinity)
+              : finite(col.min?.[i]) ? col.min[i] : avg;
             const stat = { sum: avg * n, max, min, n };
             const activeCount = col.activeCount?.[i];
             if (keepsActiveCount(key) && Number.isInteger(activeCount) && activeCount >= 0 && activeCount <= n && avg >= 0) {
               stat.activeCount = activeCount;
+            }
+            if (finite(col.p50?.[i])) {
+              stat.p50 = col.p50[i];
+              stat.p50w = keepsActiveCount(key) && Number.isInteger(stat.activeCount) ? stat.activeCount : n;
             }
             addToStats(stats, key, stat);
           }
@@ -519,6 +566,7 @@ export class UnitHistory {
     const close = (specs, tiers) => {
       tiers.forEach((tier, idx) => {
         if (tier.open && tier.open.t + specs[idx].stepMs <= atMs) {
+          foldMedians(tier.open);
           tier.ring.put(tier.open.t, tier.open.stats);
           tier.open = null;
         }
@@ -561,11 +609,20 @@ export class UnitHistory {
           const bucketT = Math.floor(atMs / stepMs) * stepMs;
           if (tier.open && tier.open.t !== bucketT) {
             // Clock stepped backwards into an older bucket: store what we have.
+            foldMedians(tier.open);
             tier.ring.put(tier.open.t, tier.open.stats);
             tier.open = null;
           }
-          if (!tier.open) tier.open = { t: bucketT, stats: new Map() };
-          for (const k of list) addToStats(tier.open.stats, k, statOf(values[k], k));
+          if (!tier.open) tier.open = { t: bucketT, stats: new Map(), samples: new Map() };
+          for (const k of list) {
+            addToStats(tier.open.stats, k, statOf(values[k], k));
+            let buf = tier.open.samples.get(k);
+            if (!buf) {
+              buf = [];
+              tier.open.samples.set(k, buf);
+            }
+            if (buf.length < MAX_BUCKET_SAMPLES) buf.push(values[k]);
+          }
         });
       };
       recordInto(BUCKET_TIERS, unit.tiers, unitKeys);
@@ -587,6 +644,8 @@ export class UnitHistory {
     const entries = tier.ring.entries(fromMs);
     const open = tier.open;
     if (open && open.t >= fromMs && open.stats.size > 0) {
+      // The still-open bucket answers its median straight from the live sample buffer.
+      foldMedians(open);
       const last = entries[entries.length - 1];
       if (last && last.t === open.t) {
         for (const [key, s] of open.stats) addToStats(last.stats, key, { ...s });
@@ -692,7 +751,10 @@ export class UnitHistory {
       };
       for (const tier of [...unit.tiers, ...unit.llmTiers]) {
         tier.ring.dropKeys(stale);
-        if (tier.open) for (const key of [...tier.open.stats.keys()]) if (stale(key)) tier.open.stats.delete(key);
+        if (tier.open) {
+          for (const key of [...tier.open.stats.keys()]) if (stale(key)) tier.open.stats.delete(key);
+          if (tier.open.samples) for (const key of [...tier.open.samples.keys()]) if (stale(key)) tier.open.samples.delete(key);
+        }
       }
     }
   }
@@ -704,6 +766,8 @@ export class UnitHistory {
     const add = (specs, source) => {
       specs.forEach((spec, idx) => {
         const tier = source[idx];
+        // The still-open bucket serializes with its median folded from the live samples.
+        foldMedians(tier.open);
         const cols = tier.ring.columns(atMs - spec.retentionMs, tier.open);
         if (Object.keys(cols.series).length > 0) {
           tiers[spec.name] = cols;

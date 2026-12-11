@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush, render } from "../../testing/render";
 import { makeSpark } from "../../testing/fixtures";
 import type { MetricsHistoryData, MetricsHistoryResponse } from "../../api/types";
-import { nearestIndex, segmentRuns, windowStats, yDomain } from "./HistoryChart";
+import { medianOf, nearestIndex, segmentRuns, windowStats, yDomain } from "./HistoryChart";
 import { HISTORY_POLL_MS, HISTORY_RANGE_KEY, HistoryPanel } from "./HistoryPanel";
 import { i18n, setLocale } from "../../i18n";
 
@@ -95,6 +95,34 @@ function data(overrides: Partial<MetricsHistoryData> = {}): MetricsHistoryData {
   };
 }
 
+/** A 24h-like window: unit points every 3 minutes, LLM buckets every 5 minutes. */
+function mixedGridData(): MetricsHistoryData {
+  const at = (i: number) => T0 + i * 60_000;
+  return {
+    enabled: true,
+    range: "24h",
+    stepMs: 180_000,
+    llmStepMs: 300_000,
+    from: at(0),
+    to: at(15),
+    points: [0, 3, 6, 9, 12, 15].map((i) => ({
+      t: at(i),
+      gpuUtil: { avg: 10 + i, max: 20 + i, min: 5 + i },
+    })),
+    llm: [
+      {
+        port: 8888,
+        points: [0, 5, 10, 15].map((i) => ({
+          t: at(i),
+          // Five samples per bucket: two active at 30+i tok/s, three idle.
+          genTps: { avg: 12 + 0.4 * i, max: 60 + i, min: 20 + i, p50: 30 + i, activeSum: 60 + 2 * i, activeCount: 2 },
+          prefillTps: { avg: 100, max: 900, min: 12 },
+        })),
+      },
+    ],
+  };
+}
+
 function chart(container: HTMLElement, id: string): HTMLElement {
   const el = container.querySelector<HTMLElement>(`[data-chart="${id}"]`);
   if (!el) throw new Error(`no chart ${id}`);
@@ -157,7 +185,7 @@ describe("HistoryChart helpers", () => {
 
   it("covers the band and thresholds in the y range, with room above the highest threshold", () => {
     const d = yDomain(
-      [{ key: "m", label: "m", color: "x", band: "min", values: [{ avg: 7_700, max: 7_800, min: 7_600 }] }],
+      [{ key: "m", label: "m", color: "x", band: true, values: [{ avg: 7_700, max: 7_800, min: 7_600 }] }],
       0,
       undefined,
       [
@@ -177,14 +205,50 @@ describe("HistoryChart helpers", () => {
       peak: 40,
       low: 10,
       lowFromAvg: true,
+      median: null,
     });
     expect(windowStats([{ avg: 10, max: 20, min: 5 }, { avg: 30, max: 40, min: 7 }])).toEqual({
       avg: 20,
       peak: 40,
       low: 5,
       lowFromAvg: false,
+      median: null,
     });
     expect(windowStats([null]).avg).toBeNull();
+  });
+
+  it("reports the window median only when every sampled bucket carries one", () => {
+    expect(windowStats([{ avg: 10, max: 20, p50: 9 }, { avg: 30, max: 40, p50: 33 }])).toEqual({
+      avg: 20,
+      peak: 40,
+      low: 10,
+      lowFromAvg: true,
+      median: 21,
+    });
+    // One legacy bucket without a median: the window refuses to guess.
+    expect(windowStats([{ avg: 10, max: 20, p50: 9 }, { avg: 30, max: 40 }]).median).toBeNull();
+  });
+
+  it("does not let an all-idle rate bucket drag the window low to zero", () => {
+    expect(windowStats([
+      { avg: 30, max: 60, min: 24, activeSum: 120, activeCount: 2 },
+      { avg: 0, max: 0, min: 0, activeSum: 0, activeCount: 0 },
+    ])).toEqual({ avg: 15, peak: 60, low: 24, lowFromAvg: false, median: null });
+    // An idle-only window has no serving floor: the low honestly reads 0.
+    expect(windowStats([{ avg: 0, max: 0, min: 0, activeSum: 0, activeCount: 0 }])).toEqual({
+      avg: 0,
+      peak: 0,
+      low: 0,
+      lowFromAvg: false,
+      median: null,
+    });
+    // Series without active counts (GPU, memory) keep the old behavior.
+    expect(windowStats([{ avg: 30, max: 60, min: 0 }]).low).toBe(0);
+  });
+
+  it("takes the middle value, or the mean of the two middles", () => {
+    expect(medianOf([3, 1, 2])).toBe(2);
+    expect(medianOf([4, 1, 3, 2])).toBe(2.5);
   });
 });
 
@@ -385,6 +449,32 @@ describe("HistoryPanel", () => {
     expect(chart(container, "llm-8888-kv")).toBeTruthy();
   });
 
+  it("draws each LLM chart on its own coarser grid, as one joined line at the median", async () => {
+    const { container } = await mount(mixedGridData());
+    // Four 5-minute LLM buckets inside a 3-minute unit grid: one joined polyline, no lone ticks.
+    const gen = plot(container, "llm-8888-gen");
+    expect(gen.querySelectorAll('polyline[data-series="genTps"]')).toHaveLength(1);
+    expect(gen.querySelectorAll('line[data-series="genTps"]')).toHaveLength(0);
+    expect(gen.querySelector('polyline[data-series="genTps"]')!.getAttribute("points")!.split(" ")).toHaveLength(4);
+    // The band spans each bucket's low to its peak: 4 top-edge + 4 bottom-edge corners.
+    expect(gen.querySelector('polygon[data-band="genTps"]')!.getAttribute("points")!.split(" ")).toHaveLength(8);
+    // The unit charts keep their own grid: six 3-minute buckets, one polyline.
+    const gpu = plot(container, "gpuUtil");
+    expect(gpu.querySelectorAll('polyline[data-series="gpuUtil"]')).toHaveLength(1);
+    expect(gpu.querySelector('polyline[data-series="gpuUtil"]')!.getAttribute("points")!.split(" ")).toHaveLength(6);
+    // The line sits at the bucket median; the tooltip foot names both band edges.
+    act(() => gen.focus());
+    key(gen, "Home");
+    const tooltip = container.querySelector("[data-tooltip]")!;
+    expect(tooltip.textContent).toContain("30.0"); // the first bucket's p50
+    expect(tooltip.textContent).toContain("max 60.0");
+    expect(tooltip.textContent).toContain("min 20.0"); // the bucket's lowest active rate, not the idle zero
+    expect(chart(container, "llm-8888-gen").querySelector('[aria-label="window summary"]')!.textContent).toContain("median 37.5"); // p50s 30/35/40/45
+    // The headline mean skips the idle samples: 300 tok over 8 active samples across the window.
+    expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("avg 37.5");
+    expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("window avg 15.0"); // idle-inclusive
+  });
+
   it("shows used over pool tokens on the KV chart when the ratio is a pool share", async () => {
     fetchHistory.mockResolvedValue(data());
     const live = { ...makeSpark().metrics.llm[0], port: 8888, kvCacheTokens: 6_291_456, kvCacheUsageBasis: "pool" as const };
@@ -578,24 +668,32 @@ describe("HistoryPanel", () => {
     expect(container.querySelector("[data-chart]")).not.toBeNull(); // the last answer stays
   });
 
-  it("shows sample-weighted active throughput alongside the whole-window average", async () => {
+  it("makes the active average the headline mean and discloses the window average", async () => {
     const { container } = await mount(data({ llm: [{ port: 8888, points: [
       { t: T0, genTps: { avg: 30, max: 60, activeSum: 120, activeCount: 2 } },
       { t: T0 + STEP, genTps: { avg: 0, max: 0, activeSum: 0, activeCount: 0 } },
     ] }] }));
     const summary = chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!;
-    expect(summary.textContent).toContain("avg 15.0");
-    expect(summary.textContent).toContain("Active avg 60.0");
+    // Idle polls no longer dilute the headline: 120 tok/s over 2 active samples.
+    expect(summary.textContent).toContain("avg 60.0");
+    // The idle-inclusive mean stays available as the disclosed secondary.
+    expect(summary.textContent).toContain("window avg 15.0");
   });
 
-  it("omits active throughput in an idle or partially legacy window", async () => {
+  it("keeps the window average as the headline without active sums, and an idle window reads 0", async () => {
     const idle = { avg: 0, max: 0, activeSum: 0, activeCount: 0 };
     const { container } = await mount(data({ llm: [{ port: 8888, points: [
       { t: T0, genTps: idle, prefillTps: { avg: 100, max: 100 } },
       { t: T0 + STEP, genTps: idle, prefillTps: { avg: 50, max: 50, activeSum: 50, activeCount: 1 } },
     ] }] }));
-    expect(chart(container, "llm-8888-gen").textContent).not.toContain("Active avg");
-    expect(chart(container, "llm-8888-prefill").textContent).not.toContain("Active avg");
+    // Both buckets idle: no active samples exist, so the headline honestly reads 0.
+    const gen = chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!;
+    expect(gen.textContent).toContain("avg 0.0");
+    expect(gen.textContent).not.toContain("window avg");
+    // A partially legacy window (one bucket without activeSum) cannot compute one either.
+    const prefill = chart(container, "llm-8888-prefill").querySelector('[data-stat="prefillTps"]')!;
+    expect(prefill.textContent).toContain("avg 75.0");
+    expect(prefill.textContent).not.toContain("window avg");
   });
 
   it("shows avg / peak / low for the visible window, flagging low when no true min is stored", async () => {

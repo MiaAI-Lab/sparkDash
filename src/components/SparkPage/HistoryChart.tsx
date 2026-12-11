@@ -20,42 +20,69 @@ const PAD_Y = 3;
 /** Consecutive buckets further apart than this many steps are a gap. */
 const GAP_STEPS = 1.5;
 
-/** avg / peak / low over the buckets that carry samples in the visible window. */
+/** Window summary for one series. */
 export interface WindowStats {
   avg: number | null;
   peak: number | null;
   low: number | null;
   /** True when some bucket had no `min`, so `low` is the lowest bucket average. */
   lowFromAvg: boolean;
+  /** Median of the bucket medians; null unless every sampled bucket carries one. */
+  median: number | null;
 }
 
 /**
  * Window summary for one series. `avg` is the mean of the bucket averages (every range
  * returns uniform-width buckets, so that is the time-weighted mean; a partial newest
  * bucket only skews it slightly). `peak` is the largest bucket max. `low` is the smallest
- * bucket min where the server keeps one — today only memory headroom does — and otherwise
- * the lowest bucket average, flagged so the label can say which it is.
+ * bucket min — every series keeps one today — and otherwise the lowest bucket average,
+ * flagged so the label can say which it is. `median` is the median of the bucket medians
+ * and is only reported when every sampled bucket in the window carries one, so a window
+ * that mixes legacy buckets cannot quietly average medians over a subset.
  */
 export function windowStats(values: ReadonlyArray<HistoryStat | null>): WindowStats {
   let sum = 0;
   let n = 0;
   let peak = -Infinity;
   let low = Infinity;
+  let anyLow = false;
   let missingMin = 0;
+  const medians: number[] = [];
+  let missingMedian = 0;
   for (const st of values) {
     if (!st) continue;
     n += 1;
     sum += st.avg;
     if (st.max > peak) peak = st.max;
-    if (typeof st.min === "number" && Number.isFinite(st.min)) {
+    if (st.activeCount === 0) {
+      // An all-idle rate bucket has no serving floor; it must not drag the
+      // window's low to zero. Nothing is contributed for it.
+    } else if (typeof st.min === "number" && Number.isFinite(st.min)) {
       if (st.min < low) low = st.min;
+      anyLow = true;
     } else {
       missingMin += 1;
       if (st.avg < low) low = st.avg;
+      anyLow = true;
     }
+    if (typeof st.p50 === "number" && Number.isFinite(st.p50)) medians.push(st.p50);
+    else missingMedian += 1;
   }
-  if (n === 0) return { avg: null, peak: null, low: null, lowFromAvg: false };
-  return { avg: sum / n, peak, low, lowFromAvg: missingMin > 0 };
+  if (n === 0) return { avg: null, peak: null, low: null, lowFromAvg: false, median: null };
+  return {
+    avg: sum / n,
+    peak,
+    low: anyLow ? low : 0,
+    lowFromAvg: missingMin > 0,
+    median: missingMedian === 0 ? medianOf(medians) : null,
+  };
+}
+
+/** Median of a non-empty list: the middle value, or the mean of the two middles. */
+export function medianOf(nums: number[]): number {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 /** Positive measured polls, weighted by sample count across the visible buckets. */
@@ -80,8 +107,8 @@ export interface HistoryChartSeries {
   color: string;
   /** Aligned with the shared timeline; null = no samples in that bucket. */
   values: ReadonlyArray<HistoryStat | null>;
-  /** Faint band from the avg line to the bucket max — or min, for headroom. */
-  band?: "max" | "min";
+  /** Faint band spanning each bucket's lowest-to-highest range; edges fall back to the line. */
+  band?: boolean;
   /**
    * A secondary absolute reading of a plotted value, shown after the corner readout and
    * in the tooltip row (the KV chart's pool tokens). Null hides it.
@@ -179,8 +206,11 @@ export function yDomain(
   for (const s of series) {
     for (const v of s.values) {
       if (!v) continue;
-      lo = Math.min(lo, v.avg, s.band === "min" && v.min != null ? v.min : v.avg);
-      hi = Math.max(hi, v.avg, s.band === "max" ? v.max : v.avg);
+      // The band's floor falls back to the drawn line (median, else avg) when the
+      // bucket has no minimum, so the domain must cover exactly what is drawn.
+      const line = v.p50 != null ? v.p50 : v.avg;
+      lo = Math.min(lo, line, s.band && v.min != null ? v.min : line);
+      hi = Math.max(hi, line, s.band ? v.max : line);
     }
   }
   if (!Number.isFinite(lo)) return null;
@@ -307,6 +337,9 @@ export function HistoryChart({
       : [{ series: s, ...w, avg: w.avg, activeAvg: activeWindowAverage(s.values) }];
   });
 
+  /** The value the line draws: the bucket median when the server reported one, else the average. */
+  const lineValue = (v: HistoryStat): number => (v.p50 != null ? v.p50 : v.avg);
+
   const point = (i: number, v: number) => `${xOf(timeline[i]).toFixed(2)},${yOf(v).toFixed(2)}`;
 
   return (
@@ -316,11 +349,11 @@ export function HistoryChart({
         <span className="sp-hist-chart__readouts mono" style={{ flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
           {series.map((s) => {
             const v = readIdx != null ? s.values[readIdx] : null;
-            const tokens = v ? s.tokens?.(v.avg) : null;
+            const tokens = v ? s.tokens?.(lineValue(v)) : null;
             return (
               <span key={s.key} className="sp-hist-chart__readout" data-readout={s.key}>
                 {series.length > 1 && <small>{s.label}</small>}
-                <b style={{ color: s.color }}>{v ? format(v.avg) : "—"}</b>
+                <b style={{ color: s.color }}>{v ? format(lineValue(v)) : "—"}</b>
                 {tokens && <small data-tokens="">{tokens}</small>}
               </span>
             );
@@ -328,11 +361,16 @@ export function HistoryChart({
         </span>
       </div>
       <div className="sp-hist-chart__stats mono" aria-label={t("history.windowSummary")}>
-        {windowRows.map(({ series: s, avg, peak, low, lowFromAvg, activeAvg }) => (
+        {windowRows.map(({ series: s, avg, median, peak, low, lowFromAvg, activeAvg }) => (
           <span key={s.key} className="sp-hist-chart__stat" data-stat={s.key}>
             {series.length > 1 && <small>{s.label}</small>}
-            <span>{t("history.average", { value: format(avg) })}</span>
-            {activeAvg != null && <span>{t("history.activeAverage", { value: format(activeAvg) })}</span>}
+            {/* The headline mean skips idle polls when the engine reports active sums, matching
+                the line (which already runs over active samples only). An idle-only window has
+                no active average and legitimately shows the whole-window 0. The idle-inclusive
+                figure stays available as "window avg" whenever it differs. */}
+            <span>{t("history.average", { value: format(activeAvg ?? avg) })}</span>
+            {activeAvg != null && activeAvg !== avg && <span>{t("history.windowAverage", { value: format(avg) })}</span>}
+            {median != null && <span>{t("history.median", { value: format(median) })}</span>}
             <span>{t("history.peak", { value: format(peak ?? avg) })}</span>
             {low != null && (
               <span
@@ -413,12 +451,15 @@ export function HistoryChart({
               series.map((s) =>
                 segmentRuns(timeline, s.values, stepMs).map((run, r) => {
                   const avgPts = run.flatMap((i, k) => s.step && k > 0
-                    ? [point(i, s.values[run[k - 1]]!.avg), point(i, s.values[i]!.avg)]
-                    : [point(i, s.values[i]!.avg)]);
+                    ? [point(i, lineValue(s.values[run[k - 1]]!)), point(i, lineValue(s.values[i]!))]
+                    : [point(i, lineValue(s.values[i]!))]);
                   const bandPts = s.band
+                    ? run.map((i) => point(i, s.values[i]!.max))
+                    : null;
+                  const bandBase = s.band
                     ? run.map((i) => {
                         const v = s.values[i]!;
-                        return point(i, s.band === "max" ? v.max : v.min ?? v.avg);
+                        return point(i, v.min ?? lineValue(v));
                       })
                     : null;
                   if (run.length === 1) {
@@ -442,10 +483,10 @@ export function HistoryChart({
                   }
                   return (
                     <g key={`${s.key}-${r}`}>
-                      {bandPts && (
+                      {bandPts && bandBase && (
                         <polygon
                           data-band={s.key}
-                          points={[...bandPts, ...avgPts.slice().reverse()].join(" ")}
+                          points={[...bandPts, ...bandBase.slice().reverse()].join(" ")}
                           fill={s.color}
                           opacity={0.16}
                         />
@@ -496,7 +537,7 @@ export function HistoryChart({
                 <span
                   key={s.key}
                   className="sp-hist-chart__dot"
-                  style={{ left: `${crossPct}%`, top: `${(yOf(v.avg) / VIEW_H) * 100}%`, background: s.color }}
+                  style={{ left: `${crossPct}%`, top: `${(yOf(lineValue(v)) / VIEW_H) * 100}%`, background: s.color }}
                   aria-hidden="true"
                 />
               );
@@ -517,12 +558,12 @@ export function HistoryChart({
               <b>{formatTime(timeline[cursorIdx])}</b>
               {series.map((s) => {
                 const v = s.values[cursorIdx];
-                const tokens = v ? s.tokens?.(v.avg) : null;
+                const tokens = v ? s.tokens?.(lineValue(v)) : null;
                 return (
                   <div key={s.key} className="chart__tip-row">
                     <i style={{ background: s.color }} />
                     {s.label}
-                    <em>{v ? format(v.avg) : "—"}{tokens ? ` · ${tokens}` : ""}</em>
+                    <em>{v ? format(lineValue(v)) : "—"}{tokens ? ` · ${tokens}` : ""}</em>
                   </div>
                 );
               })}
@@ -532,8 +573,11 @@ export function HistoryChart({
                     .map((s) => {
                       const v = s.values[cursorIdx];
                       if (!v || !s.band) return null;
-                      const edge = s.band === "max" ? t("history.maximum", { value: format(v.max) }) : v.min != null ? t("history.minimum", { value: format(v.min) }) : null;
-                      return edge && (series.length > 1 ? `${s.label} ${edge}` : edge);
+                      const edges = [
+                        v.max != null ? t("history.maximum", { value: format(v.max) }) : null,
+                        v.min != null ? t("history.minimum", { value: format(v.min) }) : null,
+                      ].filter(Boolean);
+                      return edges.length > 0 && (series.length > 1 ? `${s.label} ${edges.join(" · ")}` : edges.join(" · "));
                     })
                     .filter(Boolean)
                     .join(" · ")}
@@ -542,9 +586,10 @@ export function HistoryChart({
               {tooltipExtra}
               {windowRows.length > 0 && (
                 <div className="chart__tip-foot sp-hist-chart__tip-window" data-window-summary="">
-                  {windowRows.map(({ series: s, avg, peak, low, lowFromAvg, activeAvg }) => {
-                    const parts = [t("history.average", { value: format(avg) })];
-                    if (activeAvg != null) parts.push(t("history.activeAverage", { value: format(activeAvg) }));
+                  {windowRows.map(({ series: s, avg, median, peak, low, lowFromAvg, activeAvg }) => {
+                    const parts = [t("history.average", { value: format(activeAvg ?? avg) })];
+                    if (activeAvg != null && activeAvg !== avg) parts.push(t("history.windowAverage", { value: format(avg) }));
+                    if (median != null) parts.push(t("history.median", { value: format(median) }));
                     parts.push(t("history.peak", { value: format(peak ?? avg) }));
                     if (low != null) parts.push(`${t("history.low", { value: format(low) })}${lowFromAvg ? "*" : ""}`);
                     return (
