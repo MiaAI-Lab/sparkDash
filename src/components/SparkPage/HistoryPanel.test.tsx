@@ -444,6 +444,8 @@ describe("HistoryPanel", () => {
 
   it("charts each LLM endpoint, KV only when reported", async () => {
     const { container } = await mount();
+    // A legacy bucket without a stored median draws the average and labels it "avg".
+    expect(chart(container, "llm-8888-gen").querySelector('[data-readout="genTps"]')!.textContent).toContain("avg");
     expect(chart(container, "llm-8888-gen")).toBeTruthy();
     expect(chart(container, "llm-8888-prefill").textContent).toContain("No data in this range");
     expect(chart(container, "llm-8888-kv")).toBeTruthy();
@@ -462,16 +464,18 @@ describe("HistoryPanel", () => {
     const gpu = plot(container, "gpuUtil");
     expect(gpu.querySelectorAll('polyline[data-series="gpuUtil"]')).toHaveLength(1);
     expect(gpu.querySelector('polyline[data-series="gpuUtil"]')!.getAttribute("points")!.split(" ")).toHaveLength(6);
-    // The line sits at the bucket median; the tooltip foot names both band edges.
+    // The drawn value is named wherever it is read: the readout says "median", and the
+    // tooltip row reads "decode median 30.0".
+    expect(chart(container, "llm-8888-gen").querySelector('[data-readout="genTps"]')!.textContent).toContain("median");
     act(() => gen.focus());
     key(gen, "Home");
     const tooltip = container.querySelector("[data-tooltip]")!;
-    expect(tooltip.textContent).toContain("30.0"); // the first bucket's p50
+    expect(tooltip.textContent).toContain("median 30.0"); // the first bucket's p50
     expect(tooltip.textContent).toContain("max 60.0");
     expect(tooltip.textContent).toContain("min 20.0"); // the bucket's lowest active rate, not the idle zero
     expect(chart(container, "llm-8888-gen").querySelector('[aria-label="window summary"]')!.textContent).toContain("median 37.5"); // p50s 30/35/40/45
     // The headline mean skips the idle samples: 300 tok over 8 active samples across the window.
-    expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("avg 37.5");
+    expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("active avg 37.5");
     expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("window avg 15.0"); // idle-inclusive
   });
 
@@ -549,11 +553,11 @@ describe("HistoryPanel", () => {
     key(gpu, "ArrowLeft");
     expect(tooltips()[0].textContent).toContain("50%");
     // Other charts read out the same timestamp.
-    expect(chart(container, "gpuTemp").querySelector('[data-readout="gpuTemp"]')!.textContent).toBe("54°C");
+    expect(chart(container, "gpuTemp").querySelector('[data-readout="gpuTemp"]')!.textContent).toBe("avg54°C");
 
     key(gpu, "Home");
     expect(tooltips()[0].textContent).toContain("10%");
-    expect(chart(container, "llm-8888-gen").querySelector('[data-readout="genTps"]')!.textContent).toBe("40.0");
+    expect(chart(container, "llm-8888-gen").querySelector('[data-readout="genTps"]')!.textContent).toBe("avg40.0"); // legacy buckets draw the average
     key(gpu, "ArrowRight");
     expect(tooltips()[0].textContent).toContain("20%");
 
@@ -571,13 +575,13 @@ describe("HistoryPanel", () => {
       net.dispatchEvent(new MouseEvent("pointermove", { clientX: 150, bubbles: true }));
     });
     const tip = container.querySelector("[data-tooltip]")!;
-    expect(tip.textContent).toContain("↓ rx2.0 KB/s");
-    expect(tip.textContent).toContain("↑ tx1.0 KB/s");
+    expect(tip.textContent).toContain("↓ rx avg 2.0 KB/s");
+    expect(tip.textContent).toContain("↑ tx avg 1.0 KB/s");
     // One window line per series, each labelled so a multi-series panel stays readable.
     expect(tip.textContent).toContain("window ↓ rx avg 2.0 KB/s · peak 4.0 KB/s · low 2.0 KB/s*");
     expect(tip.textContent).toContain("window ↑ tx avg 1.0 KB/s · peak 1.0 KB/s · low 1.0 KB/s*");
     expect(container.querySelectorAll("[data-crosshair]").length).toBe(chartsWithData(container).length);
-    expect(chart(container, "gpuUtil").querySelector('[data-readout="gpuUtil"]')!.textContent).toBe("20%");
+    expect(chart(container, "gpuUtil").querySelector('[data-readout="gpuUtil"]')!.textContent).toBe("avg20%");
     act(() => {
       net.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
     });
@@ -588,7 +592,7 @@ describe("HistoryPanel", () => {
     fetchHistory.mockResolvedValue(data());
     const { container } = render(<HistoryPanel sparkId="spark-1" temperatureUnit="fahrenheit" />);
     await flush();
-    expect(chart(container, "gpuTemp").querySelector('[data-readout="gpuTemp"]')!.textContent).toBe("131°F");
+    expect(chart(container, "gpuTemp").querySelector('[data-readout="gpuTemp"]')!.textContent).toBe("avg131°F");
   });
 
   it("says when the server has the setting off", async () => {
@@ -675,7 +679,7 @@ describe("HistoryPanel", () => {
     ] }] }));
     const summary = chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!;
     // Idle polls no longer dilute the headline: 120 tok/s over 2 active samples.
-    expect(summary.textContent).toContain("avg 60.0");
+    expect(summary.textContent).toContain("active avg 60.0");
     // The idle-inclusive mean stays available as the disclosed secondary.
     expect(summary.textContent).toContain("window avg 15.0");
   });
@@ -692,7 +696,7 @@ describe("HistoryPanel", () => {
     expect(gen.textContent).not.toContain("window avg");
     // A partially legacy window (one bucket without activeSum) cannot compute one either.
     const prefill = chart(container, "llm-8888-prefill").querySelector('[data-stat="prefillTps"]')!;
-    expect(prefill.textContent).toContain("avg 75.0");
+    expect(prefill.textContent).toContain("avg 75.0"); // no active sums: the headline is the window average
     expect(prefill.textContent).not.toContain("window avg");
   });
 

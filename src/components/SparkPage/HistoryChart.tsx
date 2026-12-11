@@ -340,6 +340,11 @@ export function HistoryChart({
   /** The value the line draws: the bucket median when the server reported one, else the average. */
   const lineValue = (v: HistoryStat): number => (v.p50 != null ? v.p50 : v.avg);
 
+  /** What the drawn line is called, said wherever the value is read: the median when the
+   * bucket carries one, else the average (legacy buckets without a stored median). */
+  const lineTag = (v: HistoryStat): string =>
+    v.p50 != null ? t("history.medianTag") : t("history.avgTag");
+
   const point = (i: number, v: number) => `${xOf(timeline[i]).toFixed(2)},${yOf(v).toFixed(2)}`;
 
   return (
@@ -353,6 +358,7 @@ export function HistoryChart({
             return (
               <span key={s.key} className="sp-hist-chart__readout" data-readout={s.key}>
                 {series.length > 1 && <small>{s.label}</small>}
+                {v && <small data-line-stat="">{lineTag(v)}</small>}
                 <b style={{ color: s.color }}>{v ? format(lineValue(v)) : "—"}</b>
                 {tokens && <small data-tokens="">{tokens}</small>}
               </span>
@@ -364,11 +370,10 @@ export function HistoryChart({
         {windowRows.map(({ series: s, avg, median, peak, low, lowFromAvg, activeAvg }) => (
           <span key={s.key} className="sp-hist-chart__stat" data-stat={s.key}>
             {series.length > 1 && <small>{s.label}</small>}
-            {/* The headline mean skips idle polls when the engine reports active sums, matching
-                the line (which already runs over active samples only). An idle-only window has
-                no active average and legitimately shows the whole-window 0. The idle-inclusive
-                figure stays available as "window avg" whenever it differs. */}
-            <span>{t("history.average", { value: format(activeAvg ?? avg) })}</span>
+            {/* The headline mean names what it is: the active average when active sums drive
+                it (the idle-inclusive mean follows as "window avg" when they differ), and the
+                window average otherwise. */}
+            <span>{activeAvg != null ? t("history.activeAvgTag", { value: format(activeAvg) }) : t("history.average", { value: format(avg) })}</span>
             {activeAvg != null && activeAvg !== avg && <span>{t("history.windowAverage", { value: format(avg) })}</span>}
             {median != null && <span>{t("history.median", { value: format(median) })}</span>}
             <span>{t("history.peak", { value: format(peak ?? avg) })}</span>
@@ -563,7 +568,7 @@ export function HistoryChart({
                   <div key={s.key} className="chart__tip-row">
                     <i style={{ background: s.color }} />
                     {s.label}
-                    <em>{v ? format(lineValue(v)) : "—"}{tokens ? ` · ${tokens}` : ""}</em>
+                    <em>{v ? `${lineTag(v)} ${format(lineValue(v))}` : "—"}{tokens ? ` · ${tokens}` : ""}</em>
                   </div>
                 );
               })}
@@ -587,7 +592,7 @@ export function HistoryChart({
               {windowRows.length > 0 && (
                 <div className="chart__tip-foot sp-hist-chart__tip-window" data-window-summary="">
                   {windowRows.map(({ series: s, avg, median, peak, low, lowFromAvg, activeAvg }) => {
-                    const parts = [t("history.average", { value: format(activeAvg ?? avg) })];
+                    const parts = [activeAvg != null ? t("history.activeAvgTag", { value: format(activeAvg) }) : t("history.average", { value: format(avg) })];
                     if (activeAvg != null && activeAvg !== avg) parts.push(t("history.windowAverage", { value: format(avg) }));
                     if (median != null) parts.push(t("history.median", { value: format(median) }));
                     parts.push(t("history.peak", { value: format(peak ?? avg) }));
