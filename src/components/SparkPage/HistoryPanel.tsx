@@ -199,7 +199,7 @@ function aligned<P extends { t: number }>(
   const at = new Map<number, HistoryStat>();
   for (const p of points) {
     const v = pick(p);
-    if (v) at.set(p.t, map ? { avg: map(v.avg), max: map(v.max), min: v.min != null ? map(v.min) : undefined } : v);
+    if (v) at.set(p.t, map ? { avg: map(v.avg), max: map(v.max), min: v.min != null ? map(v.min) : undefined, p50: v.p50 != null ? map(v.p50) : undefined } : v);
   }
   return timeline.map((t) => at.get(t) ?? null);
 }

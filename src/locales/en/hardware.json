@@ -277,8 +277,6 @@
   "history.cpuUtil": "CPU utilization",
   "history.cpuTemp": "CPU temperature",
   "history.ramUsed": "RAM used",
-  "history.dramTemp": "DRAM temperature",
-  "history.dramRefresh": "refresh ×2 at {{value}}",
   "history.used": "Used",
   "history.network": "Network",
   "history.decode": "Decode",

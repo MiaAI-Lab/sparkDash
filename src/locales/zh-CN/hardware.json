@@ -277,8 +277,6 @@
   "history.cpuUtil": "CPU 利用率",
   "history.cpuTemp": "CPU 温度",
   "history.ramUsed": "已用内存",
-  "history.dramTemp": "内存温度",
-  "history.dramRefresh": "{{value}} 起刷新率加倍",
   "history.used": "已用",
   "history.network": "网络",
   "history.decode": "解码",

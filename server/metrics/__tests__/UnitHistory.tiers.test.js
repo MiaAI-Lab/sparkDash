@@ -776,6 +776,15 @@ test("active throughput counts positive polls across buckets and survives a rest
   assert.deepEqual(old.query("a", "24h", now).llm[0].points[0].genTps, { avg: 16.67, max: 60, min: 30, p50: 56.67 });
 });
 
+test("an all-idle rate bucket serializes without a minimum", (t) => {
+  const tiersFile = path.join(tmpDir(t), "metrics-history.json");
+  const s = store({ tiersFile });
+  rec(s, T0 + 1_000, { [llmKey(8888, "genTps")]: 0 });
+  const saved = JSON.parse(JSON.stringify(s.serializeTiers(T0 + MINUTE)));
+  // No active sample: no minimum, in memory and at rest (never Infinity → null by accident).
+  assert.equal(saved.units.a["5m"].series[llmKey(8888, "genTps")].min[0], null);
+});
+
 test("a legacy rate bucket whose recorded min is an idle zero loads without a minimum", (t) => {
   const tiersFile = path.join(tmpDir(t), "metrics-history.json");
   // Written by an older build: min 0 over a bucket that served (activeCount 1 of 3 samples).

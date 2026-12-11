@@ -108,6 +108,8 @@ function mixedGridData(): MetricsHistoryData {
     points: [0, 3, 6, 9, 12, 15].map((i) => ({
       t: at(i),
       gpuUtil: { avg: 10 + i, max: 20 + i, min: 5 + i },
+      // The temperature carries a median so the °F mapping of p50 is observable.
+      gpuTemp: { avg: 50, max: 55, min: 45, p50: 52 },
     })),
     llm: [
       {
@@ -117,6 +119,8 @@ function mixedGridData(): MetricsHistoryData {
           // Five samples per bucket: two active at 30+i tok/s, three idle.
           genTps: { avg: 12 + 0.4 * i, max: 60 + i, min: 20 + i, p50: 30 + i, activeSum: 60 + 2 * i, activeCount: 2 },
           prefillTps: { avg: 100, max: 900, min: 12 },
+          // The KV ratio carries a median so the ×100 mapping of p50 is observable.
+          kvUsage: { avg: 0.25, max: 0.5, min: 0.1, p50: 0.4 },
         })),
       },
     ],
@@ -215,6 +219,16 @@ describe("HistoryChart helpers", () => {
       median: null,
     });
     expect(windowStats([null]).avg).toBeNull();
+  });
+
+  it("keeps the window median when idle buckets sit between active ones", () => {
+    // All-idle rate buckets have no active median by design; they are excluded from
+    // the population, not counted as missing.
+    expect(windowStats([
+      { avg: 30, max: 60, min: 24, p50: 28, activeSum: 120, activeCount: 2 },
+      { avg: 0, max: 0, activeSum: 0, activeCount: 0 },
+      { avg: 60, max: 80, min: 30, p50: 44, activeSum: 200, activeCount: 3 },
+    ])).toEqual({ avg: 30, peak: 80, low: 24, lowFromAvg: false, median: 36 });
   });
 
   it("reports the window median only when every sampled bucket carries one", () => {
@@ -477,6 +491,40 @@ describe("HistoryPanel", () => {
     // The headline mean skips the idle samples: 300 tok over 8 active samples across the window.
     expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("active avg 37.5");
     expect(chart(container, "llm-8888-gen").querySelector('[data-stat="genTps"]')!.textContent).toContain("window avg 15.0"); // idle-inclusive
+    // mapped series keep their median: KV ×100 maps p50 0.4 → 40 %, not the 25 % average.
+    const kvReadout = chart(container, "llm-8888-kv").querySelector('[data-readout="kvUsage"]')!;
+    expect(kvReadout.textContent).toContain("median");
+    expect(kvReadout.textContent).toContain("40%");
+  });
+
+  it("maps the median through the chart's unit conversion, not just the average", async () => {
+    fetchHistory.mockResolvedValue(mixedGridData());
+    const { container } = render(<HistoryPanel sparkId="spark-1" kind="spark" temperatureUnit="fahrenheit" />);
+    await flush();
+    // gpuTemp p50 52 °C → 125.6 °F: the line is the mapped median, not the 50 °C average (122 °F).
+    const gpuTemp = chart(container, "gpuTemp").querySelector('[data-readout="gpuTemp"]')!;
+    expect(gpuTemp.textContent).toContain("median");
+    expect(gpuTemp.textContent).toContain("126°F");
+  });
+
+  it("draws a lone bucket's tick at the median, agreeing with the readout", async () => {
+    const single: MetricsHistoryData = {
+      enabled: true,
+      range: "24h",
+      stepMs: 180_000,
+      llmStepMs: 300_000,
+      from: T0,
+      to: T0 + 15 * 60_000,
+      points: [{ t: T0, gpuUtil: { avg: 10, max: 20, min: 5 } }],
+      llm: [{ port: 8888, points: [{ t: T0, genTps: { avg: 10, max: 60, min: 10, p50: 30 } }] }],
+    };
+    const { container } = await mount(single);
+    const tick = plot(container, "llm-8888-gen").querySelector('line[data-series="genTps"]')!;
+    // The tick sits at the median (30), not the average (10), on the domain the chart draws.
+    const domain = yDomain([{ key: "genTps", label: "g", color: "x", band: true, values: [{ avg: 10, max: 60, min: 10, p50: 30 }] }], 0)!;
+    const yOf = (v: number) => 90 - 3 - ((v - domain.lo) / (domain.hi - domain.lo)) * (90 - 6); // VIEW_H, PAD_Y
+    expect(tick.getAttribute("y1")).toBe(tick.getAttribute("y2"));
+    expect(Number(tick.getAttribute("y1"))).toBeCloseTo(yOf(30), 6);
   });
 
   it("shows used over pool tokens on the KV chart when the ratio is a pool share", async () => {

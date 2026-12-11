@@ -356,7 +356,7 @@ export class BucketRing {
         if (extra && t === openT) s = mergeStat(s ?? undefined, extra);
         out.avg.push(s ? round(s.sum / s.n) : null);
         out.max.push(s ? round(s.max) : null);
-        out.min.push(s ? round(s.min) : null);
+        out.min.push(s && Number.isFinite(s.min) ? round(s.min) : null);
         out.n.push(s ? Math.min(MAX_COUNT, s.n) : 0);
         if (out.activeCount) out.activeCount.push(s?.activeCount ?? null);
         p50s.push(s?.p50 != null && s.p50w > 0 ? round(s.p50) : null);

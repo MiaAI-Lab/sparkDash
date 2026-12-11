@@ -66,7 +66,10 @@ export function windowStats(values: ReadonlyArray<HistoryStat | null>): WindowSt
       anyLow = true;
     }
     if (typeof st.p50 === "number" && Number.isFinite(st.p50)) medians.push(st.p50);
-    else missingMedian += 1;
+    else if (st.activeCount === 0) {
+      // An all-idle rate bucket has no active median by design — it is excluded
+      // from the window's median population, not counted as missing.
+    } else missingMedian += 1;
   }
   if (n === 0) return { avg: null, peak: null, low: null, lowFromAvg: false, median: null };
   return {
@@ -74,7 +77,7 @@ export function windowStats(values: ReadonlyArray<HistoryStat | null>): WindowSt
     peak,
     low: anyLow ? low : 0,
     lowFromAvg: missingMin > 0,
-    median: missingMedian === 0 ? medianOf(medians) : null,
+    median: missingMedian === 0 && medians.length > 0 ? medianOf(medians) : null,
   };
 }
 
@@ -468,9 +471,10 @@ export function HistoryChart({
                       })
                     : null;
                   if (run.length === 1) {
-                    // A lone bucket: a short tick, so it is visible at all.
+                    // A lone bucket: a short tick, so it is visible at all. It draws the
+                    // same value as the line would — the median when the bucket carries one.
                     const x = xOf(timeline[run[0]]);
-                    const y = yOf(s.values[run[0]]!.avg);
+                    const y = yOf(lineValue(s.values[run[0]]!));
                     return (
                       <line
                         key={`${s.key}-${r}`}
