@@ -809,7 +809,9 @@ export class SparkMonitor {
         storage: this._metrics.storage,
         network: this._metrics.network,
         roce: this._metrics.roce ?? null,
-        unifiedMemory: this._metrics.unifiedMemory,
+        unifiedMemory: this._metrics.unifiedMemory
+          ? { ...this._metrics.unifiedMemory, memoryModel: this._memoryModel() }
+          : this._metrics.unifiedMemory,
         llm: this._metrics.llm,
         runtimes: this._metrics.runtimes,
         unavailable: this._metrics.unavailable,
@@ -820,6 +822,25 @@ export class SparkMonitor {
         attic: atticOn ? this._metrics.attic : null,
       },
     };
+  }
+
+  /**
+   * Whether this unit's memory is one pool shared by CPU and GPU. Sparks and Macs
+   * always are. A Linux host is discrete unless its only GPU is an AMD APU, whose
+   * small "VRAM" figure is a BIOS carve-out from the same system pool.
+   */
+  _memoryModel() {
+    const kind = this.spark.kind || "spark";
+    const platform = this.spark.platform || "linux";
+    if (kind !== "host" || platform === "darwin") return "unified";
+    const gpu = this._metrics.gpu;
+    const vendors = Array.isArray(gpu?.vendors) ? gpu.vendors : [];
+    const vramTotal = Number(gpu?.vram?.total) || 0;
+    const ramTotal = Number(this._metrics.ram?.total ?? this._metrics.unifiedMemory?.total) || 0;
+    if (vendors.length === 1 && vendors[0] === "amd" && vramTotal > 0 && ramTotal > 0 && vramTotal <= ramTotal * 0.25) {
+      return "unified";
+    }
+    return "discrete";
   }
 
   // ─── Uptime helper ─────────────────────────────────────────
