@@ -159,6 +159,18 @@
     "settings": "打开设置",
     "harness": "设置 Harness 会话"
   },
+  "update": {
+    "available": "有可用更新",
+    "badge": "有可用更新：v{{version}}",
+    "close": "关闭",
+    "summary": "sparkDash {{latest}} 已发布。此服务器正在运行 {{current}}。",
+    "notesFallback": "更新说明见更新日志。",
+    "commandIntro": "在主机上，进入 sparkDash 检出目录后运行：",
+    "keepsData": "设置和历史保存在主机上，不会丢失。sparkDash 不会自行更新。",
+    "fullChangelog": "完整更新日志",
+    "notNow": "稍后再说",
+    "unknown": "未知"
+  },
   "app": {
     "settingsError": "无法加载设置：{{detail}}。请重新加载以重试。",
     "refreshError": "无法刷新 Spark：{{detail}}。仍显示先前的数据。",
