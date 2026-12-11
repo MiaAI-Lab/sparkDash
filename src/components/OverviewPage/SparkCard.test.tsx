@@ -70,6 +70,49 @@ describe("SparkCard", () => {
     );
   });
 
+  it("shows a card's VRAM total when its usage is unmeasured, instead of dropping the number", () => {
+    const spark = makeSpark("arc");
+    spark.metrics.gpu = {
+      ...spark.metrics.gpu!,
+      gpus: [
+        {
+          index: 0,
+          physicalIndex: 0,
+          name: "NVIDIA RTX A2000",
+          uuid: "GPU-0",
+          temperature: 34,
+          usage: 5,
+          power: { draw: 20, limit: 70 },
+          vram: { used: 4, total: 6138, percentage: 0, available: 6134 },
+        },
+        {
+          index: 1,
+          physicalIndex: 1,
+          name: "NVIDIA RTX A2000",
+          uuid: "GPU-1",
+          temperature: 30,
+          usage: 0,
+          power: { draw: 18, limit: 70 },
+          vram: { used: 4, total: 6138, percentage: 0, available: 6134 },
+        },
+        {
+          index: 2000,
+          physicalIndex: 2,
+          name: "Intel Arc A310",
+          uuid: null,
+          temperature: 36,
+          usage: 0,
+          power: { draw: 14.7, limit: null },
+          vram: { used: 0, total: 4096, percentage: 0, available: 4096 },
+          metricAvailability: { vramUsed: false, vramTotal: true },
+        },
+      ],
+    } as never;
+    const { container } = render(<SparkCard spark={spark} temperatureUnit="celsius" />);
+    const bars = [...container.querySelectorAll(".ov-lbl")].map((row) => row.textContent);
+    expect(bars).toContain("GPU 2 VRAM— / 4 GB");
+  });
+
   it("renders unknown slot occupancy without presenting it as zero", () => {
     const spark = makeSpark("fixture");
     Object.assign(spark.metrics.llm[0], {

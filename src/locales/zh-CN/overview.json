@@ -381,5 +381,32 @@
     "cancel": "取消",
     "failedRetry": "重启失败 — 重试",
     "sparkDash": "重启 sparkDash"
+  },
+  "nas": {
+    "arrayHealthy": "阵列正常",
+    "arrayDegraded": "阵列降级",
+    "arrayRebuilding": "重建中 {{percent}}%",
+    "arrayResyncing": "同步中 {{percent}}%",
+    "arrayScrubbing": "校验中 {{percent}}%",
+    "arrayReshaping": "重构中 {{percent}}%",
+    "arraySyncing": "同步中 {{percent}}%",
+    "arrayRebuildingState": "重建中 · {{state}}",
+    "arrayResyncingState": "同步中 · {{state}}",
+    "arrayScrubbingState": "校验中 · {{state}}",
+    "arrayReshapingState": "重构中 · {{state}}",
+    "arraySyncingState": "同步中 · {{state}}",
+    "syncPending": "等待中",
+    "syncUnknown": "未知",
+    "drivesSummary": "{{count}} 块硬盘 · 最高 {{temp}}",
+    "drivesCountOnly": "{{count}} 块硬盘",
+    "upsOnMainsCharge": "市电 · {{charge}}%",
+    "upsOnMains": "市电供电",
+    "upsOnBatteryCharge": "电池供电 · {{charge}}%",
+    "upsOnBattery": "电池供电",
+    "upsLowBatteryCharge": "电池电量低 · {{charge}}%",
+    "upsLowBattery": "电池电量低",
+    "upsOffline": "UPS 输出关闭",
+    "upsBypass": "旁路供电 — 无电池保护",
+    "upsUnknown": "未知"
   }
 }

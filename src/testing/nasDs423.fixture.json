@@ -1,0 +1,910 @@
+{
+  "platform": {
+    "vendor": "synology",
+    "model": "DS423+",
+    "os": "DSM 7.4.1-90080 Update 2"
+  },
+  "drives": [
+    {
+      "device": "sata2",
+      "slot": "Drive 1",
+      "kind": "hdd",
+      "model": "ST4000VN006-3CW104",
+      "vendor": "Seagate",
+      "serial": "HDD2SERIAL02",
+      "firmware": "SC60",
+      "capacityBytes": 4000787030016,
+      "temperatureC": 29,
+      "temperatureSource": "dsm",
+      "health": "ok",
+      "healthSource": "dsm",
+      "healthReasons": [],
+      "remainingLifePct": null,
+      "smart": {
+        "powerOnHours": 11983,
+        "powerCycles": 21,
+        "reallocatedSectors": 0,
+        "pendingSectors": 0,
+        "offlineUncorrectable": 0,
+        "reportedUncorrectable": 0,
+        "crcErrors": 0,
+        "commandTimeouts": null,
+        "mediaErrors": null,
+        "percentageUsed": null
+      },
+      "attributes": [
+        {
+          "id": 1,
+          "name": "Raw_Read_Error_Rate",
+          "value": 72,
+          "worst": 64,
+          "threshold": 6,
+          "raw": "14696570"
+        },
+        {
+          "id": 3,
+          "name": "Spin_Up_Time",
+          "value": 95,
+          "worst": 95,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 4,
+          "name": "Start_Stop_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "23"
+        },
+        {
+          "id": 5,
+          "name": "Reallocated_Sector_Ct",
+          "value": 100,
+          "worst": 100,
+          "threshold": 10,
+          "raw": "0"
+        },
+        {
+          "id": 7,
+          "name": "Seek_Error_Rate",
+          "value": 84,
+          "worst": 60,
+          "threshold": 45,
+          "raw": "268809173"
+        },
+        {
+          "id": 9,
+          "name": "Power_On_Hours",
+          "value": 87,
+          "worst": 87,
+          "threshold": 0,
+          "raw": "11983"
+        },
+        {
+          "id": 10,
+          "name": "Spin_Retry_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 97,
+          "raw": "0"
+        },
+        {
+          "id": 12,
+          "name": "Power_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "21"
+        },
+        {
+          "id": 183,
+          "name": "Runtime_Bad_Block",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 184,
+          "name": "End-to-End_Error",
+          "value": 100,
+          "worst": 100,
+          "threshold": 99,
+          "raw": "0"
+        },
+        {
+          "id": 187,
+          "name": "Reported_Uncorrect",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 188,
+          "name": "Command_Timeout",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 189,
+          "name": "High_Fly_Writes",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 190,
+          "name": "Airflow_Temperature_Cel",
+          "value": 71,
+          "worst": 64,
+          "threshold": 40,
+          "raw": "29"
+        },
+        {
+          "id": 191,
+          "name": "G-Sense_Error_Rate",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 192,
+          "name": "Power-Off_Retract_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "393"
+        },
+        {
+          "id": 193,
+          "name": "Load_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "513"
+        },
+        {
+          "id": 194,
+          "name": "Temperature_Celsius",
+          "value": 29,
+          "worst": 40,
+          "threshold": 0,
+          "raw": "29"
+        },
+        {
+          "id": 195,
+          "name": "Hardware_ECC_Recovered",
+          "value": 72,
+          "worst": 64,
+          "threshold": 0,
+          "raw": "14696570"
+        },
+        {
+          "id": 197,
+          "name": "Current_Pending_Sector",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 198,
+          "name": "Offline_Uncorrectable",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 199,
+          "name": "UDMA_CRC_Error_Count",
+          "value": 200,
+          "worst": 200,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 240,
+          "name": "Head_Flying_Hours",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "11916h+56m+23.339s"
+        },
+        {
+          "id": 241,
+          "name": "Total_LBAs_Written",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "56305961228"
+        },
+        {
+          "id": 242,
+          "name": "Total_LBAs_Read",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "314017265820"
+        }
+      ],
+      "arrays": [
+        "md2",
+        "md1",
+        "md0"
+      ]
+    },
+    {
+      "device": "sata3",
+      "slot": "Drive 2",
+      "kind": "hdd",
+      "model": "ST4000VN006-3CW104",
+      "vendor": "Seagate",
+      "serial": "HDD3SERIAL03",
+      "firmware": "SC60",
+      "capacityBytes": 4000787030016,
+      "temperatureC": 30,
+      "temperatureSource": "dsm",
+      "health": "ok",
+      "healthSource": "dsm",
+      "healthReasons": [],
+      "remainingLifePct": null,
+      "smart": {
+        "powerOnHours": 12060,
+        "powerCycles": 26,
+        "reallocatedSectors": 0,
+        "pendingSectors": 0,
+        "offlineUncorrectable": 0,
+        "reportedUncorrectable": 0,
+        "crcErrors": 0,
+        "commandTimeouts": null,
+        "mediaErrors": null,
+        "percentageUsed": null
+      },
+      "attributes": [
+        {
+          "id": 1,
+          "name": "Raw_Read_Error_Rate",
+          "value": 80,
+          "worst": 64,
+          "threshold": 6,
+          "raw": "102333481"
+        },
+        {
+          "id": 3,
+          "name": "Spin_Up_Time",
+          "value": 95,
+          "worst": 95,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 4,
+          "name": "Start_Stop_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "28"
+        },
+        {
+          "id": 5,
+          "name": "Reallocated_Sector_Ct",
+          "value": 100,
+          "worst": 100,
+          "threshold": 10,
+          "raw": "0"
+        },
+        {
+          "id": 7,
+          "name": "Seek_Error_Rate",
+          "value": 85,
+          "worst": 60,
+          "threshold": 45,
+          "raw": "293416356"
+        },
+        {
+          "id": 9,
+          "name": "Power_On_Hours",
+          "value": 87,
+          "worst": 87,
+          "threshold": 0,
+          "raw": "12060"
+        },
+        {
+          "id": 10,
+          "name": "Spin_Retry_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 97,
+          "raw": "0"
+        },
+        {
+          "id": 12,
+          "name": "Power_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "26"
+        },
+        {
+          "id": 183,
+          "name": "Runtime_Bad_Block",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 184,
+          "name": "End-to-End_Error",
+          "value": 100,
+          "worst": 100,
+          "threshold": 99,
+          "raw": "0"
+        },
+        {
+          "id": 187,
+          "name": "Reported_Uncorrect",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 188,
+          "name": "Command_Timeout",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 189,
+          "name": "High_Fly_Writes",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 190,
+          "name": "Airflow_Temperature_Cel",
+          "value": 70,
+          "worst": 63,
+          "threshold": 40,
+          "raw": "30"
+        },
+        {
+          "id": 191,
+          "name": "G-Sense_Error_Rate",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 192,
+          "name": "Power-Off_Retract_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "416"
+        },
+        {
+          "id": 193,
+          "name": "Load_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "523"
+        },
+        {
+          "id": 194,
+          "name": "Temperature_Celsius",
+          "value": 30,
+          "worst": 40,
+          "threshold": 0,
+          "raw": "30"
+        },
+        {
+          "id": 195,
+          "name": "Hardware_ECC_Recovered",
+          "value": 80,
+          "worst": 64,
+          "threshold": 0,
+          "raw": "102333481"
+        },
+        {
+          "id": 197,
+          "name": "Current_Pending_Sector",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 198,
+          "name": "Offline_Uncorrectable",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 199,
+          "name": "UDMA_CRC_Error_Count",
+          "value": 200,
+          "worst": 200,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 240,
+          "name": "Head_Flying_Hours",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "11987h+21m+54.390s"
+        },
+        {
+          "id": 241,
+          "name": "Total_LBAs_Written",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "59593858414"
+        },
+        {
+          "id": 242,
+          "name": "Total_LBAs_Read",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "335185376212"
+        }
+      ],
+      "arrays": [
+        "md2",
+        "md1",
+        "md0"
+      ]
+    },
+    {
+      "device": "sata1",
+      "slot": "Drive 3",
+      "kind": "hdd",
+      "model": "ST4000VN006-3CW104",
+      "vendor": "Seagate",
+      "serial": "HDD1SERIAL01",
+      "firmware": "SC60",
+      "capacityBytes": 4000787030016,
+      "temperatureC": 31,
+      "temperatureSource": "dsm",
+      "health": "ok",
+      "healthSource": "dsm",
+      "healthReasons": [],
+      "remainingLifePct": null,
+      "smart": {
+        "powerOnHours": 12060,
+        "powerCycles": 25,
+        "reallocatedSectors": 0,
+        "pendingSectors": 0,
+        "offlineUncorrectable": 0,
+        "reportedUncorrectable": 0,
+        "crcErrors": 0,
+        "commandTimeouts": null,
+        "mediaErrors": null,
+        "percentageUsed": null
+      },
+      "attributes": [
+        {
+          "id": 1,
+          "name": "Raw_Read_Error_Rate",
+          "value": 71,
+          "worst": 64,
+          "threshold": 6,
+          "raw": "11653730"
+        },
+        {
+          "id": 3,
+          "name": "Spin_Up_Time",
+          "value": 95,
+          "worst": 95,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 4,
+          "name": "Start_Stop_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "27"
+        },
+        {
+          "id": 5,
+          "name": "Reallocated_Sector_Ct",
+          "value": 100,
+          "worst": 100,
+          "threshold": 10,
+          "raw": "0"
+        },
+        {
+          "id": 7,
+          "name": "Seek_Error_Rate",
+          "value": 85,
+          "worst": 60,
+          "threshold": 45,
+          "raw": "297135226"
+        },
+        {
+          "id": 9,
+          "name": "Power_On_Hours",
+          "value": 87,
+          "worst": 87,
+          "threshold": 0,
+          "raw": "12060"
+        },
+        {
+          "id": 10,
+          "name": "Spin_Retry_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 97,
+          "raw": "0"
+        },
+        {
+          "id": 12,
+          "name": "Power_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 20,
+          "raw": "25"
+        },
+        {
+          "id": 183,
+          "name": "Runtime_Bad_Block",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 184,
+          "name": "End-to-End_Error",
+          "value": 100,
+          "worst": 100,
+          "threshold": 99,
+          "raw": "0"
+        },
+        {
+          "id": 187,
+          "name": "Reported_Uncorrect",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 188,
+          "name": "Command_Timeout",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 189,
+          "name": "High_Fly_Writes",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 190,
+          "name": "Airflow_Temperature_Cel",
+          "value": 69,
+          "worst": 62,
+          "threshold": 40,
+          "raw": "31"
+        },
+        {
+          "id": 191,
+          "name": "G-Sense_Error_Rate",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 192,
+          "name": "Power-Off_Retract_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "428"
+        },
+        {
+          "id": 193,
+          "name": "Load_Cycle_Count",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "521"
+        },
+        {
+          "id": 194,
+          "name": "Temperature_Celsius",
+          "value": 31,
+          "worst": 40,
+          "threshold": 0,
+          "raw": "31"
+        },
+        {
+          "id": 195,
+          "name": "Hardware_ECC_Recovered",
+          "value": 71,
+          "worst": 64,
+          "threshold": 0,
+          "raw": "11653730"
+        },
+        {
+          "id": 197,
+          "name": "Current_Pending_Sector",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 198,
+          "name": "Offline_Uncorrectable",
+          "value": 100,
+          "worst": 100,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 199,
+          "name": "UDMA_CRC_Error_Count",
+          "value": 200,
+          "worst": 200,
+          "threshold": 0,
+          "raw": "0"
+        },
+        {
+          "id": 240,
+          "name": "Head_Flying_Hours",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "11983h+39m+03.378s"
+        },
+        {
+          "id": 241,
+          "name": "Total_LBAs_Written",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "59623321566"
+        },
+        {
+          "id": 242,
+          "name": "Total_LBAs_Read",
+          "value": 100,
+          "worst": 253,
+          "threshold": 0,
+          "raw": "300155391785"
+        }
+      ],
+      "arrays": [
+        "md2",
+        "md1",
+        "md0"
+      ]
+    },
+    {
+      "device": "nvme0n1",
+      "slot": "M.2 Drive 1",
+      "kind": "nvme",
+      "model": "GeIL P3L 512GB",
+      "vendor": null,
+      "serial": "NVME0SERIAL01",
+      "firmware": "VC400622",
+      "capacityBytes": 512110190592,
+      "temperatureC": 50,
+      "temperatureSource": "dsm",
+      "health": "ok",
+      "healthSource": "dsm",
+      "healthReasons": [],
+      "remainingLifePct": 97,
+      "smart": null,
+      "attributes": null,
+      "arrays": [
+        "md3"
+      ]
+    },
+    {
+      "device": "nvme1n1",
+      "slot": "M.2 Drive 2",
+      "kind": "nvme",
+      "model": "GeIL P3L 512GB",
+      "vendor": null,
+      "serial": "NVME1SERIAL02",
+      "firmware": "VC400622",
+      "capacityBytes": 512110190592,
+      "temperatureC": 50,
+      "temperatureSource": "dsm",
+      "health": "ok",
+      "healthSource": "dsm",
+      "healthReasons": [],
+      "remainingLifePct": 97,
+      "smart": null,
+      "attributes": null,
+      "arrays": [
+        "md3"
+      ]
+    }
+  ],
+  "arrays": [
+    {
+      "name": "md2",
+      "level": "raid5",
+      "role": "data",
+      "state": "clean",
+      "sizeBytes": 7979610537984,
+      "slotsTotal": 3,
+      "slotsUp": 3,
+      "slotMap": "UUU",
+      "degraded": false,
+      "members": [
+        {
+          "device": "sata3",
+          "partition": "sata3p3",
+          "slot": 0,
+          "state": "active"
+        },
+        {
+          "device": "sata2",
+          "partition": "sata2p3",
+          "slot": 2,
+          "state": "active"
+        },
+        {
+          "device": "sata1",
+          "partition": "sata1p3",
+          "slot": 1,
+          "state": "active"
+        }
+      ],
+      "sync": null
+    },
+    {
+      "name": "md3",
+      "level": "raid0",
+      "role": "cache",
+      "state": "clean",
+      "sizeBytes": 1024207618048,
+      "slotsTotal": 2,
+      "slotsUp": 2,
+      "slotMap": "UU",
+      "degraded": false,
+      "members": [
+        {
+          "device": "nvme0n1",
+          "partition": "nvme0n1p1",
+          "slot": 0,
+          "state": "active"
+        },
+        {
+          "device": "nvme1n1",
+          "partition": "nvme1n1p1",
+          "slot": 1,
+          "state": "active"
+        }
+      ],
+      "sync": null
+    },
+    {
+      "name": "md1",
+      "level": "raid1",
+      "role": "swap",
+      "state": "clean",
+      "sizeBytes": 2147418112,
+      "slotsTotal": 4,
+      "slotsUp": 3,
+      "slotMap": "UUU_",
+      "degraded": false,
+      "members": [
+        {
+          "device": "sata3",
+          "partition": "sata3p2",
+          "slot": 0,
+          "state": "active"
+        },
+        {
+          "device": "sata2",
+          "partition": "sata2p2",
+          "slot": 2,
+          "state": "active"
+        },
+        {
+          "device": "sata1",
+          "partition": "sata1p2",
+          "slot": 1,
+          "state": "active"
+        }
+      ],
+      "sync": null
+    },
+    {
+      "name": "md0",
+      "level": "raid1",
+      "role": "system",
+      "state": "clean",
+      "sizeBytes": 8589869056,
+      "slotsTotal": 4,
+      "slotsUp": 3,
+      "slotMap": "UUU_",
+      "degraded": false,
+      "members": [
+        {
+          "device": "sata3",
+          "partition": "sata3p1",
+          "slot": 0,
+          "state": "active"
+        },
+        {
+          "device": "sata2",
+          "partition": "sata2p1",
+          "slot": 2,
+          "state": "active"
+        },
+        {
+          "device": "sata1",
+          "partition": "sata1p1",
+          "slot": 1,
+          "state": "active"
+        }
+      ],
+      "sync": null
+    }
+  ],
+  "volumes": [
+    {
+      "device": "/dev/mapper/cachedev_0",
+      "path": "/volume1",
+      "status": "normal",
+      "building": false,
+      "ssdCache": true
+    }
+  ],
+  "ups": {
+    "name": "ups",
+    "model": "American Power Conversion Back-UPS ES 600M1",
+    "status": "OL",
+    "onBattery": false,
+    "offline": false,
+    "bypass": false,
+    "lowBattery": false,
+    "replaceBattery": false,
+    "overload": false,
+    "chargePct": 100,
+    "runtimeSeconds": 5224,
+    "loadPct": 8,
+    "nominalW": 330,
+    "powerW": 26,
+    "powerSource": "estimated",
+    "inputVoltage": 121,
+    "batteryVoltage": 13.6,
+    "lastTest": "No test initiated"
+  },
+  "sampledAt": 1796000000000
+}

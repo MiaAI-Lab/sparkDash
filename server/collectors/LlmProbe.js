@@ -27,6 +27,14 @@ const REDETECT_INTERVAL_MS = 60_000;
 const IGNIS_MAX_SAMPLE_GAP_SEC = 30;
 /** How long a vLLM `/version` answer is reused before it is asked for again. */
 const ENGINE_VERSION_TTL_MS = 10 * 60_000;
+/**
+ * How long a completed-request llama.cpp/halogen rate stays published after the engine goes
+ * idle. Those engines advance their token counters only when a request finishes, so the
+ * instantaneous delta is zero for every poll in between; publishing that zero made the decode
+ * tile flicker to 0 under constant load. The last measured rate is held while the engine
+ * reports work in flight and decays to 0 after this many idle seconds.
+ */
+const LLAMA_CPP_RATE_HOLD_SEC = 15;
 
 // ─── Stream-sample (engines without gauges, e.g. Pico) ────
 // An engine that publishes no counters offers no honest live rate. When the
@@ -228,6 +236,16 @@ export class LlmProbe {
     this.slotState = new Map();
     this._mlxServeLive = null;
     this.lastTokenCounts = { input: 0, output: 0 };
+    /** Previous llama.cpp `/metrics` process-time counters, used for exact tok/s. */
+    this._llamaCppSeconds = null;
+    /** Last measured llama.cpp/halogen decode rate, republished while work is in flight. */
+    this._llamaCppLastGenTps = 0;
+    /** Last measured llama.cpp/halogen prefill rate, republished while work is in flight. */
+    this._llamaCppLastPrefillTps = 0;
+    /** Last cached/uncached prefill split, republished while work is in flight. */
+    this._llamaCppLastSplit = { cached: 0, uncached: 0 };
+    /** Seconds since the last poll that measured a positive token delta. */
+    this._llamaCppRateAgeSec = Number.POSITIVE_INFINITY;
     /** True once a real sample has seeded `lastTokenCounts`; a delta before that is a lifetime total. */
     this._tokenCountsSeeded = false;
     /** TensorFold: first /health sample with counters seeds the baseline (lifetime total is not a rate). */
@@ -754,6 +772,11 @@ export class LlmProbe {
     this.slotState.clear();
     this._mlxServeLive = null;
     this.lastTokenCounts = { input: 0, output: 0 };
+    this._llamaCppSeconds = null;
+    this._llamaCppLastGenTps = 0;
+    this._llamaCppLastPrefillTps = 0;
+    this._llamaCppLastSplit = { cached: 0, uncached: 0 };
+    this._llamaCppRateAgeSec = Number.POSITIVE_INFINITY;
     // The counters restart from zero, so the next poll may only seed them. The
     // per-backend `dtSec < 10` guards cover the poll whose clock is still zero;
     // `_tokenCountsSeeded` covers the poll after a failed read, which advances the
@@ -4502,6 +4525,157 @@ export class LlmProbe {
   }
 
   // ─── llama.cpp native path ────────────────────────────────
+  /**
+   * Apply llama.cpp / halogen Prometheus counters when a native `/slots` payload
+   * carries no per-slot counters (halogen-flash-server only returns id/n_ctx).
+   *
+   * `llamacpp:prompt_tokens_total` counts computed (uncached) prompt tokens;
+   * `halogen:prompt_tokens_cached_total` is the cache-served share. The token
+   * ledger therefore wants their sum, while prefill tok/s follows the computed
+   * share and the cached share gets its own split rate.
+   *
+   * @param {string} txt
+   * @param {number} dtSec
+   * @returns {boolean} whether token counters were present
+   */
+  _applyLlamaCppMetrics(txt, dtSec) {
+    const predicted = this._getPromMetric(txt, "llamacpp:tokens_predicted_total");
+    const computedPrompt = this._getPromMetric(txt, "llamacpp:prompt_tokens_total");
+    const promptSeconds = this._getPromMetric(txt, "llamacpp:prompt_seconds_total");
+    const predictedSeconds = this._getPromMetric(txt, "llamacpp:tokens_predicted_seconds_total");
+    const cachedPrompt = this._getPromMetric(txt, "halogen:prompt_tokens_cached_total");
+    const processing = this._getPromMetric(txt, "llamacpp:requests_processing");
+    const deferred = this._getPromMetric(txt, "llamacpp:requests_deferred");
+    const kvUsage = this._getPromMetric(txt, "llamacpp:kv_cache_usage_ratio");
+    const kvUsed = this._getPromMetric(txt, "llamacpp:kv_cache_tokens");
+    const kvPool = this._getPromMetric(txt, "halogen:kv_pool_positions");
+
+    if (predicted == null && computedPrompt == null) return false;
+
+    const seeded = this._seedTokenCounts();
+    const dtValid = dtSec > 0 && dtSec < 10;
+    const prevSeconds = this._llamaCppSeconds;
+    let deltaOut = null;
+    let deltaIn = null;
+    let genInstant = null;
+    let prefillInstant = null;
+
+    if (seeded && dtValid) {
+      if (predicted != null) {
+        deltaOut = Math.max(0, predicted - this.lastTokenCounts.output);
+        // llama.cpp/halogen update the token counters only when a request
+        // completes, so dividing by the poll interval turns a long generation
+        // into a spike. The cumulative process-time counters give the actual
+        // request rate; fall back to the poll interval when they are absent.
+        const dSec =
+          predictedSeconds != null && prevSeconds?.predicted != null
+            ? predictedSeconds - prevSeconds.predicted
+            : null;
+        const basis = dSec != null && dSec > 0 ? dSec : dtSec;
+        genInstant = Math.max(0, Math.round((deltaOut / basis) * 100) / 100);
+      }
+      if (computedPrompt != null) {
+        deltaIn = Math.max(0, computedPrompt - this.lastTokenCounts.input);
+        const dSec =
+          promptSeconds != null && prevSeconds?.prompt != null
+            ? promptSeconds - prevSeconds.prompt
+            : null;
+        const basis = dSec != null && dSec > 0 ? dSec : dtSec;
+        prefillInstant = Math.max(0, Math.round((deltaIn / basis) * 100) / 100);
+      }
+    }
+    this._llamaCppSeconds = { prompt: promptSeconds, predicted: predictedSeconds };
+
+    // Counters that only move on completion leave most polls with Δ=0. Hold the
+    // last measured rate while the engine has work in flight, and for a short
+    // grace after it goes idle, so steady load does not flicker to 0.
+    const inFlight = processing != null && processing > 0;
+    const stepSec = Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0;
+    if ((genInstant ?? 0) > 0 || (prefillInstant ?? 0) > 0) {
+      this._llamaCppRateAgeSec = 0;
+    } else {
+      this._llamaCppRateAgeSec = Math.min(this._llamaCppRateAgeSec + stepSec, 24 * 3600);
+    }
+    if ((genInstant ?? 0) > 0) this._llamaCppLastGenTps = genInstant;
+    if ((prefillInstant ?? 0) > 0) this._llamaCppLastPrefillTps = prefillInstant;
+    const holdRates = inFlight || this._llamaCppRateAgeSec <= LLAMA_CPP_RATE_HOLD_SEC;
+    if (holdRates) {
+      this.generationTps = this._llamaCppLastGenTps;
+      this.prefillTps = this._llamaCppLastPrefillTps;
+    } else {
+      this.generationTps = 0;
+      this.prefillTps = 0;
+      this._llamaCppLastGenTps = 0;
+      this._llamaCppLastPrefillTps = 0;
+      this._llamaCppLastSplit = { cached: 0, uncached: 0 };
+    }
+
+    if (predicted != null) {
+      this.lastTokenCounts.output = predicted;
+      this.totalOutputTokens = predicted;
+    }
+    if (computedPrompt != null) {
+      this.lastTokenCounts.input = computedPrompt;
+      this.totalPromptTokens =
+        cachedPrompt != null ? computedPrompt + cachedPrompt : computedPrompt;
+    }
+    if (cachedPrompt != null) this.totalCachedTokens = cachedPrompt;
+
+    if (processing != null) {
+      this.requestsRunning = processing;
+      this.slotsActive = Math.max(0, Math.round(processing));
+    }
+    if (deferred != null) this.requestsWaiting = deferred;
+    this.decodeActive = processing != null && processing > 0;
+
+    // Cached vs computed prefill: the split helper also sets the prefix-cache
+    // hit rate from the lifetime counters.
+    if (cachedPrompt != null && computedPrompt != null) {
+      const prevCached = this.lastPrefillKinds?.cached ?? null;
+      const prevComputed = this.lastPrefillKinds?.computed ?? null;
+      this._setPrefillSplitRates(cachedPrompt, computedPrompt, dtSec);
+      this.prefillActive =
+        prevCached != null &&
+        prevComputed != null &&
+        dtValid &&
+        (cachedPrompt > prevCached || computedPrompt > prevComputed);
+    } else {
+      this._setPrefillSplitRates(null, null, dtSec);
+      this.prefillActive = deltaIn != null && deltaIn > 0;
+    }
+
+    // Same completion-only counters as decode: hold the last split while work
+    // is in flight, and drop it once the idle grace has passed.
+    if (!holdRates) {
+      this.cachedPrefillTps = 0;
+      this.uncachedPrefillTps = 0;
+    } else if ((this.cachedPrefillTps ?? 0) > 0 || (this.uncachedPrefillTps ?? 0) > 0) {
+      this._llamaCppLastSplit = {
+        cached: this.cachedPrefillTps ?? 0,
+        uncached: this.uncachedPrefillTps ?? 0,
+      };
+    } else if (cachedPrompt != null && computedPrompt != null) {
+      if ((this._llamaCppLastSplit.cached ?? 0) > 0) {
+        this.cachedPrefillTps = this._llamaCppLastSplit.cached;
+      }
+      if ((this._llamaCppLastSplit.uncached ?? 0) > 0) {
+        this.uncachedPrefillTps = this._llamaCppLastSplit.uncached;
+      }
+    }
+
+    if (kvUsage != null) {
+      this.kvCacheUsage = Math.min(1, Math.max(0, kvUsage));
+    }
+    if (kvPool != null) {
+      this.kvCacheTokens = kvPool;
+      if (kvUsed != null) {
+        this.kvCacheTokensAvailable = Math.max(0, kvPool - kvUsed);
+      }
+    }
+
+    return true;
+  }
+
   async _probeLlamaCpp() {
     this._clearEngineMemory();
     const now = Date.now();
@@ -4530,12 +4704,20 @@ export class LlmProbe {
           let promptedSum = 0;
           let cachedSum = 0;
           let sawCache = false;
+          let sawCounters = false;
 
           for (const slot of slots) {
             const slotId = slot.id ?? "default";
             const decoded = this._getSlotDecoded(slot);
             const prompted = this._getSlotPrefilled(slot);
             const cached = this._getSlotCached(slot);
+            const hasCounters =
+              slot.n_decoded != null ||
+              (Array.isArray(slot.next_token) && slot.next_token[0]?.n_decoded != null) ||
+              slot.n_prompt_tokens_processed != null ||
+              slot.n_prompt_tokens != null ||
+              slot.n_prompt_tokens_cache != null;
+            if (hasCounters) sawCounters = true;
             totalDecoded += decoded;
             promptedSum += prompted;
             if (cached != null) {
@@ -4560,6 +4742,27 @@ export class LlmProbe {
           this.generationTps = Math.max(0, Math.round(totalGen * 100) / 100);
           this._setPrefillTps(totalPrefill, totalGen > 0);
           if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
+
+          // halogen-flash-server (and some llama.cpp builds) return only
+          // id/n_ctx from /slots; their counters live on /metrics.
+          if (!sawCounters) {
+            try {
+              const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
+              if (metricsRes.ok) {
+                const metricsTxt = await metricsRes.text();
+                if (!this._applyLlamaCppMetrics(metricsTxt, dtSec)) {
+                  this.measurementValid = false;
+                  this.measurementError = "llama.cpp /metrics has no token counters";
+                }
+              } else {
+                this.measurementValid = false;
+                this.measurementError = `llama.cpp /metrics returned ${metricsRes.status}`;
+              }
+            } catch (err) {
+              this.measurementValid = false;
+              this.measurementError = `llama.cpp /metrics failed: ${err.message}`;
+            }
+          }
         }
       }
     } catch {}
@@ -4580,7 +4783,11 @@ export class LlmProbe {
           this.modelPath = null;
         }
         if (raw) this.modelId = normalizeModelId(raw);
-        this.contextLength = props.total_context_length || props.context_length || this.contextLength;
+        this.contextLength =
+          props.total_context_length ||
+          props.context_length ||
+          props.default_generation_settings?.n_ctx ||
+          this.contextLength;
       }
     } catch {}
 

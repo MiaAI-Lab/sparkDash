@@ -9,6 +9,7 @@ import App from "./App";
 const mocks = vi.hoisted(() => ({
   snapshot: {} as Record<string, unknown>,
   navigate: vi.fn(), replace: vi.fn(), fetchSettings: vi.fn(), fetchHealth: vi.fn(),
+  fetchUpdateStatus: vi.fn(),
   fetchSparks: vi.fn(), reorderSparks: vi.fn(),
 }));
 vi.mock("./hooks/useSnapshot", () => ({ useSnapshot: () => mocks.snapshot }));
@@ -16,7 +17,13 @@ vi.mock("./hooks/useRoute", () => ({ useAppRoute: () => ({ mode: "dashboard" }),
 vi.mock("./hooks/useFleetAlerts", () => ({ useFleetAlerts: () => ({ rows: [], ready: false }) }));
 vi.mock("./hooks/useBrowserAlerts", () => ({ useBrowserAlerts: () => {} }));
 vi.mock("./hooks/useSmoothWheel", () => ({ useSmoothWheel: () => {} }));
-vi.mock("./api/client", () => ({ fetchSettings: mocks.fetchSettings, fetchHealth: mocks.fetchHealth, fetchSparks: mocks.fetchSparks, reorderSparks: mocks.reorderSparks }));
+vi.mock("./api/client", () => ({
+  fetchSettings: mocks.fetchSettings,
+  fetchHealth: mocks.fetchHealth,
+  fetchUpdateStatus: mocks.fetchUpdateStatus,
+  fetchSparks: mocks.fetchSparks,
+  reorderSparks: mocks.reorderSparks,
+}));
 vi.mock("./components/TrainingPage/TrainingPage", () => ({ TrainingPage: () => <div data-training-page /> }));
 vi.mock("./components/OverviewPage/OverviewPage", () => ({ OverviewPage: () => null }));
 vi.mock("./components/SparkPage/SparkPage", () => ({ SparkPage: () => null }));
@@ -52,6 +59,14 @@ beforeEach(async () => {
   mocks.snapshot = { sparks: [makeSpark("alpha")], activeId: "__overview__", activeSpark: null, connected: true, lastValidSnapshotAt: Date.now(), snapshotError: null, refreshInterval: 2000, setActiveId: vi.fn(), serverAlerts: [] };
   mocks.fetchSettings.mockResolvedValue({});
   mocks.fetchHealth.mockResolvedValue({ authMode: "token", version: "test" });
+  mocks.fetchUpdateStatus.mockResolvedValue({
+    enabled: true,
+    currentVersion: "test",
+    latestVersion: null,
+    updateAvailable: null,
+    notes: null,
+    checkedAt: null,
+  });
 });
 
 afterEach(async () => {

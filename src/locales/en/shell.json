@@ -159,6 +159,18 @@
     "settings": "Open settings",
     "harness": "Set up harness sessions"
   },
+  "update": {
+    "available": "Update available",
+    "badge": "Update available: v{{version}}",
+    "close": "Close",
+    "summary": "sparkDash {{latest}} is available. This server is running {{current}}.",
+    "notesFallback": "Release notes are in the changelog.",
+    "commandIntro": "On the host, in your sparkDash checkout, run:",
+    "keepsData": "Settings and history live on the host and are kept. sparkDash never updates itself.",
+    "fullChangelog": "Full changelog",
+    "notNow": "Not now",
+    "unknown": "unknown"
+  },
   "app": {
     "settingsError": "Could not load settings: {{detail}}. Reload to retry.",
     "refreshError": "Could not refresh Sparks: {{detail}}. Previous data remains visible.",

@@ -86,11 +86,13 @@ export function UnifiedMemoryPanel({ um, gpu, llm, className }: UnifiedMemoryPan
               ))}
           </div>
           <div className="legend">
-            {segments.map((s) => (
-              <span key={s.key} className={`sp-key sp-key--${s.key}`}>
-                {segmentLabels[s.key]} {formatMb(s.mb)}
-              </span>
-            ))}
+            {segments
+              .filter((s) => s.mb > 0)
+              .map((s) => (
+                <span key={s.key} className={`sp-key sp-key--${s.key}`}>
+                  {segmentLabels[s.key]} {formatMb(s.mb)}
+                </span>
+              ))}
           </div>
           <div className="sp-chips">
             {um && um.oomRisk != null && um.oomRisk !== "low" && (

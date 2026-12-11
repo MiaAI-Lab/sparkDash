@@ -4,13 +4,24 @@
  * node's single SSH round trip; the parsers below are pure so they can be
  * unit-tested with fixtures.
  *
- * Only the `xe` driver is handled. Cards on PCI bus 00 are integrated and are
- * skipped; `i915` is not read (it exposes no comparable counters).
+ * The `xe` driver and the older `i915` driver are both handled. `i915` exposes
+ * rc6 residency and hwmon counters but no debugfs VRAM file, so its VRAM total
+ * comes from a known device id or the PCI BAR. Cards on PCI bus 00 are
+ * integrated and are skipped.
  */
 
 /** PCI device id -> marketing name. Unknown ids fall back to a generic label. */
 const INTEL_DEVICE_NAMES = {
   "0xe223": "Intel Arc Pro B70",
+  "0x56a6": "Intel Arc A310",
+};
+
+/**
+ * VRAM in MB for cards whose driver does not expose it in debugfs. The A310's
+ * PCI BAR is a 16 GB resizable aperture, not its 4 GB of local memory.
+ */
+const INTEL_DEVICE_VRAM_MB = {
+  "0x56a6": 4096,
 };
 
 /** Baselines older than this are dropped (node unreachable, process paused). */
@@ -39,14 +50,16 @@ export const INTEL_PROBE_SCRIPT = [
   'for c in $(find "$R/sys/class/drm" -maxdepth 1 -name \'card[0-9]*\' 2>/dev/null | sort); do',
   '  case "${c##*/}" in *-*) continue;; esac',
   '  d="$c/device"; [ -e "$d/driver" ] || continue',
-  '  [ "$(basename "$(readlink -f "$d/driver")")" = xe ] || continue',
+  '  drv=$(basename "$(readlink -f "$d/driver")")',
+  '  id=$(cat "$d/device" 2>/dev/null)',
+  '  [ "$drv" = xe ] || { [ "$drv" = i915 ] && [ "$id" = 0x56a6 ]; } || continue',
   '  pci=$(basename "$(readlink -f "$d")")',
   '  case "$pci" in ????:00:*) continue;; esac',
   '  echo "@xe $pci"',
-  '  echo "id $(cat "$d/device" 2>/dev/null)"',
+  '  echo "id $id"',
   '  echo "up $(cut -d" " -f1 "$R/proc/uptime" 2>/dev/null)"',
   '  for h in $(find "$d/hwmon" -mindepth 1 -maxdepth 1 -name \'hwmon*\' 2>/dev/null | sort); do',
-  '    [ "$(cat "$h/name" 2>/dev/null)" = xe ] || continue',
+  '    n=$(cat "$h/name" 2>/dev/null); [ "$n" = xe ] || [ "$n" = i915 ] || continue',
   '    echo "cap $(cat "$h/power1_cap" 2>/dev/null)"',
   '    echo "crit $(cat "$h/power1_crit" 2>/dev/null)"',
   '    echo "fan $(cat "$h/fan1_input" 2>/dev/null)"',
@@ -54,9 +67,9 @@ export const INTEL_PROBE_SCRIPT = [
   '    for t in $(find "$h" -maxdepth 1 -name \'temp*_input\' 2>/dev/null | sort); do [ -e "$t" ] || continue; l=$(cat "${t%_input}_label" 2>/dev/null); case "$l" in vram_ch*) continue;; esac; echo "temp ${l:-$(basename "$t")} $(cat "$t" 2>/dev/null)"; done',
   "    break",
   "  done",
-  '  echo "cur $(cat "$d/tile0/gt0/freq0/cur_freq" 2>/dev/null)"',
-  '  echo "max $(cat "$d/tile0/gt0/freq0/max_freq" 2>/dev/null)"',
-  '  echo "idle $(cat "$d/tile0/gt0/gtidle/idle_residency_ms" 2>/dev/null)"',
+  '  cur=$(cat "$d/tile0/gt0/freq0/cur_freq" 2>/dev/null); [ -n "$cur" ] || cur=$(cat "$c/gt_cur_freq_mhz" 2>/dev/null); echo "cur $cur"',
+  '  max=$(cat "$d/tile0/gt0/freq0/max_freq" 2>/dev/null); [ -n "$max" ] || max=$(cat "$c/gt_max_freq_mhz" 2>/dev/null); echo "max $max"',
+  '  idle=$(cat "$d/tile0/gt0/gtidle/idle_residency_ms" 2>/dev/null); [ -n "$idle" ] || idle=$(cat "$c/power/rc6_residency_ms" 2>/dev/null); echo "idle $idle"',
   '  head -6 "$d/resource" 2>/dev/null | sed "s/^/res /"',
   '  v="$R/sys/kernel/debug/dri/$pci"',
   '  o=""',
@@ -259,7 +272,8 @@ export function sampleIntelCards(cards, prev = new Map(), fallbackNowSec = Date.
     const temps = Object.values(c.temps);
     const tempMilli = c.temps.pkg ?? (temps.length ? Math.max(...temps) : 0);
     const limitUw = c.capUw > 0 ? c.capUw : c.critUw > 0 ? c.critUw : 0;
-    const totalBytes = c.vramSizeBytes ?? largestBarBytes(c.res);
+    const knownVramMb = INTEL_DEVICE_VRAM_MB[c.deviceId] ?? null;
+    const totalBytes = c.vramSizeBytes ?? (knownVramMb ? knownVramMb * 1048576 : largestBarBytes(c.res));
     const measured = c.vramSizeBytes != null && c.vramUsageBytes != null;
     return {
       vendor: "intel",
@@ -274,7 +288,7 @@ export function sampleIntelCards(cards, prev = new Map(), fallbackNowSec = Date.
       smClockMaxMHz: c.freqMaxMHz,
       vramUsedMB: measured ? Math.round(c.vramUsageBytes / 1048576) : 0,
       vramTotalMB: totalBytes ? Math.round(totalBytes / 1048576) : 0,
-      vramSource: measured ? "debugfs" : "pci-bar",
+      vramSource: measured ? "debugfs" : knownVramMb ? "device-id" : "pci-bar",
     };
   });
   return { devices, next };

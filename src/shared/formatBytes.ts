@@ -74,3 +74,22 @@ export function formatBytes(bytes: number | null | undefined): string {
   }
   return `${value.toFixed(digits(unit, value))} ${BYTE_UNITS[unit]}`;
 }
+
+const DECIMAL_K = 1000;
+
+/**
+ * Decimal (SI, base-1000) byte counts for physical drive capacities as sold by
+ * manufacturers: `4000787030016` → `4.0 TB`, `512110190592` → `512 GB`.
+ */
+export function formatBytesDecimal(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "\u2014";
+  if (bytes < DECIMAL_K) return `${Math.round(bytes)} B`;
+  let value = bytes / DECIMAL_K;
+  let unit = 0;
+  const digits = (u: number, v: number) => (u === 0 || v >= 100 ? 0 : 1);
+  while (unit < BYTE_UNITS.length - 1 && Number(value.toFixed(digits(unit, value))) >= DECIMAL_K) {
+    value /= DECIMAL_K;
+    unit += 1;
+  }
+  return `${value.toFixed(digits(unit, value))} ${BYTE_UNITS[unit]}`;
+}

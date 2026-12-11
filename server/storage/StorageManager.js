@@ -178,6 +178,7 @@ export function assertSupported(spark) {
   if (spark.platform === "windows" || spark.platform === "darwin") {
     throw httpError(400, "Storage Manager only supports Linux units (DGX Spark and Linux GPU hosts)");
   }
+  if (spark.kind === "nas") throw httpError(400, "NAS units are monitored read-only; Storage Manager does not manage them");
 }
 
 /**

@@ -160,7 +160,7 @@ export function SparkActions({ spark, onEdit, className }: SparkActionsProps) {
             {t("actions.edit")}
           </button>
         )}
-        {online ? (
+        {spark.kind === "nas" ? null : online ? (
           <button
             type="button"
             onClick={() => setShutdownOpen(true)}

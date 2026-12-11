@@ -88,3 +88,25 @@ test("llmHost validates for remote and hostless local Sparks", () => {
     }
   }
 });
+
+test("validateSparkTarget: a NAS UPS name must be a plain NUT name", () => {
+  const base = { lanIp: "10.0.0.20" };
+  assert.equal(validateSparkTarget({ ...base, nas: { upsName: "ups" } }), null);
+  assert.equal(validateSparkTarget({ ...base, nas: { upsName: "ups@10.0.0.5:3493" } }), null);
+  assert.equal(validateSparkTarget({ ...base, nas: { upsName: "" } }), null);
+  assert.match(validateSparkTarget({ ...base, nas: { upsName: "ups'; reboot" } }), /Invalid UPS name/);
+});
+
+test("validateSparkTarget: NAS options out of range are rejected, not silently replaced", () => {
+  const base = { lanIp: "10.0.0.20" };
+  assert.equal(validateSparkTarget({ ...base, nas: { drivePollSeconds: null, hddWarnC: 45, hddCriticalC: 52, ssdLifeWarnPct: 5 } }), null);
+  assert.match(validateSparkTarget({ ...base, nas: { hddWarnC: 25 } }), /hddWarnC must be a whole number from 30 to 80/);
+  assert.match(validateSparkTarget({ ...base, nas: { ssdLifeWarnPct: 0 } }), /ssdLifeWarnPct/);
+  assert.match(validateSparkTarget({ ...base, nas: { drivePollSeconds: 5 } }), /drivePollSeconds/);
+  assert.match(validateSparkTarget({ ...base, nas: { hddWarnC: 60, hddCriticalC: 55 } }), /below hddCriticalC/);
+  assert.match(validateSparkTarget({ ...base, nas: { upsName: "-h" } }), /Invalid UPS name/);
+  // Fractions and a lone half of a pair that crosses the default are rejected, as in the dialog.
+  assert.match(validateSparkTarget({ ...base, nas: { drivePollSeconds: 15.5 } }), /whole number/);
+  assert.match(validateSparkTarget({ ...base, nas: { hddWarnC: 56 } }), /below hddCriticalC/);
+  assert.match(validateSparkTarget({ ...base, nas: { ssdCriticalC: 65 } }), /below ssdCriticalC/);
+});

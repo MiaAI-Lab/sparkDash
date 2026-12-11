@@ -24,6 +24,8 @@ Monitored units run **Linux**, **macOS**, or **Windows** (a Windows PC with an N
 
 **Apple Silicon Macs** (for example a Mac Studio serving models with [oMLX](https://github.com/jundot/omlx)) can be added as a **Mac** unit. They are read over SSH with stock macOS tools, optionally plus a small [on-device agent](agents/macos/README.md) that adds the model-runtime inventory and explicit unavailable readings. See [Mac units](#mac-units).
 
+A **NAS** (Synology DSM, UGOS Pro, or any Linux box without a GPU) can be added as a read-only **NAS** unit over SSH: CPU, memory, volumes and network like any Linux host, plus per-drive SMART health and temperature, RAID arrays with rebuild progress, SSD cache, and an attached UPS. A value the NAS does not expose shows **Unknown**. There is no GPU domain, no agent and no model launcher. See [NAS units](#nas-units).
+
 <img src="./.github/screenshot.png" alt="sparkDash Overview page with multiple DGX Spark units, GPU metrics, and LLM status">
 
 ### LLM Prompt Showcase
@@ -57,6 +59,7 @@ Monitored units run **Linux**, **macOS**, or **Windows** (a Windows PC with an N
 - [RoCE / RDMA monitoring](#roce--rdma-monitoring)
 - [Intel Arc GPUs](#intel-arc-gpus)
 - [Windows PCs](#windows-pcs)
+- [NAS units](#nas-units)
 - [Full changelog](./CHANGELOG.md)
 - [Quick start](#quick-start)
 - [Architecture](#architecture)
@@ -187,11 +190,13 @@ Full history: [CHANGELOG.md](./CHANGELOG.md)
 | **Fleet pages** | **Token totals** (per model, hourly / daily history), **Fleet energy** (rolling 24 h / 31 d plus a permanent monthly archive, optional cost), and **Activity** (event log with filters). Each page can be cleared or reset from its **Clear / Reset…** menu |
 | **RoCE / RDMA** | Per-port link state and rate, traffic, drops, PFC and QoS (trust mode, DSCP), and RDMA counters, read from sysfs / ethtool / `mlnx_qos` on the Spark (see [RoCE / RDMA monitoring](#roce--rdma-monitoring)) |
 | **Windows PCs** | A Windows PC with an NVIDIA GPU is a first-class unit over the built-in OpenSSH server; an AMD-iGPU Windows host (Strix Halo) works too — its GPU usage comes from Windows' GPU engine counters (see [Windows PCs](#windows-pcs)) |
+| **NAS units** | A GPU-less Linux NAS (Synology DSM, UGOS Pro, generic) monitored read-only over SSH: CPU, memory, volumes, network, per-drive SMART health and temperature, RAID arrays and rebuilds, SSD cache and a NUT UPS, with health alerts (see [NAS units](#nas-units)) |
 | **Mobile + PWA** | A phone layout with a docked tab bar (Overview, Sparks, Stats, Settings); installable to the home screen over HTTPS (see [Mobile PWA](#mobile-pwa-install-on-a-phone)) |
 | **Time zone** | **Settings → Time zone** sets hour and day boundaries and labels on the Tokens, Energy and Activity charts, whatever device you view them on |
 | **Prometheus** | Opt-in `GET /metrics` export (see [Prometheus](#prometheus)) |
 | **Metrics history** | Opt-in (**Settings → Metrics history**): 48 h of 1-minute and 30 days of 15-minute avg/max per unit — GPU, memory headroom, CPU, RAM, network, LLM tok/s and KV fill — kept by the server across reloads and restarts and charted in a History panel on the unit page (1h–30d, shared crosshair). The 8 h GPU chart and 7-day Temps history are always on |
 | **Restart from the UI** | When the fleet changes and Energy needs a restart, a **Restart sparkDash** button restarts the Docker container (only offered when it can) |
+| **Update notification** | When upstream `main` moves ahead of the running version, a dismissible popup and a rail/top-bar badge show both versions, the applicable `CHANGELOG.md` notes and the manual upgrade command; the answer is reused for 6 h after a successful check (failures back off from 5 min), silent when offline, disabled with `SPARKDASH_UPDATE_CHECK=off` |
 | **Themes** | Dark, light, cool white, OLED — neutral palettes, persisted in `localStorage` |
 | **Secrets** | SSH passwords AES-256-GCM encrypted; never in `sparks.json` or API responses |
 | **Docker-first** | Single privileged container for host metrics; prod and dev Compose files |
@@ -764,6 +769,44 @@ Use the full path of `cat` that `command -v cat` prints for that user (`/usr/bin
 
 **Health.** Intel cards are shown and counted in the power and VRAM totals but are not judged by the NVIDIA-tuned health thresholds. If `nvidia-smi` is installed but returns no devices on a host that has an Intel card, the GPU collection is reported as failed (the Intel card is still shown), so a broken NVIDIA driver does not look healthy; a host with no `nvidia-smi` at all is treated as Intel-only.
 
+## NAS units
+
+A unit with **Unit type → NAS** (`kind: "nas"`) is a GPU-less Linux NAS — Synology DSM, UGOS Pro, or any generic Linux box — monitored **read-only over SSH** by a non-root user, with no on-device agent. The monitor skips the GPU domain, so a missing GPU is absent from the snapshot, never a failed `nvidia-smi` probe or a fabricated idle reading.
+
+CPU, memory, volumes, disk rates and network come from the shared Linux host path. A slower NAS survey (one SSH round trip, every 60 s by default) adds:
+
+| Panel | What it shows | Source (no root needed unless noted) |
+|---|---|---|
+| **Drives** | Bay, model, capacity, serial, firmware, temperature, health verdict, power-on hours, reallocated / pending / uncorrectable / CRC counters, SSD remaining life, full SMART attribute table | DSM: `/run/synostorage/disks/*` (DSM's own per-disk record, including its cached SMART table). Elsewhere: `/sys/block`, hwmon `drivetemp`, then `smartctl -i -H -A -n standby` |
+| **Storage** | md RAID arrays: level, role (data, SSD cache, DSM system/swap), slot map, members, degraded state, rebuild / resync / scrub progress with ETA; DSM volumes and their SSD cache | `/proc/mdstat`, `/sys/block/md*/md`, `/run/synostorage/volumetab` |
+| **UPS** | Status (mains, battery, low battery, replace battery), charge, runtime, load, output power, voltages | NUT `upsc` (DSM runs a NUT server for a USB UPS) |
+
+The header shows the platform model and OS version (for example *Synology DS423+ · DSM 7.4.1-90080 Update 2*).
+
+**Unknown, never invented.** A field no read-only interface provides stays **Unknown**. On generic Linux `smartctl` usually needs root: once every disk refuses it the probe stops asking. It runs with `-n standby`, a 6-second per-drive limit (when the NAS has `timeout`) and SATA device autodetection. The kernel's `drivetemp` sensor also talks to the drive and is read on generic Linux even with **smartctl** off. Some drives wake for either: if your disks must stay asleep, turn **smartctl** off, raise the survey interval, and unload `drivetemp`. On DSM `drivetemp` is never read and DSM's own records come first; `smartctl` is asked only about a disk DSM keeps no verdict for. Power-on hours follow the SMART attribute's name; a vendor that stores another unit under `Power_On_Hours` is shown as reported. DSM's system (`md0`) and swap (`md1`) arrays keep a slot for every bay, so an empty bay there is not reported as degraded.
+
+**Power.** The UPS reports load for everything plugged into it, so its output power (reported, or estimated as load × the UPS's nominal watts) is shown on the UPS panel only. A NAS is not part of **Fleet energy**: it has no measured power, and the generic CPU model (sized for workstation CPUs) would invent one, so its CPU power shows as unavailable and it neither adds to the fleet total nor lowers its coverage.
+
+**Health alerts.** A NAS raises findings like any other unit: a degraded or broken array (critical), a rebuild in progress or a failed spare, a failing drive or one with pending / uncorrectable sectors, a hot drive, a worn SSD, and a UPS on battery, with a low battery, switched off, on bypass, overloaded or needing a new battery. When a survey fails or the NAS goes offline, the last findings are kept until a fresh survey clears them; missing data is never reported as a recovery. Finding titles and hints are translated; the per-drive detail line is English.
+
+**Options** (**Edit → NAS monitoring**, stored as `nas` in `sparks.json`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `drivePollSeconds` | empty (`POLL_INTERVAL_DRIVES`, 60 s) | Seconds between NAS surveys (15–3600). Longer lets idle drives stay spun down |
+| `smartctl` | `true` | On generic Linux, ask `smartctl` when the platform keeps no verdicts of its own |
+| `upsMonitoring` | `true` | Read a NUT UPS with `upsc` |
+| `upsName` | first that answers | NUT name, `ups` or `ups@host` |
+| `hddWarnC` / `hddCriticalC` | `50` / `55` | Hard-drive temperature thresholds (°C) |
+| `ssdWarnC` / `ssdCriticalC` | `70` / `80` | SSD / NVMe temperature thresholds (°C) |
+| `ssdLifeWarnPct` | `10` | Warn when an SSD's remaining life is at or below this percentage |
+
+Out-of-range values (or a warning threshold at or above its critical one) are rejected when saving, never silently replaced. Hide a drive by adding its device (`sata2`) or bay label (`Drive 1`) to the unit's hidden devices.
+
+A NAS is always read over SSH as a standalone unit. It defaults to LLM monitoring **off**; enable it under Edit if the NAS serves an LLM API. sparkDash starts and changes nothing on a NAS: there is no shutdown (single or **Shut down all**), Storage Manager clean-up, Tool Eval Bench, model launcher, GPU clock or power control, or spark-attic, and the server refuses those actions for a NAS unit. Docker containers on DSM are not listed: the Docker socket is root-only.
+
+**Setting up the NAS.** Enable SSH (DSM: **Control Panel → Terminal & SNMP → SSH**), use a non-root user (on DSM, a member of `administrators`, which SSH requires), and add the unit with its LAN or tailnet address. If the NAS reports drives, arrays or a UPS in a shape the probe does not recognise, open an issue with the raw output of the files and commands in the table above; real outputs are used as test fixtures.
+
 ## Windows PCs
 
 A Windows PC with an NVIDIA GPU can be monitored with no agent. On the PC:
@@ -1104,6 +1147,7 @@ sparkDash/
 | DELETE | `/api/events` · `/api/fleet-energy` | Clear Activity or Fleet energy: everything, or only entries older than `?olderThanMs=` |
 | DELETE | `/api/llm-token-totals` | Reset Token totals (all Sparks, or one with `?sparkId=`) |
 | GET | `/api/health` · `/api/auth/status` | Bind / auth mode, the running server's version; whether a token is required and accepted |
+| GET | `/api/update-status` | Running version vs upstream `main`'s `package.json` (cached for 6 h after a successful check): `enabled`, `currentVersion`, `latestVersion`, `updateAvailable` (`null` when unknown), `notes` (applicable changelog excerpt, markdown, `null` when unavailable), `checkedAt` (last success, ms epoch) |
 | GET · PUT · DELETE | `/api/sparks/:id/gpu-clock` | GPU clock cap on a Spark unit: status, apply (`maxMHz`, `persist`), remove (see [GPU clock cap](#gpu-clock-cap)) |
 | POST | `/api/sparks/gpu-clock-all` | GPU clock cap on every Spark at once: `{ maxMHz, persist? }`, or `{ reset: true }`; one result per unit (see [GPU clock cap](#gpu-clock-cap)) |
 | GET · PUT | `/api/sparks/:id/gpu-power` | Per-card power limit on a Linux GPU host: status, set (`limits: [{ uuid, watts }]`, `persist`, optional `sudoPassword`) (see [GPU power limit](#gpu-power-limit)) |
@@ -1236,6 +1280,7 @@ Copy `.env.example` to `.env` if needed:
 | `SPARKDASH_TOKEN` | _(empty)_ | Bearer token. When set, it is required for every mutation and WebSocket connection, and for REST reads on a non-loopback bind. The browser prompts for it when needed (Settings → Access token to change it). |
 | `SPARKDASH_ALLOW_OPEN_REMOTE` | `1` | Unset, empty, or `1`: a non-loopback bind without `SPARKDASH_TOKEN` stays open. `0`: refuse to start without a token (fail closed). |
 | `SPARKDASH_ALLOWED_HOSTS` | _(empty)_ | Only for a reverse proxy on a custom domain: comma-separated names a loopback bind should also answer to. `localhost`, IP addresses, this machine's hostname and its Tailscale name work without it. |
+| `SPARKDASH_UPDATE_CHECK` | _(empty)_ | Set to `off` (`0`, `false`, `no` also work) to disable the dashboard's outbound check for a newer upstream version. Unset keeps the check on. |
 | `SPARKDASH_MQTT_PASSWORD` | _(empty)_ | Password for the MQTT broker configured in Settings → MQTT (the URL and username live in `settings.json`). Read once at startup. |
 | `SPARKDASH_HA_TOKEN` | _(empty)_ | Long-lived Home Assistant access token for [power meters](./docs/POWER-METERS.md) (the URL and outlets live in `config/power-meters.json`). Read once at startup. |
 | `SPARKDASH_APIKEYS_BRIDGE_SOCKET` | _(empty)_ | Unix socket of the API keys bridge (see [API Keys](#api-keys)). Read once at startup. |
@@ -1257,6 +1302,7 @@ Copy `.env.example` to `.env` if needed:
 | `POLL_INTERVAL_TAILSCALE` | `30000` | Tailnet probe poll (ms) |
 | `TAILSCALE_PROBE_TIMEOUT_MS` | `8000` | Timeout for `tailscale status --json` (ms) |
 | `POLL_INTERVAL_ATTIC` | `15000` | Display-carveout probe poll (ms) |
+| `POLL_INTERVAL_DRIVES` | `60000` | NAS survey poll (ms) when a NAS unit sets no `drivePollSeconds` |
 | `ATTIC_PROBE_TIMEOUT_MS` | `8000` | Timeout for the display-carveout probe (ms) |
 | `POLL_INTERVAL_NVERR` | `60000` | Incremental kernel journal reads for NV_ERR, Xid and OOM counters (ms), after the initial backfill |
 | `HERMES_UPDATE_TIMEOUT_MS` | `600000` | Hard timeout for running `hermes update` over SSH (ms) |
@@ -1296,6 +1342,7 @@ For compatibility, `SSH_CONTROL_PERSIST` is accepted as a seconds-based fallback
    - **Apple Silicon Mac** — a Mac monitored over SSH with macOS tools, optionally through the [Mac node agent](agents/macos/README.md) for runtime detection; see [Mac units](#mac-units).
    - **Dedicated GPU host** — any Linux machine with an NVIDIA GPU. It is monitored exactly like a Spark (SSH + `nvidia-smi`) but is **not** reported as a DGX Spark: the header shows a detected hardware summary (GPU model, CPU, RAM) instead of fixed GB10 specs, and the page shows separate **RAM** and **VRAM** panels (VRAM from `nvidia-smi`, RAM from system memory). On the unit page, RAM → Network → Storage stack in the right column with GPU filling the left column. A host with **more than one GPU** needs nothing extra: every card `nvidia-smi` lists is collected, the header names them all, the GPU panel shows a block per card, and `metrics.gpu` stays the aggregate (hottest / busiest card, summed power and VRAM) with the per-card detail under `gpu.gpus[]`.
    - **Windows PC with an NVIDIA GPU** — a Windows machine with the OpenSSH Server and the NVIDIA driver; see [Windows PCs](#windows-pcs). Always a remote unit; no model launchers, CPU temperature or Hermes / Tailnet checks.
+   - **NAS** — a GPU-less Linux NAS (Synology DSM, UGOS Pro, or generic): read-only monitoring over SSH with no agent — reachability, uptime, CPU, memory, volumes, network, and per-drive temperature / SMART health where the platform exposes a read-only interface (Unknown when it does not). No GPU panel, model launchers or benchmarks; LLM probing is off by default. See [NAS units](#nas-units).
 3. Set **Name** and choose whether this is **This host**. Local units do not require a LAN IP or SSH; their optional LAN IP enables browser links. On a dedicated GPU host it also directs Wake-on-LAN. Remote units require a LAN IP/host, SSH user, and key or password. Key auth in Docker needs a key mounted into the container (see Quick start).
    - **LLM host** (optional, `llmHost` in the unit's config): when the model API listens on one specific address of a multi-interface Spark, pin it here; probes and benchmarks then use it instead of the LAN IP (SSH keeps using the SSH host). An unreachable `llmHost` is never tunnelled to the SSH host's loopback.
 4. **Test** shows pass/fail/skipped for host collectors/SSH and each enabled service (LLM, ComfyUI, Hermes Agent, Tailnet). Every enabled capability must pass; disable an unavailable optional service before saving if it should not be monitored.

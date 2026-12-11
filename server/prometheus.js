@@ -113,6 +113,46 @@ export const METRIC_FAMILIES = [
   },
   { name: "sparkdash_disk_total_bytes", type: "gauge", help: `Filesystem size. ${MIB_NOTE}` },
   {
+    name: "sparkdash_nas_drive_temperature_celsius",
+    type: "gauge",
+    help: "NAS drive temperature (DSM record, hwmon drivetemp or smartctl). Absent when the NAS exposes none.",
+  },
+  {
+    name: "sparkdash_nas_drive_health",
+    type: "gauge",
+    help: "NAS drive verdict: 0 ok, 1 warning, 2 failing. Absent when no read-only interface gives a verdict.",
+  },
+  { name: "sparkdash_nas_drive_power_on_hours", type: "gauge", help: "NAS drive power-on hours from SMART." },
+  {
+    name: "sparkdash_nas_drive_pending_sectors",
+    type: "gauge",
+    help: "NAS drive sectors waiting to be remapped (SMART 197); a rising value predicts failure.",
+  },
+  { name: "sparkdash_nas_drive_reallocated_sectors", type: "gauge", help: "NAS drive reallocated sectors (SMART 5)." },
+  {
+    name: "sparkdash_nas_drive_remaining_life_ratio",
+    type: "gauge",
+    help: "NAS SSD remaining rated life (0-1), as the platform or NVMe log reports it.",
+  },
+  {
+    name: "sparkdash_nas_array_degraded",
+    type: "gauge",
+    help: "1 when an md RAID array is missing a disk or has a faulty member, else 0. DSM system/swap arrays ignore empty bays.",
+  },
+  {
+    name: "sparkdash_nas_array_sync_progress_ratio",
+    type: "gauge",
+    help: "Progress (0-1) of a running md rebuild, resync, reshape or scrub; absent when none runs.",
+  },
+  { name: "sparkdash_nas_ups_on_battery", type: "gauge", help: "1 when the NAS's NUT UPS runs on battery, else 0." },
+  { name: "sparkdash_nas_ups_battery_charge_ratio", type: "gauge", help: "NUT UPS battery charge (0-1)." },
+  { name: "sparkdash_nas_ups_runtime_seconds", type: "gauge", help: "NUT UPS estimated battery runtime." },
+  {
+    name: "sparkdash_nas_ups_load_ratio",
+    type: "gauge",
+    help: "NUT UPS load (0-1) for everything on the UPS, not only the NAS.",
+  },
+  {
     name: "sparkdash_llm_up",
     type: "gauge",
     help: "1 when the LLM endpoint answered its last probe, else 0.",
@@ -436,7 +476,41 @@ function addUnit(samples, entry) {
     samples.add("sparkdash_disk_total_bytes", labels, bytesFromMib(disk.total));
   }
 
+  addNas(samples, base, metrics.nas);
   addLlm(samples, base, snapshot);
+}
+
+const NAS_HEALTH_VALUE = { ok: 0, warning: 1, failing: 2 };
+
+/** NAS drives, md arrays and UPS (kind "nas"); a value the probe could not read is omitted. */
+function addNas(samples, base, nas) {
+  if (!nas || typeof nas !== "object") return;
+  for (const d of Array.isArray(nas.drives) ? nas.drives : []) {
+    if (!d?.device) continue;
+    const labels = { ...base, drive: d.device, slot: d.slot ?? null, drive_kind: d.kind ?? null };
+    samples.add("sparkdash_nas_drive_temperature_celsius", labels, d.temperatureC);
+    if (d.health in NAS_HEALTH_VALUE) samples.add("sparkdash_nas_drive_health", labels, NAS_HEALTH_VALUE[d.health]);
+    samples.add("sparkdash_nas_drive_power_on_hours", labels, d.smart?.powerOnHours);
+    samples.add("sparkdash_nas_drive_pending_sectors", labels, d.smart?.pendingSectors);
+    samples.add("sparkdash_nas_drive_reallocated_sectors", labels, d.smart?.reallocatedSectors);
+    samples.add("sparkdash_nas_drive_remaining_life_ratio", labels, finite(d.remainingLifePct) ? ratio(d.remainingLifePct) : null);
+  }
+  for (const a of Array.isArray(nas.arrays) ? nas.arrays : []) {
+    if (!a?.name) continue;
+    const labels = { ...base, array: a.name, level: a.level ?? null, array_role: a.role ?? null };
+    samples.add("sparkdash_nas_array_degraded", labels, a.degraded ? 1 : 0);
+    if (a.sync && finite(a.sync.progressPct)) {
+      samples.add("sparkdash_nas_array_sync_progress_ratio", { ...labels, action: a.sync.action }, ratio(a.sync.progressPct));
+    }
+  }
+  const ups = nas.ups;
+  if (ups?.name) {
+    const labels = { ...base, ups: ups.name };
+    samples.add("sparkdash_nas_ups_on_battery", labels, ups.onBattery ? 1 : 0);
+    samples.add("sparkdash_nas_ups_battery_charge_ratio", labels, finite(ups.chargePct) ? ratio(ups.chargePct) : null);
+    samples.add("sparkdash_nas_ups_runtime_seconds", labels, ups.runtimeSeconds);
+    samples.add("sparkdash_nas_ups_load_ratio", labels, finite(ups.loadPct) ? ratio(ups.loadPct) : null);
+  }
 }
 
 /**

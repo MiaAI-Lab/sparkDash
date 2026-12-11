@@ -51,6 +51,10 @@ interface AppSidebarProps {
   showApiKeys?: boolean;
   /** Server-controlled training progress capability. */
   showTraining?: boolean;
+  /** Upstream version to offer when it is newer than the running one. */
+  updateVersion?: string | null;
+  /** Reopens the update notice. */
+  onOpenUpdate?: () => void;
 }
 
 /**
@@ -187,6 +191,8 @@ export function AppSidebar({
   onCollapse,
   showApiKeys = false,
   showTraining = false,
+  updateVersion = null,
+  onOpenUpdate,
 }: AppSidebarProps) {
   const { t } = useTranslation("shell");
   const benchLabels = useBenchLabels();
@@ -488,6 +494,13 @@ export function AppSidebar({
       ) : null}
 
       <div className="rail-foot">
+        {updateVersion ? (
+          <button type="button" className="rail-update" onClick={onOpenUpdate}>
+            <span className="rail-update__dot" aria-hidden />
+            <span className="rail-update__label">{t("update.available")}</span>
+            <span className="rail-update__version">v{updateVersion}</span>
+          </button>
+        ) : null}
         <div className="rail-settings">
           <nav className="rail-list">
             <button type="button" className="rail-item" onClick={onOpenSettings}>

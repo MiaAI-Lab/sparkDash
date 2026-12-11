@@ -538,3 +538,42 @@ test("metricsEntries wires each monitor's snapshot, provenance and success times
   const fam = parseExposition(renderPrometheusMetrics(entries)).get("sparkdash_collector_last_success_timestamp_seconds");
   assert.equal(fam.samples[0].value, 1_791_700_000);
 });
+
+test("a NAS exports drives, arrays and UPS, and omits what the NAS could not read", () => {
+  const nasUnit = {
+    id: "nas",
+    name: "DS423+",
+    kind: "nas",
+    role: "standalone",
+    online: true,
+    uptime: 100,
+    metrics: {
+      gpu: null,
+      nas: {
+        platform: { vendor: "synology", model: "DS423+", os: "DSM 7.4.1" },
+        drives: [
+          { device: "sata1", slot: "Drive 3", kind: "hdd", temperatureC: 31, health: "ok", smart: { powerOnHours: 12060, pendingSectors: 0, reallocatedSectors: 0 }, remainingLifePct: null },
+          { device: "nvme0n1", slot: "M.2 Drive 1", kind: "nvme", temperatureC: null, health: null, smart: null, remainingLifePct: 97 },
+        ],
+        arrays: [
+          { name: "md2", level: "raid5", role: "data", degraded: true, sync: { action: "recovery", progressPct: 25 } },
+          { name: "md3", level: "raid0", role: "cache", degraded: false, sync: null },
+        ],
+        volumes: [],
+        ups: { name: "ups", onBattery: false, chargePct: 100, runtimeSeconds: 5224, loadPct: 8 },
+      },
+    },
+  };
+  const families = parseExposition(renderPrometheusMetrics([nasUnit]));
+  assert.equal(valueOf(families, "sparkdash_nas_drive_temperature_celsius", { drive: "sata1", slot: "Drive 3" }), 31);
+  assert.equal(samplesOf(families, "sparkdash_nas_drive_temperature_celsius", { drive: "nvme0n1" }).length, 0);
+  assert.equal(valueOf(families, "sparkdash_nas_drive_health", { drive: "sata1" }), 0);
+  assert.equal(samplesOf(families, "sparkdash_nas_drive_health", { drive: "nvme0n1" }).length, 0);
+  assert.equal(valueOf(families, "sparkdash_nas_drive_remaining_life_ratio", { drive: "nvme0n1" }), 0.97);
+  assert.equal(valueOf(families, "sparkdash_nas_array_degraded", { array: "md2" }), 1);
+  assert.equal(valueOf(families, "sparkdash_nas_array_degraded", { array: "md3" }), 0);
+  assert.equal(valueOf(families, "sparkdash_nas_array_sync_progress_ratio", { array: "md2", action: "recovery" }), 0.25);
+  assert.equal(valueOf(families, "sparkdash_nas_ups_on_battery", { ups: "ups" }), 0);
+  assert.equal(valueOf(families, "sparkdash_nas_ups_load_ratio", { ups: "ups" }), 0.08);
+  assert.equal(families.has("sparkdash_gpu_temperature_celsius"), false);
+});
