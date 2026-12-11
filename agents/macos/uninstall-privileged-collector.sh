@@ -7,6 +7,8 @@ set -eu
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 LABEL=ai.onyx.sparkdash-mac-agent.privileged
 DEST="/Library/LaunchDaemons/${LABEL}.plist"
+INSTALL_DIR="/Library/Application Support/ai.onyx.sparkdash-mac-agent"
+APP_BUNDLE="$INSTALL_DIR/SparkDash Mac Agent.app"
 USER_AGENT="${HOME:-}/Library/LaunchAgents/ai.onyx.sparkdash-mac-agent.plist"
 
 echo "Removing $LABEL. The user LaunchAgent is not touched."
@@ -26,4 +28,6 @@ if [ "$SERVICE_STATE" = loaded ]; then
   exit 1
 fi
 sudo -n rm -f "$DEST"
+# The launcher bundle may hold Full Disk Access; never leave it behind.
+sudo -n rm -rf "$APP_BUNDLE" "$INSTALL_DIR/.SparkDash Mac Agent.app.old"
 echo "Privileged collector removed. The user agent, if installed, is unchanged."

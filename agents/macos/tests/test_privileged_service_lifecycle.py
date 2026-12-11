@@ -8,9 +8,13 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import privileged_collector_install as installer  # noqa: E402
 LABEL = "ai.onyx.sparkdash-mac-agent.privileged"
 TARGET = f"system/{LABEL}"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
+INSTALL_DIR = "/Library/Application Support/ai.onyx.sparkdash-mac-agent"
+APP_CLEANUP = ["-n", "rm", "-rf", f"{INSTALL_DIR}/SparkDash Mac Agent.app", f"{INSTALL_DIR}/.SparkDash Mac Agent.app.old"]
 
 SUDO_STUB = r'''
 import json
@@ -50,7 +54,7 @@ sys.exit(99)
 
 
 class PrivilegedLifecycleTests(unittest.TestCase):
-    def run_script(self, name, **scenario):
+    def run_script(self, name, args=(), **scenario):
         with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
             root = Path(directory)
             sudo = root / "sudo"
@@ -64,7 +68,7 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 "SERVICE_TEST_SCENARIO": json.dumps(scenario),
             }
             result = subprocess.run(
-                ["sh", str(HERE / name)], env=env, capture_output=True, text=True, timeout=10,
+                ["sh", str(HERE / name), *args], env=env, capture_output=True, text=True, timeout=10,
             )
             log = root / "calls.jsonl"
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -99,7 +103,7 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 expected = [["-v"], ["-n", "launchctl", "print", TARGET]]
                 if initially_loaded:
                     expected.append(["-n", "launchctl", "bootout", TARGET])
-                expected += [["-n", "launchctl", "print", TARGET], ["-n", "rm", "-f", PLIST]]
+                expected += [["-n", "launchctl", "print", TARGET], ["-n", "rm", "-f", PLIST], APP_CLEANUP]
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls, expected)
                 self.assertIn("Privileged collector removed", result.stdout)
@@ -116,6 +120,7 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 result, calls = self.run_script("uninstall-privileged-collector.sh", **scenario)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn(["-n", "rm", "-f", PLIST], calls)
+                self.assertNotIn(APP_CLEANUP, calls)
                 self.assertNotIn("Privileged collector removed", result.stdout)
 
     def test_install_replaces_only_a_confirmed_loaded_service(self):
@@ -134,6 +139,8 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                     ["-n", "launchctl", "bootstrap", "system", PLIST],
                     ["-n", "launchctl", "kickstart", "-k", TARGET],
                     ["-n", "launchctl", "print", TARGET],
+                    # The bundle goes only after the reload is confirmed.
+                    APP_CLEANUP,
                 ]
                 self.assertEqual(lifecycle, expected)
                 self.assertIn("Privileged collector is on", result.stdout)
@@ -145,6 +152,19 @@ class PrivilegedLifecycleTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("Privileged collector is on", result.stdout)
                 self.assertEqual(calls[-1][1:3], ["launchctl", action])
+                self.assertNotIn(APP_CLEANUP, calls)
+
+    def test_install_accepts_storage_categories_flag_and_rejects_unknown_flags(self):
+        result, calls = self.run_script(
+            "install-privileged-collector.sh", args=("--storage-categories",), prints=["absent", "loaded"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The launcher is kept only when the new daemon actually runs it.
+        self.assertEqual(APP_CLEANUP in calls, not installer.can_build_app_bundle())
+        self.assertIn("--setup-fda", result.stdout)
+        bad, bad_calls = self.run_script("install-privileged-collector.sh", args=("--unknown-flag",))
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertEqual(bad_calls, [])
 
 
 if __name__ == "__main__":

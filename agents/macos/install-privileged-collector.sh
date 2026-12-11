@@ -4,6 +4,19 @@
 # read or written.
 set -eu
 
+STORAGE_CATEGORIES=0
+for arg in "$@"; do
+  case "$arg" in
+    --storage-categories)
+      STORAGE_CATEGORIES=1
+      ;;
+    *)
+      echo "usage: $0 [--storage-categories]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 LABEL=ai.onyx.sparkdash-mac-agent.privileged
@@ -27,8 +40,16 @@ fi
 
 TMP=$(mktemp "${TMPDIR:-/tmp}/sparkdash-mac-agent-privileged.XXXXXX.plist")
 trap 'rm -f "$TMP"' EXIT
-/usr/bin/python3 -I "$HELPER" plist "$TEMPLATE" "$INSTALL_DIR" > "$TMP"
+if [ "$STORAGE_CATEGORIES" -eq 1 ]; then
+  /usr/bin/python3 -I "$HELPER" plist "$TEMPLATE" "$INSTALL_DIR" --storage-categories > "$TMP"
+else
+  /usr/bin/python3 -I "$HELPER" plist "$TEMPLATE" "$INSTALL_DIR" > "$TMP"
+fi
 plutil -lint "$TMP"
+# Decided before anything is changed: a failed read aborts here (set -e)
+# instead of deleting the launcher the new plist runs.
+LAUNCHER="$INSTALL_DIR/SparkDash Mac Agent.app/Contents/MacOS/SparkDash Mac Agent"
+PROGRAM=$(/usr/bin/python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"][0])' "$TMP")
 
 sudo -v
 . "$SCRIPT_DIR/privileged-service-state.sh"
@@ -41,6 +62,14 @@ sudo -n launchctl enable "system/${LABEL}"
 sudo -n launchctl bootstrap system "$DEST"
 sudo -n launchctl kickstart -k "system/${LABEL}"
 sudo -n launchctl print "system/${LABEL}" >/dev/null
+if [ "$PROGRAM" != "$LAUNCHER" ]; then
+  # The reloaded daemon does not run the launcher (no --storage-categories, or
+  # no toolchain to build it); a Full Disk Access binary must not linger.
+  sudo -n rm -rf "$INSTALL_DIR/SparkDash Mac Agent.app" "$INSTALL_DIR/.SparkDash Mac Agent.app.old"
+fi
 echo "Privileged collector is on http://127.0.0.1:8791/metrics"
 echo "Point the sparkDash Mac node agent port at 8791 to read temperatures."
+if [ "$STORAGE_CATEGORIES" -eq 1 ]; then
+  echo "Storage categories enabled (works immediately; optional Full Disk Access helper: /usr/bin/python3 \"$INSTALL_DIR/sparkdash_mac_agent.py\" --setup-fda)"
+fi
 echo "Uninstall with: agents/macos/uninstall-privileged-collector.sh"

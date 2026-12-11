@@ -6,14 +6,17 @@ Run:  python3 -m unittest discover -s agents/macos/tests
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import plistlib
 import stat
+import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 import urllib.error
@@ -879,6 +882,124 @@ class PrivilegedInstallationTests(unittest.TestCase):
                     installer.install_payload(source, dest, plist, output)
             self.assertEqual(victim.read_bytes(), b"untouched")
 
+    def test_build_plist_adds_storage_categories_flag_when_requested(self):
+        dest = Path("/Library/Application Support/sparkdash-collector")
+        without = plistlib.loads(installer.build_plist(HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist", dest))
+        self.assertNotIn("--storage-categories", without["ProgramArguments"])
+        self.assertEqual(without["ProgramArguments"][0], "/usr/bin/python3")
+        with_flag = plistlib.loads(
+            installer.build_plist(
+                HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist",
+                dest,
+                storage_categories=True,
+                use_app_bundle=False,
+            )
+        )
+        self.assertIn("--storage-categories", with_flag["ProgramArguments"])
+        # Without the launcher there is no interpreter fallback to hand Full Disk Access to.
+        self.assertEqual(with_flag["ProgramArguments"][:2], ["/usr/bin/python3", "-I"])
+
+    def test_build_plist_uses_branded_app_bundle_for_storage_categories_when_enabled(self):
+        dest = Path("/Library/Application Support/sparkdash-collector")
+        bundle_plist = plistlib.loads(
+            installer.build_plist(
+                HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist",
+                dest,
+                storage_categories=True,
+                use_app_bundle=True,
+            )
+        )
+        self.assertEqual(
+            bundle_plist["ProgramArguments"][0],
+            str(dest / "SparkDash Mac Agent.app" / "Contents" / "MacOS" / "SparkDash Mac Agent"),
+        )
+        self.assertIn("--storage-categories", bundle_plist["ProgramArguments"])
+        # The launcher pins the agent script; the plist must not pass one.
+        self.assertNotIn(str(dest / "sparkdash_mac_agent.py"), bundle_plist["ProgramArguments"])
+        self.assertEqual(bundle_plist["ProgramArguments"][1], "--serve")
+
+    def test_launcher_source_pins_root_isolated_installed_agent(self):
+        dest = Path('/Library/Application Support/odd "dir"\\x')
+        source = installer.launcher_source(dest)
+        self.assertNotIn("@AGENT_SCRIPT@", source)
+        self.assertIn('AGENT_SCRIPT[] = "/Library/Application Support/odd \\"dir\\"\\\\x/sparkdash_mac_agent.py";', source)
+        self.assertIn("geteuid() != 0", source)
+        self.assertIn('child_argv[1] = (char *)"-I";', source)
+        self.assertNotEqual(installer._launcher_hash(b"", source),
+                            installer._launcher_hash(b"", installer.launcher_source(Path("/other"))))
+        with self.assertRaises(ValueError):
+            installer.launcher_source(Path("/bad\npath"))
+
+    def test_ensure_app_bundle_compiles_signs_icons_executes_and_is_idempotent(self):
+        if not installer.can_build_app_bundle():
+            self.skipTest("macOS clang/codesign toolchain unavailable")
+        with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
+            root = Path(directory)
+            install_dir = root / "install"
+            install_dir.mkdir()
+            icon_png = HERE.parent.parent / "public" / "icons" / "icon-512.png"
+            with patch.object(installer.os, "chown"):
+                app_path = installer.ensure_app_bundle(HERE, install_dir, icon_path=icon_png)
+                exe_path = app_path / "Contents" / "MacOS" / installer.APP_EXECUTABLE_NAME
+                info = plistlib.loads((app_path / "Contents" / "Info.plist").read_bytes())
+                self.assertEqual(info["CFBundleIdentifier"], "ai.onyx.sparkdash-mac-agent")
+                self.assertEqual(info["CFBundleName"], "SparkDash Mac Agent")
+                self.assertEqual(info["CFBundleExecutable"], "SparkDash Mac Agent")
+                if icon_png.is_file() and Path("/usr/bin/iconutil").is_file():
+                    self.assertEqual(info.get("CFBundleIconFile"), "AppIcon")
+                    self.assertTrue((app_path / "Contents" / "Resources" / "AppIcon.icns").is_file())
+                verify = subprocess.run(
+                    ["/usr/bin/codesign", "--verify", "--strict", str(app_path)],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(verify.returncode, 0, verify.stderr)
+                self.assertTrue(installer.has_hardened_runtime(app_path))
+
+                stat_before = exe_path.stat()
+                app_again = installer.ensure_app_bundle(HERE, install_dir, icon_path=icon_png)
+                self.assertEqual(app_again, app_path)
+                stat_after = exe_path.stat()
+                self.assertEqual(stat_before.st_ino, stat_after.st_ino)
+                self.assertEqual(stat_before.st_mtime_ns, stat_after.st_mtime_ns)
+
+                # A non-root caller must never reach Python under the FDA identity.
+                if os.geteuid() != 0:
+                    run_res = subprocess.run(
+                        [str(exe_path), "-c", 'print("ran")'],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(run_res.returncode, 126)
+                    self.assertNotIn("ran", run_res.stdout)
+                    self.assertIn("refusing to run without root", run_res.stderr)
+
+    def test_install_preserves_existing_root_owned_storage_categories_config(self):
+        with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
+            root = Path(directory)
+            source = root / "src"
+            source.mkdir()
+            (source / "sparkdash_mac_agent.py").write_bytes(b"print('agent')\n")
+            (source / "runtimes.json").write_text(json.dumps({"runtimes": [{"name": "a"}]}), "utf-8")
+            dest = root / "installed"
+            dest.mkdir()
+            existing_cfg = {"runtimes": [], "storageCategories": {"enabled": True, "home": "/Users/alice"}}
+            (dest / "runtimes.json").write_text(json.dumps(existing_cfg), "utf-8")
+            plist = root / "candidate.plist"
+            plist.write_bytes(installer.build_plist(HERE / "ai.onyx.sparkdash-mac-agent.privileged.plist", dest))
+            output = root / "daemon.plist"
+            root_reg = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0)
+            with patch.object(installer, "protected_directory"), \
+                 patch.object(installer.os, "chown"), \
+                 patch.object(installer.os, "fchown"), \
+                 patch.object(Path, "lstat", return_value=root_reg):
+                installer.install_payload(source, dest, plist, output)
+            installed_cfg = json.loads((dest / "runtimes.json").read_text("utf-8"))
+            self.assertEqual(installed_cfg["runtimes"], [{"name": "a"}])
+            self.assertEqual(installed_cfg["storageCategories"], {"enabled": True, "home": "/Users/alice"})
+
 
 class ThermalTests(unittest.TestCase):
     def test_last_recorded_states(self):
@@ -1070,9 +1191,6 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertEqual(agent.listening_sockets(), {})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class AuthenticatedHealthTests(unittest.TestCase):
     def test_private_key_is_used_only_for_authenticated_loopback_health(self):
         import sys
@@ -1105,3 +1223,967 @@ class AuthenticatedHealthTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(2)
+
+
+class StorageCategoryTests(unittest.TestCase):
+    @staticmethod
+    def du_with(answers):
+        """du fake: known calls answer from the table; unknown calls report 0 KB, exit 0."""
+        return lambda paths: answers.get(tuple(paths)) or ("\n".join(f"0\t{p}" for p in paths), 0)
+
+    def test_parse_du_output_keeps_paths_with_spaces_and_skips_junk(self):
+        sizes = agent.parse_du_output("12\t/Applications\n3456\t/Users/u/Library/Mobile Documents\nnot-a-du-line\n\nab\tcd\n")
+        self.assertEqual(sizes, {"/Applications": 12, "/Users/u/Library/Mobile Documents": 3456})
+
+    def test_external_volumes_lists_local_writable_non_tm_mounts_only(self):
+        df = ("Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n"
+              "/dev/disk3s5 1 1 1 1% 512 0 0 /System/Volumes/Data\n"
+              "/dev/disk3s3 1 1 1 1% 512 0 0 /Volumes/Recovery\n"
+              "/dev/disk5s1 1 1 1 1% 512 0 0 /Volumes/ExternalSSD\n"
+              "/dev/disk5s2 1 1 1 1% 512 0 0 /Volumes/My  Space Drive\n"
+              "/dev/disk8s1 1 1 1 1% 512 0 0 /Volumes/InstallerDMG\n"
+              "/dev/disk9s1 1 1 1 1% 512 0 0 /Volumes/TimeMachine\n"
+              "smbfs//u@nas/share 1 1 1 1% 512 0 0 /Volumes/nas\n"
+              "/dev/disk6s1 1 1 1 1% 512 0 0 /Volumes/.Spotlight-V100\n"
+              "/dev/disk7s1 1 1 1 1% 512 0 0 /Volumes/Backups\n")
+        found = agent.external_volumes(
+            df,
+            exclude_volumes={"/Volumes/Backups"},
+            is_readonly=lambda m: m == "/Volumes/InstallerDMG",
+            is_timemachine=lambda m: m == "/Volumes/TimeMachine",
+        )
+        self.assertEqual(found, ["/Volumes/ExternalSSD", "/Volumes/My  Space Drive"])
+
+    def test_disk_stats_supports_root_fallback_and_keeps_spaced_mount_labels(self):
+        # Labels must match external_volumes() exactly: categories are joined by label.
+        df_text = ("Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n"
+                   "/dev/disk1s1 200000000 50000000 150000000 25% 512 0 0 /\n"
+                   "/dev/disk5s2 1000000 1000 999000 1% 512 0 0 /Volumes/My  Space Drive\n")
+        with patch.object(agent, "run", side_effect=lambda cmd, timeout=1: df_text if cmd[0] == "df" else ""):
+            disks = agent.disk_stats()
+        self.assertEqual([d["label"] for d in disks], ["/", "/Volumes/My  Space Drive"])
+        self.assertEqual(agent.external_volumes(df_text, is_readonly=lambda m: False,
+                                                is_timemachine=lambda m: False),
+                         ["/Volumes/My  Space Drive"])
+
+    def test_internal_volume_documents_residual_scans_top_level_and_excludes_apps_developer(self):
+        home = "/Users/alice"
+        top_entries = [
+            f"{home}/Applications",
+            f"{home}/Developer",
+            f"{home}/Library",
+            f"{home}/Pictures",
+            f"{home}/Music",
+            f"{home}/Movies",
+            f"{home}/.Trash",
+            f"{home}/Documents",
+            f"{home}/Projects",
+        ]
+        answers = {
+            (f"{home}/Documents", f"{home}/Projects"): (
+                f"12000\t{home}/Documents\n30000\t{home}/Projects\n", 0),
+        }
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value=home):
+            cats = agent._scan_volume_categories(
+                "/System/Volumes/Data",
+                dir_state=lambda p: "ok" if p.startswith(home) else "missing",
+                du_runner=StorageCategoryTests.du_with(answers),
+                list_dir=lambda base: top_entries if base == home else [],
+                path_dev=lambda p: 1,
+            )
+        docs = next(c for c in cats if c["id"] == "documents")
+        self.assertEqual(docs, {"id": "documents", "megabytes": 41})
+
+    def test_internal_volume_documents_residual_omitted_when_home_unreadable(self):
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value="/Users/alice"):
+            cats = agent._scan_volume_categories(
+                "/System/Volumes/Data",
+                dir_state=lambda p: "denied",
+                du_runner=lambda paths: ("", 1),
+                path_dev=lambda p: 1,
+            )
+        self.assertEqual([c for c in cats if c["id"] == "documents"], [])
+
+    def test_external_volume_denied_root_emits_restricted_documents(self):
+        m = "/Volumes/SSD"
+        cats_denied = agent._scan_volume_categories(
+            m,
+            dir_state=lambda p: "denied" if p == m else "missing",
+            du_runner=lambda paths: ("", 1),
+            path_dev=lambda p: 2,
+        )
+        self.assertEqual(cats_denied, [{"id": "documents", "megabytes": 0, "restricted": True}])
+
+        cats_missing = agent._scan_volume_categories(
+            m,
+            dir_state=lambda p: "missing",
+            du_runner=lambda paths: ("", 0),
+            path_dev=lambda p: 2,
+        )
+        self.assertEqual(cats_missing, [])
+
+    def test_external_volume_categories_root_at_the_mount_point_without_double_counting(self):
+        m = "/Volumes/SSD"
+        existing = {m + "/Applications", m + "/Developer", m + "/.Trashes", m, m + "/Library", m + "/Projects"}
+        answers = {
+            (m + "/Applications",): (f"12000\t{m}/Applications\n", 0),
+            (m + "/Developer",): (f"8000\t{m}/Developer\n", 0),
+            (m + "/.Trashes",): (f"800\t{m}/.Trashes\n", 0),
+            (m + "/Projects",): (f"69200\t{m}/Projects\n", 0),
+        }
+        cats = agent._scan_volume_categories(
+            m,
+            dir_state=lambda p: "ok" if p in existing else "missing",
+            du_runner=StorageCategoryTests.du_with(answers),
+            list_dir=lambda base: [
+                f"{m}/Applications", f"{m}/Developer", f"{m}/Library",
+                f"{m}/.Trashes", f"{m}/.Spotlight-V100", f"{m}/Projects",
+            ],
+            path_dev=lambda p: 2,
+        )
+        # Applications (12000), Developer (8000), Library, .Trashes (800), and .Spotlight-V100
+        # are excluded from Documents -> only Projects (69200 KB ~= 68 MB) counts in Documents.
+        self.assertEqual(cats, [
+            {"id": "applications", "megabytes": 12},
+            {"id": "developer", "megabytes": 8},
+            {"id": "documents", "megabytes": 68},
+            {"id": "trash", "megabytes": 1},
+        ])
+
+    def test_external_denied_directory_marks_category_restricted(self):
+        m = "/Volumes/SSD"
+        state = lambda p: "denied" if p == m + "/Pictures" else "ok"
+        du = lambda paths: (f"12000\t{m}/Applications\n", 1)
+        cats = agent._scan_volume_categories(
+            m,
+            dir_state=state,
+            du_runner=du,
+            list_dir=lambda base: [f"{m}/Applications", f"{m}/Pictures", f"{m}/Data"],
+            path_dev=lambda p: 2,
+        )
+        self.assertEqual(next(c for c in cats if c["id"] == "photos"),
+                         {"id": "photos", "megabytes": 0, "restricted": True})
+
+    def test_external_du_silently_skipping_readable_dir_restricts_it(self):
+        m = "/Volumes/SSD"
+        answers = {
+            (m + "/Applications",): (f"12000\t{m}/Applications\n", 0),
+            (m + "/.Trashes",): ("", 0),
+            (m + "/Data",): (f"40000\t{m}/Data\n", 0),
+        }
+        cats = agent._scan_volume_categories(
+            m,
+            dir_state=lambda p: "ok",
+            du_runner=StorageCategoryTests.du_with(answers),
+            list_dir=lambda base: [f"{m}/Applications", f"{m}/Library", f"{m}/.Trashes", f"{m}/Data"],
+            path_dev=lambda p: 2,
+        )
+        self.assertTrue(next(c for c in cats if c["id"] == "trash")["restricted"])
+
+    def test_real_chmod_000_directory_is_denied_and_marks_documents_restricted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            denied = os.path.join(tmp, "Documents")
+            readable = os.path.join(tmp, "Projects")
+            os.makedirs(denied)
+            os.makedirs(readable)
+            with open(os.path.join(readable, "a.bin"), "wb") as handle:
+                handle.write(b"x" * (1024 * 1024))
+            os.chmod(denied, 0o000)
+            try:
+                if os.geteuid() != 0:
+                    self.assertEqual(agent._dir_state(denied), "denied")
+                    self.assertEqual(agent._dir_state(readable), "ok")
+                # Even when mocked as non-root or checked via du_runner, denied child sets restricted.
+                with patch.object(agent.os, "geteuid", return_value=0), \
+                     patch.object(agent, "console_user_home", return_value=tmp):
+                    cats = agent._scan_volume_categories(
+                        "/System/Volumes/Data",
+                        dir_state=(agent._dir_state if os.geteuid() != 0 else (lambda p: "denied" if p == denied else "ok")),
+                        du_runner=lambda paths: ("\n".join(f"1024\t{p}" for p in paths), 0),
+                        path_dev=lambda p: 1,
+                    )
+                docs = next(c for c in cats if c["id"] == "documents")
+                self.assertEqual(docs["restricted"], True)
+            finally:
+                os.chmod(denied, 0o700)
+
+    def test_run_du_treats_benign_file_provider_deadlock_as_ok_but_keeps_eperm_nonzero(self):
+        deadlock_proc = SimpleNamespace(
+            returncode=1,
+            communicate=lambda **kw: ("100\t/Users/alice/Drive\n", "du: /Users/alice/Drive/p: Resource deadlock avoided\n"),
+        )
+        with patch.object(agent.subprocess, "Popen", return_value=deadlock_proc):
+            out, code = agent._run_du(["/Users/alice/Drive"])
+        self.assertEqual(code, 0)
+        self.assertIn("/Users/alice/Drive", out)
+
+        eperm_proc = SimpleNamespace(
+            returncode=1,
+            communicate=lambda **kw: ("100\t/Users/alice/Documents\n", "du: /Users/alice/Documents: Operation not permitted\n"),
+        )
+        with patch.object(agent.subprocess, "Popen", return_value=eperm_proc):
+            _, code = agent._run_du(["/Users/alice/Documents"])
+        self.assertEqual(code, 1)
+
+        mixed_proc = SimpleNamespace(
+            returncode=1,
+            communicate=lambda **kw: ("", "du: p1: Resource deadlock avoided\ndu: p2: Permission denied\n"),
+        )
+        with patch.object(agent.subprocess, "Popen", return_value=mixed_proc):
+            _, code = agent._run_du(["/Users/alice/Documents"])
+        self.assertEqual(code, 1)
+
+    def test_volume_with_nothing_measured_yields_no_entry(self):
+        cats = agent._scan_volume_categories(
+            "/Volumes/Empty",
+            dir_state=lambda p: "missing",
+            du_runner=lambda paths: ("", 0),
+            path_dev=lambda p: 2,
+        )
+        self.assertEqual(cats, [])
+        self.assertEqual(
+            agent.storage_category_scan(
+                volumes=["/Volumes/Empty"],
+                dir_state=lambda p: "missing",
+                du_runner=lambda paths: ("", 0),
+                path_dev=lambda p: 2,
+            ),
+            [],
+        )
+
+    def test_scan_walks_internal_and_external_volumes_and_respects_extra_paths_and_st_dev(self):
+        home = "/Users/alice"
+        m = "/Volumes/SSD"
+        cfg = agent.storage_category_config({
+            "runtimes": [],
+            "storageCategories": {
+                "enabled": True,
+                "home": home,
+                "excludeVolumes": ["/Volumes/SkipMe"],
+                "extraPaths": {
+                    "models": [f"{home}/work/models", f"{m}/models"],
+                },
+            },
+        })
+        assert cfg is not None
+        # Nested extraPath inside ~/work must be deducted from Documents (no double-count),
+        # and ~/RemoteMount on a different st_dev must not be counted on the internal volume.
+        devs = {
+            "/System/Volumes/Data": 1,
+            f"{home}": 1,
+            f"{home}/Pictures": 1,
+            f"{home}/work": 1,
+            f"{home}/work/models": 1,
+            f"{home}/RemoteMount": 99,
+            m: 2,
+            f"{m}/models": 2,
+            f"{m}/Projects": 2,
+        }
+        answers = {
+            (f"{home}/Pictures",): (f"2048\t{home}/Pictures\n", 0),
+            (f"{home}/work/models",): (f"10240\t{home}/work/models\n", 0),
+            (f"{home}/work",): (f"15360\t{home}/work\n", 0),
+            (f"{m}/models",): (f"20480\t{m}/models\n", 0),
+            (f"{m}/Projects",): (f"51200\t{m}/Projects\n", 0),
+        }
+        existing = set(devs)
+        result = agent.storage_category_scan(
+            volumes=["/System/Volumes/Data", m],
+            config=cfg,
+            dir_state=lambda p: "ok" if p in existing else "missing",
+            du_runner=StorageCategoryTests.du_with(answers),
+            list_dir=lambda base: (
+                [f"{home}/Pictures", f"{home}/work", f"{home}/RemoteMount"]
+                if base == home else [f"{m}/models", f"{m}/Projects"]
+            ),
+            path_dev=lambda p: devs.get(p),
+        )
+        self.assertEqual([entry["volume"] for entry in result], ["/System/Volumes/Data", m])
+        internal_by_id = {c["id"]: c for c in result[0]["categories"]}
+        self.assertEqual(internal_by_id["photos"]["megabytes"], 2)
+        self.assertEqual(internal_by_id["models"]["megabytes"], 10)
+        # ~/work is 15 MB total minus 10 MB nested models = 5 MB Documents
+        self.assertEqual(internal_by_id["documents"]["megabytes"], 5)
+
+        ext_by_id = {c["id"]: c for c in result[1]["categories"]}
+        self.assertEqual(ext_by_id["models"]["megabytes"], 20)
+        self.assertEqual(ext_by_id["documents"]["megabytes"], 50)
+
+    def test_storage_category_config_parses_boolean_and_object_forms(self):
+        self.assertIsNone(agent.storage_category_config({"runtimes": []}))
+        self.assertIsNone(agent.storage_category_config({"runtimes": [], "storageCategories": False}))
+        self.assertIsNone(agent.storage_category_config({"runtimes": [], "storageCategories": {"enabled": False}}))
+        cli = agent.storage_category_config({"runtimes": [], "storageCategories": {"enabled": False, "home": "/Users/bob"}}, cli_enabled=True)
+        self.assertEqual(cli["home"], "/Users/bob")
+        obj = agent.storage_category_config({
+            "runtimes": [],
+            "storageCategories": {
+                "enabled": True,
+                "externalVolumes": False,
+                "excludeVolumes": ["/Volumes/TimeMachine/"],
+                "extraPaths": {"developer": ["/opt/homebrew"]},
+            },
+        })
+        self.assertFalse(obj["external_volumes"])
+        self.assertEqual(obj["exclude_volumes"], {"/Volumes/TimeMachine"})
+        self.assertEqual(obj["extra_paths"], {"developer": ["/opt/homebrew"]})
+
+    def _snapshot_with_categories(self, storage_probe, devs=None):
+        devs = devs if devs is not None else {"/System/Volumes/Data": 1, "/Volumes/ExternalSSD": 5}
+        df = ("Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n"
+              "/dev/disk3s5 500000000 134227000 365773000 27% 512 0 0 /System/Volumes/Data\n"
+              "/dev/disk5s1 1000000000 204800000 795200000 21% 512 0 0 /Volumes/ExternalSSD\n")
+        original_run = agent.run
+        original_sockets = agent.listening_sockets
+        original_probe = agent.probe_reachability
+        agent.run = lambda cmd, timeout=1: df if cmd[:1] == ["df"] else ""
+        agent.listening_sockets = lambda: {}
+        agent.probe_reachability = lambda *a: []
+        try:
+            with patch.object(agent, "_is_readonly_mount", return_value=False), \
+                 patch.object(agent, "_is_timemachine_volume", return_value=False), \
+                 patch.object(agent, "_df_row_dev", side_effect=lambda _device, mount: devs.get(mount)):
+                return agent.collect_snapshot(
+                    INVENTORY, allow_powermetrics=False, cpu_probe=None,
+                    storage_probe=storage_probe, procs={}, listeners={},
+                )
+        finally:
+            agent.run = original_run
+            agent.listening_sockets = original_sockets
+            agent.probe_reachability = original_probe
+
+    def test_categories_attach_to_each_volume_with_per_volume_residual(self):
+        probe = SimpleNamespace(
+            _config={"external_volumes": True, "exclude_volumes": set()},
+            sample=lambda: [
+                {"volume": "/System/Volumes/Data", "dev": 1, "categories": [
+                    {"id": "applications", "megabytes": 12000},
+                    {"id": "trash", "megabytes": 800},
+                ]},
+                {"volume": "/Volumes/ExternalSSD", "dev": 5, "categories": [
+                    {"id": "documents", "megabytes": 100000},
+                ]},
+            ],
+        )
+        snap = self._snapshot_with_categories(probe)
+        data = next(d for d in snap["disks"] if d["label"] == "/System/Volumes/Data")
+        external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
+        self.assertEqual(data["categories"], [
+            {"id": "applications", "megabytes": 12000},
+            {"id": "trash", "megabytes": 800},
+            {"id": "systemData", "megabytes": 131081 - 12800},
+        ])
+        self.assertEqual(external["categories"], [
+            {"id": "documents", "megabytes": 100000},
+            {"id": "systemData", "megabytes": 200000 - 100000},
+        ])
+
+    def test_categories_never_attach_to_a_different_disk_at_the_same_mount(self):
+        def probe(dev):
+            return SimpleNamespace(sample=lambda: [
+                {"volume": "/Volumes/ExternalSSD", "dev": dev, "categories": [{"id": "documents", "megabytes": 100000}]},
+            ])
+        for dev, attached in ((7, False), (None, False), (5, True)):
+            with self.subTest(dev=dev):
+                snap = self._snapshot_with_categories(probe(dev))
+                external = next(d for d in snap["disks"] if d["label"] == "/Volumes/ExternalSSD")
+                self.assertEqual("categories" in external, attached)
+
+    def test_df_row_dev_follows_the_rows_device_node(self):
+        with patch.object(agent.os, "stat", return_value=SimpleNamespace(st_rdev=42)) as stat_mock:
+            self.assertEqual(agent._df_row_dev("disk5s1", "/Volumes/X"), 42)
+            stat_mock.assert_called_with("/dev/disk5s1")
+        with patch.object(agent, "_path_dev", return_value=9):
+            self.assertEqual(agent._df_row_dev("disk3s1s1", "/"), 9)
+        with patch.object(agent.os, "stat", side_effect=OSError):
+            self.assertIsNone(agent._df_row_dev("disk9s1", "/Volumes/Gone"))
+
+    def test_scan_drops_a_volume_swapped_or_unmounted_while_measuring(self):
+        for devs, kept in (([5, 5], True), ([5, 7], False), ([None, None], False), ([5, None], False)):
+            with self.subTest(devs=devs):
+                reads = iter(devs)
+                with patch.object(agent, "_scan_volume_categories",
+                                  return_value=[{"id": "documents", "megabytes": 1}]):
+                    result = agent.storage_category_scan(["/Volumes/X"], path_dev=lambda _p: next(reads))
+                self.assertEqual(result, [{"volume": "/Volumes/X", "dev": 5,
+                                           "categories": [{"id": "documents", "megabytes": 1}]}] if kept else [])
+
+    def test_categories_stay_absent_without_probe(self):
+        snap = self._snapshot_with_categories(None)
+        self.assertTrue(snap["disks"])
+        for disk in snap["disks"]:
+            self.assertNotIn("categories", disk)
+        no_sample = SimpleNamespace(_config={"external_volumes": True}, sample=lambda: None)
+        snap = self._snapshot_with_categories(no_sample)
+        data = next(d for d in snap["disks"] if d["label"] == "/System/Volumes/Data")
+        self.assertNotIn("categories", data)
+
+    def test_started_probe_never_blocks_requests_on_the_first_du(self):
+        gate = threading.Event()
+        def slow_scan(*args, **kwargs):
+            gate.wait(2)
+            return [{"volume": "/System/Volumes/Data", "categories": [{"id": "documents", "megabytes": 1}]}]
+        probe = agent.StorageCategoryProbe(interval=60)
+        with patch.object(agent, "storage_category_scan", side_effect=slow_scan):
+            probe.start()
+            t0 = time.monotonic()
+            sample = probe.sample()
+            elapsed = time.monotonic() - t0
+            self.assertIsNone(sample)
+            self.assertLess(elapsed, 1.0)
+        gate.set()
+        for _ in range(60):
+            if probe.sample() is not None:
+                break
+            time.sleep(0.05)
+        self.assertEqual(probe.sample()[0]["volume"], "/System/Volumes/Data")
+        probe.stop()
+
+    def test_probe_retries_at_retry_interval_without_concurrent_scans(self):
+        calls = []
+        active = 0
+        overlap = False
+        done = threading.Event()
+
+        def flaky_scan(*args, **kwargs):
+            nonlocal active, overlap
+            active += 1
+            if active > 1:
+                overlap = True
+            calls.append(time.monotonic())
+            try:
+                if len(calls) == 1:
+                    raise RuntimeError("transient du error")
+                done.set()
+                return [{"volume": "/System/Volumes/Data", "categories": [{"id": "documents", "megabytes": 3}]}]
+            finally:
+                active -= 1
+
+        probe = agent.StorageCategoryProbe(interval=60.0, retry_interval=0.05)
+        with patch.object(agent, "storage_category_scan", side_effect=flaky_scan):
+            probe.start()
+            self.assertTrue(done.wait(2.0), "probe did not retry within retry_interval")
+            deadline = time.monotonic() + 2.0
+            while probe.sample() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            probe.stop()
+        self.assertFalse(overlap)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertLess(calls[1] - calls[0], 1.0, "retry waited the full interval instead of retry_interval")
+        self.assertEqual(probe.sample()[0]["volume"], "/System/Volumes/Data")
+
+    def test_unstarted_probe_computes_inline_for_once_mode(self):
+        probe = agent.StorageCategoryProbe(interval=60)
+        with patch.object(agent, "storage_category_scan",
+                          return_value=[{"volume": "/System/Volumes/Data",
+                                         "categories": [{"id": "documents", "megabytes": 5}]}]):
+            self.assertEqual(probe.sample(), [{"volume": "/System/Volumes/Data",
+                                               "categories": [{"id": "documents", "megabytes": 5}]}])
+
+    def test_tilde_paths_expand_for_root_console_user_headless_and_non_root_agent(self):
+        fake = "/Users/consoleuser"
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value=fake):
+            self.assertEqual(agent.expand_category_path("~/Pictures"), fake + "/Pictures")
+            self.assertEqual(agent.expand_category_path("~/.Trash"), fake + "/.Trash")
+            self.assertEqual(agent.expand_category_path("/Applications"), "/Applications")
+        # Root daemon with no logged-in console user must NOT resolve ~ to /var/root.
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value=None):
+            self.assertIsNone(agent.expand_category_path("~/Pictures"))
+            self.assertEqual(
+                agent._scan_volume_categories("/System/Volumes/Data", dir_state=lambda p: "ok", du_runner=lambda p: ("", 0)),
+                [],
+            )
+        # Non-root user agent uses its own HOME rather than /dev/console.
+        with patch.object(agent.os, "geteuid", return_value=501), \
+             patch.object(agent, "console_user_home", return_value="/Users/other"), \
+             patch.dict(os.environ, {"HOME": "/Users/self"}):
+            self.assertEqual(agent.expand_category_path("~/Pictures"), "/Users/self/Pictures")
+
+    def test_internal_scan_roots_at_the_console_user_home(self):
+        fake = "/Users/consoleuser"
+        calls: list[list[str]] = []
+        def du(paths):
+            calls.append(list(paths))
+            return ("\n".join(f"0\t{p}" for p in paths), 0)
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value=fake):
+            agent._scan_volume_categories(
+                "/System/Volumes/Data",
+                dir_state=lambda p: "ok" if p == fake + "/Pictures" else "missing",
+                du_runner=du,
+                path_dev=lambda p: 1,
+            )
+        self.assertIn([fake + "/Pictures"], calls)
+
+    def test_documents_residual_restricts_when_an_entry_is_missing_from_du_output(self):
+        home = "/Users/alice"
+        answers = {
+            (f"{home}/Desktop", f"{home}/Documents"): (f"700\t{home}/Desktop\n", 0),
+        }
+        with patch.object(agent.os, "geteuid", return_value=0), \
+             patch.object(agent, "console_user_home", return_value=home):
+            cats = agent._scan_volume_categories(
+                "/System/Volumes/Data",
+                dir_state=lambda p: "ok" if p.startswith(home) else "missing",
+                du_runner=StorageCategoryTests.du_with(answers),
+                list_dir=lambda base: [f"{home}/Desktop", f"{home}/Documents"] if base == home else [],
+                path_dev=lambda p: 1,
+            )
+        self.assertEqual(next(c for c in cats if c["id"] == "documents"),
+                         {"id": "documents", "megabytes": 1, "restricted": True})
+
+    def test_resolve_fda_target_is_only_the_installed_bundle(self):
+        with tempfile.TemporaryDirectory(dir=HERE / "tests") as directory:
+            installed = Path(directory) / agent.BRANDED_APP_BUNDLE_NAME
+            installed.mkdir()
+            with patch.object(agent, "_signed_with_hardened_runtime", return_value=True):
+                self.assertEqual(agent.resolve_fda_target(installed_app=installed), str(installed))
+            # A leftover launcher without the Hardened Runtime is never offered.
+            with patch.object(agent, "_signed_with_hardened_runtime", return_value=False):
+                self.assertIsNone(agent.resolve_fda_target(installed_app=installed))
+            # No interpreter fallback, whatever Python is running.
+            self.assertIsNone(agent.resolve_fda_target(installed_app=Path(directory) / "Absent.app"))
+
+    def test_setup_fda_opens_the_bundle_and_refuses_without_one(self):
+        opened = []
+        with patch.object(agent, "_resolve_scan_home", return_value="/Users/alice"), \
+             patch.object(agent.sys, "platform", "darwin"), \
+             patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SSH_CONNECTION", None)
+            app = "/Library/Application Support/ai.onyx.sparkdash-mac-agent/SparkDash Mac Agent.app"
+            with patch.object(agent, "resolve_fda_target", return_value=app):
+                rc = agent.setup_fda(
+                    open_ui=None,
+                    opener=lambda cmd, **kw: opened.append(cmd),
+                    dir_state=lambda p: "denied" if p.endswith("Documents") else "ok",
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(opened, [
+                    ["open", "-R", app],
+                    ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"],
+                ])
+                opened.clear()
+                self.assertEqual(agent.setup_fda(open_ui=False, opener=lambda cmd, **kw: opened.append(cmd),
+                                                 dir_state=lambda p: "denied"), 0)
+                self.assertEqual(opened, [])
+            out = io.StringIO()
+            with patch.object(agent, "resolve_fda_target", return_value=None), redirect_stdout(out):
+                rc = agent.setup_fda(open_ui=True, opener=lambda cmd, **kw: opened.append(cmd),
+                                     dir_state=lambda p: "denied")
+            self.assertEqual(rc, 1)
+            self.assertEqual(opened, [])
+            self.assertIn("Do not grant Full Disk Access to python3", out.getvalue())
+            self.assertNotIn("Python.app under", out.getvalue())
+
+class EfficiencyAndPowerTests(unittest.TestCase):
+    def test_cpu_percent_from_ticks_handles_wraparound_and_zero_delta(self):
+        prev = [(0xFFFFFFF0, 10, 100, 0), (50, 50, 100, 0)]
+        cur = [(0x00000006, 20, 168, 0), (50, 50, 100, 0)]
+        # Core 0: du=22, ds=10, di=68, dn=0 => busy=32/100 = 32.0%
+        # Core 1: all deltas 0 => 0.0%
+        sample = agent._cpu_percent_from_ticks(prev, cur)
+        self.assertEqual(sample["source"], "mach")
+        self.assertEqual(sample["perCorePercent"], [32.0, 0.0])
+        self.assertEqual(sample["usagePercent"], 16.0)
+
+    def test_native_probes_spawn_zero_background_threads_in_serve_mode(self):
+        if agent.sys.platform != "darwin":
+            self.skipTest("native macOS Mach/BSD probes require darwin")
+        cpu_probe = agent.CpuProbe()
+        net_probe = agent.NetworkProbe()
+        cpu_probe.start()
+        net_probe.start()
+        try:
+            self.assertIsNone(cpu_probe._thread, "native CpuProbe should not spawn an idle thread")
+            self.assertIsNone(net_probe._thread, "native NetworkProbe should not spawn an idle thread")
+            sample = cpu_probe.sample()
+            self.assertIsNotNone(sample)
+            self.assertEqual(sample["source"], "mach")
+            self.assertIsInstance(sample["perCorePercent"], list)
+            self.assertGreater(len(sample["perCorePercent"]), 0)
+            self.assertIsNotNone(net_probe.counters_for("lo0"))
+        finally:
+            cpu_probe.stop()
+            net_probe.stop()
+
+    def test_serve_caches_reuses_static_and_slow_probes_and_scales_on_battery(self):
+        battery = [False]
+        caches = agent._ServeCaches(battery_check=lambda: battery[0])
+        calls = {"n": 0}
+
+        def produce():
+            calls["n"] += 1
+            return f"v{calls['n']}"
+
+        self.assertEqual(caches.get_or_compute("static", None, produce), "v1")
+        self.assertEqual(caches.get_or_compute("static", None, produce), "v1")
+        self.assertEqual(calls["n"], 1)
+
+        self.assertEqual(caches.effective_ttl(10.0), 10.0)
+        battery[0] = True
+        caches._battery_at = None  # force re-check
+        self.assertEqual(caches.effective_ttl(10.0), 10.0 * agent.BATTERY_TTL_MULTIPLIER)
+
+    def test_sample_cache_stretches_default_ttl_on_battery_without_marking_stale(self):
+        cache = agent.SampleCache({}, False, ttl=agent.SAMPLE_TTL_S)
+        cache._caches = agent._ServeCaches(battery_check=lambda: True)
+        self.assertEqual(cache._effective_ttl(), agent.BATTERY_SAMPLE_TTL_S)
+        cache._sample = {"schema": agent.SCHEMA, "unavailable": []}
+        cache._at = 100.0
+        with patch.object(agent.time, "monotonic", return_value=104.0):
+            resp = cache._response()
+        self.assertFalse(resp["sampleStale"], "4s age must stay fresh under 6s battery TTL")
+
+    def test_storage_probe_delta_trigger_rescans_only_changed_volume(self):
+        calls = []
+        done = threading.Event()
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if volumes is None:
+                return [
+                    {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]},
+                    {"volume": "/Volumes/MacData", "dev": 2, "categories": [{"id": "documents", "megabytes": 900}]},
+                ]
+            done.set()
+            return [
+                {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 800}]},
+            ]
+
+        used_map = {"/System/Volumes/Data": 1000, "/Volumes/MacData": 2000}
+        dev_map = {"/System/Volumes/Data": 1, "/Volumes/MacData": 2}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", side_effect=lambda d, m: dev_map.get(m)), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/MacData"}):
+            probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0, idle_pause_s=300.0)
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(calls[0])
+
+                # Small change (< 128 MB) does not trigger a rescan.
+                used_map["/System/Volumes/Data"] = 1050
+                self.assertFalse(probe.notify_activity([
+                    {"label": "/System/Volumes/Data", "device": "disk3s5", "used": 999999},
+                    {"label": "/Volumes/MacData", "device": "disk4s1", "used": 2010},
+                ]))
+
+                # Large download (+300 MB) on internal volume wakes a targeted single-volume scan.
+                used_map["/System/Volumes/Data"] = 1300
+                self.assertTrue(probe.notify_activity([
+                    {"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1300},
+                    {"label": "/Volumes/MacData", "device": "disk4s1", "used": 2010},
+                ]))
+                self.assertTrue(done.wait(2.0), "delta-triggered rescan did not run")
+                time.sleep(0.05)
+                self.assertEqual(calls[1], ["/System/Volumes/Data"])
+                by_vol = {v["volume"]: v for v in probe.sample()}
+                self.assertEqual(by_vol["/System/Volumes/Data"]["categories"][0]["megabytes"], 800)
+                self.assertEqual(by_vol["/Volumes/MacData"]["categories"][0]["megabytes"], 900)
+            finally:
+                probe.stop()
+
+    def test_storage_probe_respects_exclusions_and_detects_same_path_swap(self):
+        calls = []
+        swapped_done = threading.Event()
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if volumes is None:
+                return [
+                    {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]},
+                    {"volume": "/Volumes/Work", "dev": 10, "categories": [{"id": "documents", "megabytes": 400}]},
+                ]
+            swapped_done.set()
+            return [
+                {"volume": "/Volumes/Work", "dev": 11, "categories": [{"id": "documents", "megabytes": 410}]},
+            ]
+
+        used_map = {"/System/Volumes/Data": 1000, "/Volumes/Work": 2000, "/Volumes/Excluded": 5000}
+        dev_map = {"/System/Volumes/Data": 1, "/Volumes/Work": 10, "/Volumes/Excluded": 20}
+        cfg = {"external_volumes": True, "exclude_volumes": {"/Volumes/Excluded"}}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", side_effect=lambda d, m: dev_map.get(m)), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}):
+            probe = agent.StorageCategoryProbe(
+                interval=3600.0, config=cfg, delta_mb=128, min_rescan_s=0.0, idle_pause_s=300.0,
+            )
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+
+                # Excluded and network mounts must never be queued for targeted scans.
+                self.assertFalse(probe.notify_activity([
+                    {"label": "/Volumes/Excluded", "device": "disk5s1", "used": 5000},
+                    {"label": "/Volumes/NAS", "device": "//nas/share", "used": 8000},
+                ]))
+                self.assertEqual(len(calls), 1)
+
+                # Same-path volume swap (dev 10 -> 11) with identical usage must still rescan.
+                dev_map["/Volumes/Work"] = 11
+                self.assertTrue(probe.notify_activity([
+                    {"label": "/Volumes/Work", "device": "disk6s1", "used": 2000},
+                ]))
+                self.assertTrue(swapped_done.wait(2.0), "same-path volume swap did not trigger rescan")
+                self.assertEqual(calls[1], ["/Volumes/Work"])
+            finally:
+                probe.stop()
+
+    def test_storage_probe_debounce_holds_when_polled_during_active_scan(self):
+        in_scan = threading.Event()
+        release_scan = threading.Event()
+        calls = []
+
+        def fake_scan(volumes=None, config=None):
+            calls.append(volumes)
+            if len(calls) == 2:
+                in_scan.set()
+                release_scan.wait(2.0)
+            return [{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 500}]}]
+
+        used_map = {"/System/Volumes/Data": 1000}
+        with patch.object(agent, "storage_category_scan", side_effect=fake_scan), \
+             patch.object(agent, "_volume_used_mb", side_effect=lambda m: used_map.get(m)), \
+             patch.object(agent, "_df_row_dev", return_value=1), \
+             patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data"}):
+            probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=60.0, idle_pause_s=300.0)
+            probe.start()
+            try:
+                deadline = time.monotonic() + 2.0
+                while probe.sample() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                # Simulate >60s elapsed so one delta scan starts.
+                probe._last_scan_at = time.monotonic() - 120.0
+                used_map["/System/Volumes/Data"] = 1500
+                self.assertTrue(probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1500}]))
+                self.assertTrue(in_scan.wait(2.0))
+                # Poll again WHILE scan #2 is still running against old baseline: must NOT queue scan #3.
+                probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1500}])
+                release_scan.set()
+                time.sleep(0.15)
+                self.assertEqual(len(calls), 2, "polling during an active scan must not trigger a back-to-back rescan")
+            finally:
+                release_scan.set()
+                probe.stop()
+
+    def test_native_mach_reads_do_not_leak_host_port_send_rights(self):
+        if agent.sys.platform != "darwin":
+            self.skipTest("Mach port check requires darwin")
+        import ctypes
+        native = agent._get_native()
+        self.assertIsNotNone(native)
+        libc = native._libc
+        libc.mach_port_get_refs.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_uint)]
+        libc.mach_port_get_refs.restype = ctypes.c_int
+
+        def refs():
+            r = ctypes.c_uint(0)
+            kr = libc.mach_port_get_refs(native._task_port, native._host_port, 0, ctypes.byref(r))
+            self.assertEqual(kr, 0)
+            return r.value
+
+        before = refs()
+        for _ in range(10):
+            self.assertIsNotNone(native.vm_stat())
+            self.assertIsNotNone(native.cpu_ticks())
+        after = refs()
+        self.assertEqual(after, before, f"host port send rights leaked: {before} -> {after}")
+
+    def test_serve_caches_caps_battery_powermetrics_ttl_and_force_invalidates_route(self):
+        caches = agent._ServeCaches(battery_check=lambda: True)
+        val, age = caches.get_or_compute_with_age(
+            "powermetrics", agent.POWERMETRICS_TTL_S, lambda: "pm1",
+            max_battery_ttl=agent.POWERMETRICS_BATTERY_TTL_S,
+        )
+        self.assertEqual((val, age), ("pm1", 0.0))
+        # At 9s (> POWERMETRICS_BATTERY_TTL_S=8s), battery cache must expire instead of 10s+.
+        caches._entries["powermetrics"] = (time.monotonic() - 9.0, "pm1")
+        val2, age2 = caches.get_or_compute_with_age(
+            "powermetrics", agent.POWERMETRICS_TTL_S, lambda: "pm2",
+            max_battery_ttl=agent.POWERMETRICS_BATTERY_TTL_S,
+        )
+        self.assertEqual((val2, age2), ("pm2", 0.0))
+
+        # Forced SampleCache.get(force=True) invalidates cached default_interface.
+        caches.get_or_compute("default_interface", 30.0, lambda: "en0")
+        caches.invalidate("default_interface", "powermetrics")
+        self.assertNotIn("default_interface", caches._entries)
+        self.assertNotIn("powermetrics", caches._entries)
+
+    def test_storage_probe_poll_during_periodic_full_scan_does_not_retrigger_scan(self):
+        probe = agent.StorageCategoryProbe(interval=60.0, delta_mb=128, min_rescan_s=60.0)
+        probe._sample = [{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]}]
+        probe._last_scan_at = time.monotonic() - 120.0  # overdue periodic interval
+        probe._scanning = set()  # full scan currently running
+        probe._wake.clear()
+        with patch.object(agent, "_volume_used_mb", return_value=1000), \
+             patch.object(agent, "_df_row_dev", return_value=1):
+            woke = probe.notify_activity([{"label": "/System/Volumes/Data", "device": "disk3s5", "used": 1000}])
+        self.assertFalse(woke, "poll during an active full scan must not wake a second full scan")
+        self.assertFalse(probe._wake.is_set())
+
+    def test_storage_probe_refresh_drops_network_shares_and_clears_baseline_on_discarded_swap(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0)
+        probe._sample = [
+            {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]},
+            {"volume": "/Volumes/Work", "dev": 10, "categories": [{"id": "documents", "megabytes": 200}]},
+        ]
+        probe._volume_used_mb = {"/System/Volumes/Data": 1000, "/Volumes/Work": 2000}
+        probe._volume_dev = {"/System/Volumes/Data": 1, "/Volumes/Work": 10}
+        probe._last_scan_at = time.monotonic() - 120.0
+
+        # Network share "/Volumes/NetShare" with stripped device "disk7" is filtered out by df -kl.
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}), \
+             patch.object(agent, "storage_category_scan", return_value=[]) as scan_mock:
+            self.assertTrue(probe._refresh(volumes=["/Volumes/NetShare"]))
+            scan_mock.assert_not_called()
+
+        # When targeted scan discards "/Volumes/Work" (mid-scan swap: dev 10 -> 11), both baselines
+        # are cleared so the next poll re-queues it even at the same used MB.
+        dev_seq = iter([10, 11])
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Work"}), \
+             patch.object(agent, "_path_dev", side_effect=lambda _m: next(dev_seq)), \
+             patch.object(agent, "storage_category_scan", return_value=[]):
+            self.assertTrue(probe._refresh(volumes=["/Volumes/Work"]))
+        self.assertNotIn("/Volumes/Work", probe._volume_used_mb)
+        self.assertNotIn("/Volumes/Work", probe._volume_dev)
+        with patch.object(agent, "_volume_used_mb", return_value=2000), \
+             patch.object(agent, "_df_row_dev", return_value=11), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False):
+            self.assertTrue(probe.notify_activity([{"label": "/Volumes/Work", "device": "disk6s1", "used": 2000}]))
+            self.assertIn("/Volumes/Work", probe._pending_volumes)
+
+    def test_storage_probe_stable_empty_volume_keeps_baseline_without_rescan_loop(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0, delta_mb=128, min_rescan_s=0.0)
+        probe._sample = [
+            {"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]},
+        ]
+        probe._volume_used_mb = {"/System/Volumes/Data": 1000}
+        probe._volume_dev = {"/System/Volumes/Data": 1}
+        probe._last_scan_at = time.monotonic() - 120.0
+
+        # Stable empty external volume (dev stays 30, 0 categories returned): baseline must be kept.
+        with patch.object(agent.StorageCategoryProbe, "_eligible_scan_volumes",
+                          return_value={"/System/Volumes/Data", "/Volumes/Empty"}), \
+             patch.object(agent, "_path_dev", return_value=30), \
+             patch.object(agent, "_volume_used_mb", return_value=50), \
+             patch.object(agent, "storage_category_scan", return_value=[]):
+            self.assertTrue(probe._refresh(volumes=["/Volumes/Empty"]))
+        self.assertEqual(probe._volume_used_mb.get("/Volumes/Empty"), 50)
+        self.assertEqual(probe._volume_dev.get("/Volumes/Empty"), 30)
+
+        # Subsequent polls at the same device & usage must NOT re-queue "/Volumes/Empty".
+        probe._last_scan_at = time.monotonic() - 120.0
+        with patch.object(agent, "_volume_used_mb", return_value=50), \
+             patch.object(agent, "_df_row_dev", return_value=30), \
+             patch.object(agent, "_is_readonly_mount", return_value=False), \
+             patch.object(agent, "_is_timemachine_volume", return_value=False):
+            self.assertFalse(probe.notify_activity([{"label": "/Volumes/Empty", "device": "disk8s1", "used": 50}]))
+            self.assertNotIn("/Volumes/Empty", probe._pending_volumes)
+
+    def test_sample_cache_hit_touches_activity_outside_lock_without_statvfs(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0)
+        cache = agent.SampleCache({}, False, storage_probe=probe, ttl=60.0)
+        cache._sample = {
+            "schema": agent.SCHEMA,
+            "disks": [{"label": "/Volumes/StalledNFS", "device": "//nas/share", "used": 100}],
+            "unavailable": [],
+        }
+        cache._at = time.monotonic()
+        lock_held_during_touch = []
+        orig_touch = probe.touch_activity
+
+        def spy_touch():
+            # If SampleCache._lock were held, non-blocking acquire would fail.
+            acquired = cache._lock.acquire(blocking=False)
+            lock_held_during_touch.append(not acquired)
+            if acquired:
+                cache._lock.release()
+            return orig_touch()
+
+        with patch.object(probe, "touch_activity", side_effect=spy_touch), \
+             patch.object(agent, "_volume_used_mb", side_effect=AssertionError("cache hit must not call statvfs")):
+            resp = cache.get()
+        self.assertEqual(resp["schema"], agent.SCHEMA)
+        self.assertEqual(lock_held_during_touch, [False])
+
+    def test_sample_cache_hit_returns_immediately_while_refresh_statvfs_is_stalled(self):
+        probe = agent.StorageCategoryProbe(interval=3600.0)
+        cache = agent.SampleCache({}, False, storage_probe=probe, ttl=60.0)
+        cache._sample = {"schema": agent.SCHEMA, "disks": [], "unavailable": []}
+        cache._at = time.monotonic()
+
+        in_statvfs = threading.Event()
+        release_statvfs = threading.Event()
+
+        def stalled_used_mb(_mount):
+            in_statvfs.set()
+            release_statvfs.wait(2.0)
+            return 1000
+
+        with patch.object(agent, "storage_category_scan",
+                          return_value=[{"volume": "/System/Volumes/Data", "dev": 1, "categories": [{"id": "documents", "megabytes": 100}]}]), \
+             patch.object(agent, "_volume_used_mb", side_effect=stalled_used_mb):
+            refresh_thread = threading.Thread(target=probe._refresh, daemon=True)
+            refresh_thread.start()
+            try:
+                self.assertTrue(in_statvfs.wait(2.0), "refresh did not reach statvfs")
+                started = time.monotonic()
+                resp = cache.get()
+                elapsed = time.monotonic() - started
+                self.assertEqual(resp["schema"], agent.SCHEMA)
+                self.assertLess(elapsed, 0.25, "cache hit blocked on stalled refresh statvfs")
+            finally:
+                release_statvfs.set()
+                refresh_thread.join(2.0)
+
+    def test_sample_cache_advances_gpu_sample_age_without_mutating_cached_sample(self):
+        cache = agent.SampleCache({}, True, ttl=60.0)
+        cache._sample = {
+            "schema": agent.SCHEMA,
+            "gpu": {"powermetrics": "ok", "sampleAgeSeconds": 3.5},
+            "unavailable": [],
+        }
+        cache._at = 100.0
+        with patch.object(agent.time, "monotonic", return_value=106.0):
+            resp = cache._response()
+        self.assertEqual(resp["gpu"]["sampleAgeSeconds"], 9.5)
+        self.assertEqual(cache._sample["gpu"]["sampleAgeSeconds"], 3.5)
+
+    def test_du_command_uses_taskpolicy_background_and_nice_on_macos(self):
+        with patch.object(agent.sys, "platform", "darwin"), \
+             patch.object(agent.os.path, "exists", return_value=True):
+            cmd = agent._du_command(["/Applications"])
+        self.assertEqual(cmd, ["/usr/sbin/taskpolicy", "-b", "/usr/bin/nice", "-n", "19", "du", "-xsk", "--", "/Applications"])
+
+    def test_launchd_plists_enable_background_and_low_priority_io(self):
+        for name in ("ai.onyx.sparkdash-mac-agent.plist", "ai.onyx.sparkdash-mac-agent.privileged.plist"):
+            text = (HERE / name).read_text(encoding="utf-8")
+            self.assertIn("<key>ProcessType</key>\n    <string>Background</string>", text, name)
+            self.assertIn("<key>LowPriorityIO</key>\n    <true/>", text, name)
+            self.assertIn("<key>LowPriorityBackgroundIO</key>\n    <true/>", text, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
