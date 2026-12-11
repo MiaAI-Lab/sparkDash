@@ -444,6 +444,7 @@ export interface MacPhysicalMemory {
   other: number;
 }
 
+
 export interface RamMetrics {
   used: number;
   total: number;
@@ -1841,6 +1842,12 @@ export interface HistoryStat {
   avg: number;
   max: number;
   min?: number;
+  /**
+   * Median of the bucket's samples — active samples only for the rate series
+   * (genTps/prefillTps, matching activeSum/activeCount). Absent on legacy
+   * buckets and on derived series; the chart line falls back to `avg`.
+   */
+  p50?: number;
   /** Samples behind the bucket; only the insights endpoint asks for it. */
   n?: number;
   activeSum?: number;

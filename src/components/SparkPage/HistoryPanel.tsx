@@ -94,12 +94,18 @@ interface ChartDef {
   title: string;
   series: HistoryChartSeries[];
   format: (v: number) => string;
+  /** The bucket grid the chart draws on: its own bucket starts and width. */
+  timeline: number[];
+  stepMs: number;
   yMin?: number;
   yMax?: number;
   yUnit?: number;
   thresholds?: HistoryThreshold[];
   kvPort?: number;
 }
+
+/** A chart's content before the panel attaches the grid it draws on. */
+type ChartBody = Omit<ChartDef, "timeline" | "stepMs">;
 
 /** The live pool reading behind one endpoint's KV chart. */
 interface KvPoolReading {
@@ -157,13 +163,31 @@ function kvTokenNote(t: TFunction, pool: KvPoolReading | undefined): ((value: nu
   return () => t("history.kvPoolTokens", { tokens: total });
 }
 
-/** Every bucket start in the response (unit and LLM points), ascending. */
-export function buildTimeline(data: MetricsHistoryData): number[] {
-  const ts = new Set<number>();
-  for (const p of data.points) ts.add(p.t);
-  for (const e of data.llm) for (const p of e.points) ts.add(p.t);
-  for (const e of data.cache?.endpoints ?? []) for (const p of e.points) ts.add(p.t);
-  return [...ts].sort((a, b) => a - b);
+/** The bucket grid a chart draws on: the bucket starts it has values for, and their width. */
+export interface HistoryGrid {
+  timeline: number[];
+  stepMs: number;
+}
+
+/**
+ * One grid per chart domain. The unit series, the LLM endpoints and the cache sidecar each
+ * bucket on their own tier — the LLM endpoints keep coarser buckets than the unit series, so
+ * a chart that mixed the two grids drew every LLM bucket as a lone tick (each bucket was
+ * isolated between foreign unit timestamps). A chart draws on its own grid's timeline, and
+ * joins only across its own consecutive buckets.
+ */
+export function buildGrids(data: MetricsHistoryData): { unit: HistoryGrid; llm: HistoryGrid; cache: HistoryGrid } {
+  const unitTs = new Set<number>();
+  for (const p of data.points) unitTs.add(p.t);
+  const llmTs = new Set<number>();
+  for (const e of data.llm) for (const p of e.points) llmTs.add(p.t);
+  const cacheTs = new Set<number>();
+  for (const e of data.cache?.endpoints ?? []) for (const p of e.points) cacheTs.add(p.t);
+  return {
+    unit: { timeline: [...unitTs].sort((a, b) => a - b), stepMs: data.stepMs },
+    llm: { timeline: [...llmTs].sort((a, b) => a - b), stepMs: data.llmStepMs ?? data.stepMs },
+    cache: { timeline: [...cacheTs].sort((a, b) => a - b), stepMs: data.cache?.stepMs ?? data.stepMs },
+  };
 }
 
 function aligned<P extends { t: number }>(
@@ -175,7 +199,7 @@ function aligned<P extends { t: number }>(
   const at = new Map<number, HistoryStat>();
   for (const p of points) {
     const v = pick(p);
-    if (v) at.set(p.t, map ? { avg: map(v.avg), max: map(v.max), min: v.min != null ? map(v.min) : undefined } : v);
+    if (v) at.set(p.t, map ? { avg: map(v.avg), max: map(v.max), min: v.min != null ? map(v.min) : undefined, p50: v.p50 != null ? map(v.p50) : undefined } : v);
   }
   return timeline.map((t) => at.get(t) ?? null);
 }
@@ -214,14 +238,18 @@ const gibLabel = (v: number) => `${v < 10 ? v.toFixed(2) : v.toFixed(1)} GiB`;
 /** A figure with no meaningful peak of its own (percentages, counts, quantiles). */
 const flat = (v: number | undefined | null): HistoryStat | null => (v == null ? null : { avg: v, max: v });
 
-function buildCacheCharts(data: MetricsHistoryData, timeline: readonly number[], t: TFunction): ChartDef[] {
+function buildCacheCharts(
+  data: MetricsHistoryData,
+  grid: HistoryGrid,
+  t: TFunction,
+): ChartBody[] {
   const cache = data.cache;
   if (!cache) return [];
-  const scalar = cacheScalars(timeline, cache);
+  const scalar = cacheScalars(grid.timeline, cache);
   if (!scalar) return [];
   const p = scalar.points;
   const port = scalar.port;
-  const charts: ChartDef[] = [];
+  const charts: ChartBody[] = [];
 
   const reuse = p.map((x) => flat(x?.reusePct));
   if (hasAny(reuse)) {
@@ -302,7 +330,7 @@ function buildCacheCharts(data: MetricsHistoryData, timeline: readonly number[],
 
 function buildCharts(
   data: MetricsHistoryData,
-  timeline: readonly number[],
+  grids: { unit: HistoryGrid; llm: HistoryGrid; cache: HistoryGrid },
   kind: string | undefined,
   platform: string | undefined,
   temperatureUnit: "celsius" | "fahrenheit",
@@ -310,6 +338,8 @@ function buildCharts(
   kvPools: ReadonlyMap<number, KvPoolReading> = new Map(),
 ): ChartDef[] {
   const pts = data.points;
+  const timeline = grids.unit.timeline;
+  const llmTimeline = grids.llm.timeline;
   const f = temperatureUnit === "fahrenheit";
   const toTemp = f ? (c: number) => (c * 9) / 5 + 32 : undefined;
   const temp = (v: number) => `${Math.round(v)}°${f ? "F" : "C"}`;
@@ -343,7 +373,7 @@ function buildCharts(
   // chart say what consumed the pool (#336). A NAS shares the one-pool model but has no GPU side,
   // so its split would always be a flat zero line. A discrete card's `used` figure is the GPU's
   // alone, so there is nothing to split and no chart is added.
-  const memSplit: ChartDef | null =
+  const memSplit: ChartBody | null =
     kind !== "nas" && gpuUsed && sysUsed && hasAny(gpuUsed) && hasAny(sysUsed)
       ? {
           id: "memSplit",
@@ -352,34 +382,34 @@ function buildCharts(
           yMin: 0,
           yUnit: 1024,
           series: [
-            { key: "memGpuMB", label: "GPU", color: "var(--color-violet)", band: "max", values: gpuUsed },
-            { key: "memSysMB", label: t("history.system"), color: "var(--color-info)", band: "max", values: sysUsed },
+            { key: "memGpuMB", label: "GPU", color: "var(--color-violet)", band: true, values: gpuUsed },
+            { key: "memSysMB", label: t("history.system"), color: "var(--color-info)", band: true, values: sysUsed },
           ],
         }
       : null;
 
-  const charts: ChartDef[] = [
+  const charts: ChartBody[] = [
     {
       id: "gpuUtil",
       title: t("history.gpuUtil"),
       format: pct,
       yMin: 0,
       yMax: 100,
-      series: [{ key: "gpuUtil", label: "GPU", color: accent, band: "max", values: aligned(timeline, pts, (p) => p.gpuUtil) }],
+      series: [{ key: "gpuUtil", label: "GPU", color: accent, band: true, values: aligned(timeline, pts, (p) => p.gpuUtil) }],
     },
     {
       id: "gpuTemp",
       title: t("history.gpuTemp"),
       format: temp,
       yUnit: 5,
-      series: [{ key: "gpuTemp", label: "GPU", color: "var(--color-info)", band: "max", values: aligned(timeline, pts, (p) => p.gpuTemp, toTemp) }],
+      series: [{ key: "gpuTemp", label: "GPU", color: "var(--color-info)", band: true, values: aligned(timeline, pts, (p) => p.gpuTemp, toTemp) }],
     },
     {
       id: "gpuPower",
       title: t("history.gpuPower"),
       format: watts,
       yMin: 0,
-      series: [{ key: "gpuPower", label: t("history.power"), color: "var(--color-violet)", band: "max", values: aligned(timeline, pts, (p) => p.gpuPower) }],
+      series: [{ key: "gpuPower", label: t("history.power"), color: "var(--color-violet)", band: true, values: aligned(timeline, pts, (p) => p.gpuPower) }],
     },
     {
       id: "memFree",
@@ -392,7 +422,7 @@ function buildCharts(
         { value: headroom.critical, label: t("history.critical", { value: formatMb(headroom.critical) }), color: "var(--color-danger)" },
         ...(sharedMemAvailable ? [validationThreshold] : []),
       ],
-      series: [{ key: "memFreeMB", label: t("history.free"), color: "var(--color-success)", band: "min", values: memFree }],
+      series: [{ key: "memFreeMB", label: t("history.free"), color: "var(--color-success)", band: true, values: memFree }],
     },
     ...(memSplit ? [memSplit] : []),
     {
@@ -401,14 +431,14 @@ function buildCharts(
       format: pct,
       yMin: 0,
       yMax: 100,
-      series: [{ key: "cpuUtil", label: "CPU", color: accent, band: "max", values: aligned(timeline, pts, (p) => p.cpuUtil) }],
+      series: [{ key: "cpuUtil", label: "CPU", color: accent, band: true, values: aligned(timeline, pts, (p) => p.cpuUtil) }],
     },
     {
       id: "cpuTemp",
       title: t("history.cpuTemp"),
       format: temp,
       yUnit: 5,
-      series: [{ key: "cpuTemp", label: "CPU", color: "var(--color-info)", band: "max", values: aligned(timeline, pts, (p) => p.cpuTemp, toTemp) }],
+      series: [{ key: "cpuTemp", label: "CPU", color: "var(--color-info)", band: true, values: aligned(timeline, pts, (p) => p.cpuTemp, toTemp) }],
     },
   ];
 
@@ -421,9 +451,10 @@ function buildCharts(
       format: formatMb,
       yMin: 0,
       yUnit: 1024,
-      series: [{ key: "ramUsedMB", label: t("history.used"), color: accent, band: "max", values: ram }],
+      series: [{ key: "ramUsedMB", label: t("history.used"), color: accent, band: true, values: ram }],
     });
   }
+
 
   charts.push({
     id: "network",
@@ -445,17 +476,17 @@ function buildCharts(
         title: t("history.decodeTitle", { port }),
         format: tokS,
         yMin: 0,
-        series: [{ key: "genTps", label: t("history.decode"), color: accent, band: "max", values: aligned(timeline, lp, (p) => p.genTps) }],
+        series: [{ key: "genTps", label: t("history.decode"), color: accent, band: true, values: aligned(llmTimeline, lp, (p) => p.genTps) }],
       },
       {
         id: `llm-${port}-prefill`,
         title: t("history.prefillTitle", { port }),
         format: tokS,
         yMin: 0,
-        series: [{ key: "prefillTps", label: t("history.prefill"), color: "var(--color-violet)", band: "max", values: aligned(timeline, lp, (p) => p.prefillTps) }],
+        series: [{ key: "prefillTps", label: t("history.prefill"), color: "var(--color-violet)", band: true, values: aligned(llmTimeline, lp, (p) => p.prefillTps) }],
       },
     );
-    const kv = aligned(timeline, lp, (p) => p.kvUsage, (v) => v * 100);
+    const kv = aligned(llmTimeline, lp, (p) => p.kvUsage, (v) => v * 100);
     if (hasAny(kv)) {
       charts.push({
         id: `llm-${port}-kv`,
@@ -468,7 +499,7 @@ function buildCharts(
           key: "kvUsage",
           label: "KV",
           color: "var(--color-mem-engine)",
-          band: "max",
+          band: true,
           values: kv,
           tokens: kvTokenNote(t, kvPools.get(port)),
         }],
@@ -476,13 +507,18 @@ function buildCharts(
     }
   }
   for (const endpoint of data.cache?.endpoints ?? []) {
-    charts.push(...buildCacheCharts({ ...data, cache: { ...data.cache!, endpoints: [endpoint] } }, timeline, t));
+    charts.push(...buildCacheCharts({ ...data, cache: { ...data.cache!, endpoints: [endpoint] } }, grids.cache, t));
   }
   if (hasMemAvailable && !sharedMemAvailable) charts.push({ id: "memAvailable", title: t("history.memAvailableTitle"), format: formatMb, yMin: 0, yUnit: 1024,
     thresholds: [validationThreshold],
-    series: [{ key: "memAvailableMB", label: "MemAvailable", color: "var(--color-success)", band: "min", values: available }] });
-  // Stable sort: within a domain the metric order above is kept.
-  return charts.sort((a, b) => chartDomain(a.id) - chartDomain(b.id));
+    series: [{ key: "memAvailableMB", label: "MemAvailable", color: "var(--color-success)", band: true, values: available }] });
+  // Attach each chart's own bucket grid (LLM endpoints bucket coarser than the unit series;
+  // the cache sidecar has its own tiers), then the stable sort keeps the metric order.
+  const gridFor = (id: string): HistoryGrid =>
+    id.startsWith("llm-") ? grids.llm : id.startsWith("cache-") ? grids.cache : grids.unit;
+  return charts
+    .map((c) => ({ ...c, ...gridFor(c.id) }))
+    .sort((a, b) => chartDomain(a.id) - chartDomain(b.id));
 }
 
 /**
@@ -581,14 +617,14 @@ export function HistoryPanel({
   const { data, loadedAt, error } = useUnitHistory(sparkId, range, onScreen && tabVisible);
 
   const enabled = data?.enabled === true ? data : null;
-  const timeline = useMemo(() => (enabled ? buildTimeline(enabled) : []), [enabled]);
+  const grids = useMemo(() => (enabled ? buildGrids(enabled) : null), [enabled]);
   // The live snapshot changes every poll, but an endpoint's pool size and usage basis only
   // change on an engine restart or backend change, so the chart list is keyed by value.
   const kvPoolValues = kvPoolKey(liveLlm);
   const kvPools = useMemo(() => kvPoolsFromKey(kvPoolValues), [kvPoolValues]);
   const charts = useMemo(
-    () => (enabled ? buildCharts(enabled, timeline, kind, platform, temperatureUnit, t, kvPools) : []),
-    [enabled, timeline, kind, platform, temperatureUnit, t, kvPools],
+    () => (enabled && grids ? buildCharts(enabled, grids, kind, platform, temperatureUnit, t, kvPools) : []),
+    [enabled, grids, kind, platform, temperatureUnit, t, kvPools],
   );
   const formats = useMemo(() => timeFormatters(range), [range]);
 
@@ -619,7 +655,7 @@ export function HistoryPanel({
     const live = c.kvPort == null ? undefined : liveLlm?.find((endpoint) => endpoint?.port === c.kvPort);
     const pools = live?.available && live.measurementValid !== false ? live.kvPoolUsage : null;
     return <HistoryChart key={c.id} id={c.id} title={c.title}
-      timeline={timeline} stepMs={enabled?.stepMs ?? 0} from={enabled?.from ?? 0} to={enabled?.to ?? 0}
+      timeline={c.timeline} stepMs={c.stepMs} from={enabled?.from ?? 0} to={enabled?.to ?? 0}
       series={c.series} format={c.format} yMin={c.yMin} yMax={c.yMax} yUnit={c.yUnit}
       thresholds={c.thresholds} showWindowSummary={!c.id.startsWith("cache-")}
       tooltipExtra={pools && <div className="chart__tip-foot">
@@ -639,7 +675,7 @@ export function HistoryPanel({
     body = <p className="sp-muted">{t("history.loading")}</p>;
   } else if (!enabled) {
     body = <p className="sp-muted">{t("history.disabled")}</p>;
-  } else if (timeline.length === 0) {
+  } else if (!grids || (grids.unit.timeline.length === 0 && grids.llm.timeline.length === 0 && grids.cache.timeline.length === 0)) {
     body = (
       <div className="sp-chart sp-chart--empty">
         <p className="sp-chart__note">{t("history.empty")}</p>
@@ -657,13 +693,13 @@ export function HistoryPanel({
             const cache = enabled.cache;
             if (!cache || cache.endpoints.length === 0) return null;
             return cache.endpoints.map((endpoint) => {
-              const scalar = cacheScalars(timeline, { ...cache, endpoints: [endpoint] });
+              const scalar = cacheScalars(grids.cache.timeline, { ...cache, endpoints: [endpoint] });
               if (!scalar) return null;
               return <Fragment key={endpoint.port}>
-                <CachePoolChart timeline={timeline} stepMs={enabled.stepMs} points={scalar.points} formatTime={formats.tooltip}
+                <CachePoolChart timeline={grids.cache.timeline} stepMs={grids.cache.stepMs} points={scalar.points} formatTime={formats.tooltip}
                   events={cache.events.filter((e) => e.port === endpoint.port)} from={enabled.from} to={enabled.to} />
                 <div style={{ minWidth: 0, gridColumn: "1 / -1" }}>
-                  <CacheHistoryDetails endpoint={endpoint} events={cache.events} stepMs={enabled.stepMs} formatTime={formats.tooltip} onCursor={setCursorT} />
+                  <CacheHistoryDetails endpoint={endpoint} events={cache.events} stepMs={grids.cache.stepMs} formatTime={formats.tooltip} onCursor={setCursorT} />
                 </div>
               </Fragment>;
             });

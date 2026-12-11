@@ -7,15 +7,29 @@
  *   1m    1-minute buckets    last 48 h
  *   15m   15-minute buckets   last 30 days
  *
- * A bucket keeps avg, max and the sample count per series; `memFreeMB` also
- * keeps its min, because for headroom the low point is the one that hurts. A
- * value the unit did not report is never stored, so the charts show a gap.
+ * A bucket keeps avg, max, the sample count and the min per series — the min
+ * used to be kept only where the low point hurts (memory headroom), but every
+ * chart now draws its band from the bucket's lowest-to-highest range, so every
+ * series keeps one. A value the unit did not report is never stored, so the
+ * charts show a gap.
+ *
+ * A bucket also keeps its median (`p50`) when it can: UnitHistory accumulates
+ * the raw samples of the open bucket in memory, folds the exact median into the
+ * bucket's stat when the bucket closes (and answers it for the still-open
+ * bucket), and coarsening merges child medians weighted by the samples each
+ * was computed over. For `genTps` and `prefillTps` the median AND the minimum
+ * run over the active samples only (> 0, the same population as
+ * `activeSum`/`activeCount`), so a bucket that mixed idle polls with real work
+ * keeps its line and band floor at actual serving rates instead of being
+ * dragged to zero by the idle polls; an all-idle bucket carries no active min
+ * or median and the chart falls back to the bucket's average (0).
  *
  * Slot = bucket index modulo the ring length, so memory is fixed per series
- * once it exists: 2 tiers × 2,880 slots × (4 + 4 + 2 bytes) ≈ 58 KB, plus 23 KB
- * of min for headroom and 46 KB of bucket times per unit. genTps and prefillTps
- * also keep an Int32 active-sample count: 2 tiers × 2,880 × 4 bytes ≈ 23 KB each
- * per LLM endpoint.
+ * once it exists: 2 tiers × 2,880 slots × (4 + 4 + 2 bytes) ≈ 58 KB, plus 46 KB
+ * of bucket times per unit. Every series now also carries a min (4 bytes) and a
+ * median with its sample weight (4 + 4 bytes): 2 tiers × 2,880 × 12 bytes ≈
+ * 69 KB per series per unit. genTps and prefillTps also keep an Int32
+ * active-sample count: 2 tiers × 2,880 × 4 bytes ≈ 23 KB each per LLM endpoint.
  */
 
 const MINUTE_MS = 60_000;
@@ -127,9 +141,6 @@ export const LLM_HISTORY_RANGES = Object.freeze({
   "30d": Object.freeze({ spanMs: 30 * DAY_MS, tier: 1, stepMs: 2 * HOUR_MS }),
 });
 
-/** Series whose buckets also keep the minimum. */
-const MIN_SERIES = new Set(["memFreeMB", "memAvailableMB"]);
-
 const UNIT_SERIES_SET = new Set(UNIT_SERIES);
 const LLM_SERIES_SET = new Set(LLM_SERIES);
 const LLM_KEY_RE = /^llm:(\d{1,5}):([A-Za-z]+)$/;
@@ -151,10 +162,6 @@ export function isKnownKey(key) {
   return UNIT_SERIES_SET.has(key) || parseLlmKey(key) !== null;
 }
 
-export function keepsMin(key) {
-  return MIN_SERIES.has(parseLlmKey(key)?.name ?? key);
-}
-
 export function keepsActiveCount(key) {
   const name = parseLlmKey(key)?.name;
   return name === "genTps" || name === "prefillTps";
@@ -162,16 +169,43 @@ export function keepsActiveCount(key) {
 
 export const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
+/**
+ * The median of one bucket's samples, and the number of samples it ran over:
+ * `{ p50, w }`, or null with nothing to take a median of. For `genTps` and
+ * `prefillTps` the population is the active samples (> 0, matching
+ * `activeCount`), so idleness moves the band's floor, not the line; an
+ * all-idle bucket has no active median and the chart falls back to the
+ * bucket's average (0).
+ */
+export function p50Of(values, key) {
+  const sampled = key && keepsActiveCount(key) ? values.filter((v) => v > 0) : values;
+  if (sampled.length === 0) return null;
+  const sorted = [...sampled].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const p50 = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return { p50, w: sampled.length };
+}
+
 /** A running aggregate of one value: sum (not avg) so merges stay exact. */
 export function statOf(value, key) {
   const stat = { sum: value, max: value, min: value, n: 1 };
   // Idle zeroes contribute nothing to the sum, so a count alone tracks active
   // throughput. A negative reading cannot use that identity.
-  if (key && value >= 0 && keepsActiveCount(key)) stat.activeCount = value > 0 ? 1 : 0;
+  if (key && value >= 0 && keepsActiveCount(key)) {
+    stat.activeCount = value > 0 ? 1 : 0;
+    // The low runs over the active samples only: an idle poll has no serving
+    // rate, so it must not drag the band's floor to zero. Infinity means "no
+    // active sample yet"; Math.min keeps it out of the way, and statOut omits
+    // a non-finite min so the chart falls back to its line.
+    stat.min = value > 0 ? value : Infinity;
+  }
   return stat;
 }
 
-/** Fold `add` into `into` (weighted by sample count). */
+/** Fold `add` into `into` (weighted by sample count). A median merges as the
+ * sample-weighted mean of the medians that reported one, so a coarsened bucket
+ * keeps a representative center; buckets without a median (legacy data) leave
+ * whatever the other side carries untouched. */
 export function mergeStat(into, add) {
   if (!into) return { ...add };
   into.sum += add.sum;
@@ -180,6 +214,15 @@ export function mergeStat(into, add) {
   into.n += add.n;
   if (into.activeCount != null && add.activeCount != null) into.activeCount += add.activeCount;
   else delete into.activeCount;
+  if (add.p50 != null && add.p50w > 0) {
+    if (into.p50 != null && into.p50w > 0) {
+      into.p50 = (into.p50 * into.p50w + add.p50 * add.p50w) / (into.p50w + add.p50w);
+      into.p50w += add.p50w;
+    } else {
+      into.p50 = add.p50;
+      into.p50w = add.p50w;
+    }
+  }
   return into;
 }
 
@@ -206,7 +249,7 @@ export class BucketRing {
     this.retentionMs = retentionMs;
     this.slots = Math.ceil(retentionMs / stepMs);
     this.times = new Float64Array(this.slots).fill(NaN);
-    /** key → { avg, max, min|null, n } typed arrays */
+    /** key → { avg, max, min, p50, p50w, n } typed arrays */
     this.cols = new Map();
   }
 
@@ -221,7 +264,9 @@ export class BucketRing {
       col = {
         avg: new Float32Array(this.slots),
         max: new Float32Array(this.slots),
-        min: keepsMin(key) ? new Float32Array(this.slots) : null,
+        min: new Float32Array(this.slots),
+        p50: new Float32Array(this.slots),
+        p50w: new Int32Array(this.slots),
         n: new Uint16Array(this.slots),
         activeCount: keepsActiveCount(key) ? new Int32Array(this.slots) : null,
       };
@@ -244,7 +289,9 @@ export class BucketRing {
       const next = prev ? mergeStat(prev, s) : s;
       col.avg[i] = next.sum / next.n;
       col.max[i] = next.max;
-      if (col.min) col.min[i] = next.min;
+      col.min[i] = next.min;
+      col.p50[i] = next.p50 ?? 0;
+      col.p50w[i] = next.p50w ?? 0;
       col.n[i] = Math.min(MAX_COUNT, next.n);
       if (col.activeCount) col.activeCount[i] = next.activeCount ?? -1;
     }
@@ -253,7 +300,11 @@ export class BucketRing {
   _stat(col, i) {
     const n = col.n[i];
     const avg = col.avg[i];
-    const stat = { sum: avg * n, max: col.max[i], min: col.min ? col.min[i] : avg, n };
+    const stat = { sum: avg * n, max: col.max[i], min: col.min[i], n };
+    if (col.p50w[i] > 0) {
+      stat.p50 = col.p50[i];
+      stat.p50w = col.p50w[i];
+    }
     if (col.activeCount && col.activeCount[i] >= 0) stat.activeCount = col.activeCount[i];
     return stat;
   }
@@ -275,10 +326,12 @@ export class BucketRing {
 
   /**
    * Columnar form of the buckets with t ≥ fromMs, `open` (the bucket still
-   * filling) merged in: { t: [...], series: { key: { avg, max, min?, n } } },
+   * filling) merged in: { t: [...], series: { key: { avg, max, min, p50?, n } } },
    * arrays aligned with t, null / 0 where a series has no samples. Reads the
    * typed arrays directly — no per-bucket objects — because a large fleet
-   * serializes a few hundred thousand buckets per save.
+   * serializes a few hundred thousand buckets per save. The p50 column is
+   * omitted entirely when the tier has no median for the series (legacy data),
+   * so old files stay compact and new readers tolerate their absence.
    */
   columns(fromMs, open) {
     const rows = [];
@@ -294,8 +347,8 @@ export class BucketRing {
     for (const key of [...keys].sort()) {
       const col = this.cols.get(key);
       const extra = openT !== null ? open.stats.get(key) : undefined;
-      const out = { avg: [], max: [], n: [] };
-      if (keepsMin(key)) out.min = [];
+      const out = { avg: [], max: [], min: [], n: [] };
+      const p50s = [];
       if (keepsActiveCount(key)) out.activeCount = [];
       let any = false;
       for (const { t, slot } of rows) {
@@ -303,11 +356,13 @@ export class BucketRing {
         if (extra && t === openT) s = mergeStat(s ?? undefined, extra);
         out.avg.push(s ? round(s.sum / s.n) : null);
         out.max.push(s ? round(s.max) : null);
-        if (out.min) out.min.push(s ? round(s.min) : null);
+        out.min.push(s && Number.isFinite(s.min) ? round(s.min) : null);
         out.n.push(s ? Math.min(MAX_COUNT, s.n) : 0);
         if (out.activeCount) out.activeCount.push(s?.activeCount ?? null);
+        p50s.push(s?.p50 != null && s.p50w > 0 ? round(s.p50) : null);
         if (s) any = true;
       }
+      if (p50s.some((v) => v != null)) out.p50 = p50s;
       if (any) series[key] = out;
     }
     return { t: rows.map((r) => r.t), series };
@@ -399,7 +454,8 @@ export function deriveLlmStats(raw) {
 /** `{ avg, max, min? }` of one merged stat, rounded for transport. */
 export function statOut(key, s, withCounts = false) {
   const out = { avg: round(s.sum / s.n), max: round(s.max) };
-  if (keepsMin(key)) out.min = round(s.min);
+  if (Number.isFinite(s.min)) out.min = round(s.min);
+  if (s.p50 != null && s.p50w > 0) out.p50 = round(s.p50);
   if (withCounts) out.n = Math.min(MAX_COUNT, s.n);
   if (s.activeCount != null) {
     out.activeSum = round(s.sum);

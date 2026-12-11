@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Changed
+- **History charts draw solid lines at the median over a lowest-to-highest band, and the rate series read the polls that served.** Every History chart previously drew on one shared timeline built from the union of the unit bucket starts (1m/15m tiers) and the LLM bucket starts (the 5m/1h tiers), and a series' line broke at nulls and at gaps longer than 1.5 steps — so on every deployment the decode and prefill charts rendered each 5-minute (or 1-hour) LLM bucket as an isolated 3-pixel tick between neighbouring unit timestamps: a dashed line. Each chart now draws on its own domain's bucket grid, so consecutive LLM buckets join. Every series also keeps a per-bucket minimum and median: the band spans the bucket's lowest-to-highest observed values and the line sits at the median, falling back to the average on buckets without one. Building on the Active avg counters (#439), the decode and prefill median and minimum run over the active samples only (> 0, the same population as the active average), so idle polls no longer drag the line to zero or pin the band floor there; the window summary's headline mean is the active average with the idle-inclusive mean disclosed as "window avg", an all-idle range honestly reads 0, and non-rate series (GPU, memory, temperatures, network) keep their true minimums. Thanks @ezoushen.
+
 ### Added
 - **Live Spark-cluster LLM observability and insights.** Added the LLM Servers view, per-endpoint history tracking on dedicated 5m/1h tiers, and request-time derived insights. Thanks @d3vnate (#441).
 - **Live TensorFold per-stream KV pool ratios** in the History KV tooltip. Thanks @markyu0401 (#440).
