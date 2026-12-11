@@ -285,15 +285,44 @@
   "unitTypes": {
     "spark": "NVIDIA DGX Spark",
     "host": "전용 GPU 호스트 (Linux, nvidia-smi, Spark 아님)",
-    "windows": "Windows PC (NVIDIA GPU 또는 AMD Strix Halo)"
+    "windows": "Windows PC (NVIDIA GPU 또는 AMD Strix Halo)",
+    "mac": "Apple Silicon Mac (SSH 경유 macOS 또는 Mac 노드 에이전트)",
+    "nas": "NAS (Linux — Synology DSM, UGOS Pro, 일반; 읽기 전용, GPU 없음)"
   },
   "deviceLabels": {
     "addSpark": "Spark 추가",
     "addHost": "GPU 호스트 추가",
+    "addNas": "NAS 추가",
     "editSpark": "Spark 편집",
     "editHost": "GPU 호스트 편집",
+    "editNas": "NAS 편집",
     "sparkNoun": "Spark",
-    "hostNoun": "GPU 호스트"
+    "hostNoun": "GPU 호스트",
+    "nasNoun": "NAS"
+  },
+  "nasOptions": {
+    "title": "NAS 모니터링",
+    "drivePollSeconds": "조사 주기 (초)",
+    "drivePollHint": "15–3600초 (기본값 60). 주기가 길수록 유휴 드라이브가 스핀다운할 수 있습니다.",
+    "smartctl": "smartctl 대체 수단",
+    "smartctlHint": "플랫폼 자체 판정이 없는 일반 Linux에서는 smartctl을 사용합니다.",
+    "upsMonitoring": "UPS 모니터링",
+    "upsMonitoringHint": "upsc를 통해 NUT UPS를 읽습니다.",
+    "upsName": "UPS 이름 (선택 사항)",
+    "upsNamePlaceholder": "ups 또는 ups@host",
+    "hddWarnC": "HDD 경고 (°C)",
+    "hddCriticalC": "HDD 심각 (°C)",
+    "ssdWarnC": "SSD 경고 (°C)",
+    "ssdCriticalC": "SSD 심각 (°C)",
+    "ssdLifeWarnPct": "SSD 수명 경고 (%)",
+    "errors": {
+      "drivePollRange": "{{min}}부터 {{max}}까지의 정수를 입력하거나, 서버 기본값을 사용하려면 비워 두세요.",
+      "upsNameFormat": "영문, 숫자, _, ., -를 사용하세요(-로 시작할 수 없음). 뒤에 @host를 붙일 수도 있습니다.",
+      "tempRange": "{{min}}부터 {{max}}°C까지의 정수를 입력하세요.",
+      "hddOrder": "HDD 경고 온도는 HDD 심각 온도보다 낮아야 합니다.",
+      "ssdOrder": "SSD 경고 온도는 SSD 심각 온도보다 낮아야 합니다.",
+      "ssdLifeRange": "{{min}}부터 {{max}}%까지의 정수를 입력하세요."
+    }
   },
   "gpu": {
     "cap": "GPU 클록 상한",

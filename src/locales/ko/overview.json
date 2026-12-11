@@ -381,5 +381,32 @@
     "cancel": "취소",
     "failedRetry": "재시작 실패 — 다시 시도",
     "sparkDash": "sparkDash 재시작"
+  },
+  "nas": {
+    "arrayHealthy": "정상",
+    "arrayDegraded": "저하됨",
+    "arrayRebuilding": "재구축 중 {{percent}}%",
+    "arrayResyncing": "재동기화 중 {{percent}}%",
+    "arrayScrubbing": "스크러빙 중 {{percent}}%",
+    "arrayReshaping": "재구성 중 {{percent}}%",
+    "arraySyncing": "동기화 중 {{percent}}%",
+    "arrayRebuildingState": "재구축 중 · {{state}}",
+    "arrayResyncingState": "재동기화 중 · {{state}}",
+    "arrayScrubbingState": "스크러빙 중 · {{state}}",
+    "arrayReshapingState": "재구성 중 · {{state}}",
+    "arraySyncingState": "동기화 중 · {{state}}",
+    "syncPending": "대기 중",
+    "syncUnknown": "알 수 없음",
+    "drivesSummary": "드라이브 {{count}}개 · 최고 온도 {{temp}}",
+    "drivesCountOnly": "드라이브 {{count}}개",
+    "upsOnMainsCharge": "상용 전원 · {{charge}}%",
+    "upsOnMains": "상용 전원",
+    "upsOnBatteryCharge": "배터리 · {{charge}}%",
+    "upsOnBattery": "배터리",
+    "upsLowBatteryCharge": "배터리 부족 · {{charge}}%",
+    "upsLowBattery": "배터리 부족",
+    "upsOffline": "UPS 출력 꺼짐",
+    "upsBypass": "바이패스 중 — 배터리 보호 없음",
+    "upsUnknown": "알 수 없음"
   }
 }
