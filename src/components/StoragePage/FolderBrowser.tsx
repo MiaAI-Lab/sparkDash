@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState, type RefObject }
 import { useTranslation } from "react-i18next";
 import type { StorageEntry } from "../../api/types";
 import { formatBytes } from "../../shared/formatBytes";
+import { formatDateTime } from "../../shared/timeFormat";
 import { formatSince } from "../../shared/formatSince";
 import { isStale, relativeTime, usableSeconds } from "../../shared/relativeTime";
 import { ChevronRightIcon, FileIcon, FolderIcon, LinkIcon, LockIcon, RotateIcon, SearchIcon, TrashIcon, XIcon } from "../ui/icons";
@@ -185,10 +186,10 @@ function ChangedCell({ entry, now, dated }: { entry: StorageEntry; now: number; 
   }
   const when = new Date(timestamp * 1000);
   return (
-    <time className={`st-row__date${isStale(timestamp, now) ? " is-old" : ""}`} dateTime={when.toISOString()} title={t("files.lastChangedAt", { time: when.toLocaleString() })}>
+    <time className={`st-row__date${isStale(timestamp, now) ? " is-old" : ""}`} dateTime={when.toISOString()} title={t("files.lastChangedAt", { time: formatDateTime(when) })}>
       <span aria-hidden>{words}</span>
       <span className="sr-only">
-        {t("files.lastChangedFull", { words, time: when.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }) })}
+        {t("files.lastChangedFull", { words, time: formatDateTime(when, { dateStyle: "full", timeStyle: "short" }) })}
       </span>
     </time>
   );
@@ -306,7 +307,7 @@ function AnalysedNote({ at, now, elevated }: { at: number | null; now: () => num
   const age = formatSince(at, now());
   const old = now() - at > 24 * 3_600_000;
   return (
-    <span className={`st-analysed${old ? " is-old" : ""}`} title={t("files.analysedTitle", { time: new Date(at).toLocaleString(), stale: old ? t("files.analysedStale") : "" })}>
+    <span className={`st-analysed${old ? " is-old" : ""}`} title={t("files.analysedTitle", { time: formatDateTime(at), stale: old ? t("files.analysedStale") : "" })}>
       {t("files.lastAnalysed", { age: age === "0s" ? t("files.justNow") : t("files.ago", { age }) })}
       {elevated ? ` · ${t("files.includingProtected")}` : ""}
     </span>

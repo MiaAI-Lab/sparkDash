@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **12-hour time.** **Settings → 12-hour time** (`hour12`, off by default) shows clock times as 9:04 PM instead of 21:04. The activity log, event details, chart axes, benchmarks, training reports and the other clocks follow one formatter that reads the setting. Off leaves the existing 24-hour formatting unchanged.
 - **Live Spark-cluster LLM observability and insights.** Added the LLM Servers view, per-endpoint history tracking on dedicated 5m/1h tiers, and request-time derived insights. Thanks @d3vnate (#441).
 - **Live TensorFold per-stream KV pool ratios** in the History KV tooltip. Thanks @markyu0401 (#440).
 - **Apple Silicon CPU and GPU temperatures over SSH** via an unprivileged AppleSMC probe. Thanks @songyaru (#479).
