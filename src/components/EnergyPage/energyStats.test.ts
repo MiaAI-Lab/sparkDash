@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { i18n } from "../../i18n";
+import { formatHourMinute, isHour12, setHour12 } from "../../shared/timeFormat";
 import type { EnergyHistoryRow } from "../../api/types";
 import {
   HOUR_MS,
@@ -315,6 +317,47 @@ describe("insights", () => {
     });
   };
   const rowsFor = (rows: EnergyHistoryRow[], w: ReturnType<typeof rangeWindow>) => rows.filter((r) => r.t >= w.startMs);
+
+  it.each([["en", "Thu"], ["zh-CN", "周四"], ["zh-TW", "週四"], ["ko", "목"]])(
+    "keeps the local weekday and clock preference together in %s",
+    (locale, day) => {
+      const rows = hours(24);
+      const win = rangeWindow("24h", NOW, rows);
+      const previous = isHour12();
+      try {
+        for (const use12 of [false, true]) {
+          setHour12(use12);
+          const latest = buildBuckets(rows, win, "hour", fixedTz(720), null, locale).at(-1)!;
+          const clock = use12 ? formatHourMinute(0, 0, locale) : "00:00";
+          expect(latest.label).toBe(clock);
+          expect(latest.title).toBe(`${day} ${clock}`);
+        }
+      } finally {
+        setHour12(previous);
+      }
+    }
+  );
+
+  it("localizes chart dates and optional insight clauses without moving readings between buckets", () => {
+    const rows = hours(24, 100, 40);
+    rows[6] = row(rows[6].t, 200, 60);
+    const w = rangeWindow("24h", NOW, rows);
+    const tz = fixedTz(720); // The latest sample crosses midnight in this timezone.
+    const days = buildBuckets(rows, w, "day", tz, null, "zh-CN");
+    const en = buildBuckets(rows, w, "day", tz);
+    expect(days.map(({ key, kwh }) => [key, kwh])).toEqual(en.map(({ key, kwh }) => [key, kwh]));
+    expect(days.at(-1)).toMatchObject({ label: "10月8日", title: "10月8日 周四" });
+    const buckets = buildBuckets(rows, w, "hour", tz, null, "zh-CN");
+    expect(buckets.at(-1)?.title).toBe("周四 00:00");
+    const lines = buildInsights({
+      summary: summarize(rows, w, NODES, null), buckets, rows, mode: "hour", tz, price: null, currency: "€",
+      nodeName: (id) => id, locale: "zh-CN", t: i18n.getFixedT("zh-CN", "statistics"),
+    }).join(" ");
+    expect(lines).toContain("上报期间的平均功率");
+    expect(lines).toContain("第二名的");
+    expect(lines).toContain("最低功率出现在");
+    expect(lines).not.toMatch(/averaging|the next node|the lowest was/);
+  });
 
   it("names the top node and the peak hour", () => {
     const lines = ctx(hours(24, 100, 40), "24h", null, "hour");

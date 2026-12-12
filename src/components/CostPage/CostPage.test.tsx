@@ -27,7 +27,8 @@ it("localizes range phrases and units instead of rendering English range constan
   const { container } = render(<CostPage />);
   await flush();
   await act(() => setLocale("zh-CN"));
-  expect(container.textContent).toContain("每 天 费用");
+  expect(container.textContent).toContain("成本对比");
+  expect(container.textContent).toContain("每天费用");
   expect(container.textContent).toContain("最近 7 天 按 unrelated-first-model 标价");
 });
 
@@ -44,6 +45,28 @@ function dayRow(row: Partial<TokenHistoryRow>): TokenHistoryRow {
     ...row,
   } as TokenHistoryRow;
 }
+
+it("keeps the exact USD total when translating the chart tooltip and accessible label", async () => {
+  history.day = [dayRow({ promptTokens: 1_000_000 })];
+  localStorage.setItem("sparkdash.cost.model", "unrelated-first-model");
+  const { container } = render(<CostPage />);
+  await flush();
+  const point = container.querySelector('rect[aria-label$="$0.30 spent"]')!;
+  act(() => { point.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+  expect(container.querySelector(".chart__tip-total")?.textContent).toBe("Total $0.30 spent");
+  try {
+    await act(() => setLocale("zh-CN"));
+    await flush();
+    expect(container.querySelector(".chart__tip-total")?.textContent).toBe("总计 支出 $0.30");
+    expect(container.querySelector('rect[aria-label$="支出 $0.30"]')).not.toBeNull();
+    expect(container.querySelector(".chart__tip b")?.textContent).toMatch(/月.*日.*（UTC）/);
+    expect(container.querySelector(".chart")?.textContent).toMatch(/\d+月\d+日/);
+  } finally {
+    await act(() => setLocale("en"));
+    await flush();
+  }
+  expect(container.querySelector(".chart__tip-total")?.textContent).toBe("Total $0.30 spent");
+});
 
 it("requires an explicit hosted-model choice instead of pricing as the first catalog entry", async () => {
   const { container } = render(<CostPage />);

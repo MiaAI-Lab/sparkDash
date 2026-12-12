@@ -19,7 +19,7 @@ vi.mock("../../api/client", () => ({
 }));
 vi.mock("../../api/powerMeters", () => ({ fetchPowerMeterStatus: vi.fn() }));
 
-import { fetchEnergyHistory, fetchFleetEnergy, fetchMonthlyEnergy } from "../../api/client";
+import { clearFleetEnergy, fetchEnergyHistory, fetchFleetEnergy, fetchMonthlyEnergy } from "../../api/client";
 import { fetchPowerMeterStatus } from "../../api/powerMeters";
 
 const HOUR = 3_600_000;
@@ -240,6 +240,41 @@ describe("Energy page", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "Home Assistant: spark-a: entity is unavailable. Missing readings are filled from the estimate."
     );
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(container.querySelector(".en-meter-chip")?.textContent).toBe("Home Assistant · 无法读取");
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "Home Assistant：spark-a: entity is unavailable。缺失读数将由估算补齐。"
+      );
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
+  it("distinguishes connecting, loading history and missing history in the meter chips", async () => {
+    if (!status.enabled) throw new Error("Expected enabled test power meter");
+    const base = status.meters[0];
+    vi.mocked(fetchPowerMeterStatus).mockResolvedValue({
+      ...status,
+      meters: [
+        { ...base, id: "a", label: "电表 A", health: "pending", ok: false },
+        { ...base, id: "b", label: "电表 B", history: { ...base.history, state: "backfilling" } },
+        { ...base, id: "c", label: "电表 C", history: { ...base.history, state: "error", lastError: "HTTP 503" } },
+      ],
+    });
+    vi.mocked(fetchFleetEnergy).mockResolvedValue(live(wall));
+    vi.mocked(fetchEnergyHistory).mockResolvedValue(history(true));
+    const { container } = render(<EnergyPage sparks={sparks} settings={null} />);
+    await settle();
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect([...container.querySelectorAll(".en-meter-chip")].map(item => item.textContent)).toEqual([
+        "电表 A · 正在连接", "电表 B · 正在加载历史", "电表 C · 历史读取失败",
+      ]);
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe("电表 C：无法读取历史记录（HTTP 503）。缺失读数将由估算补齐。");
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("reports a broken config instead of silently showing the estimate", async () => {
@@ -250,6 +285,34 @@ describe("Energy page", () => {
     await settle();
     expect(container.textContent).toContain("Power meters off:");
     expect(container.textContent).toContain("must be a Home Assistant entity id");
+  });
+
+  it("localizes meter hover details and the energy-only reset confirmation and result", async () => {
+    vi.mocked(fetchPowerMeterStatus).mockResolvedValue(status);
+    vi.mocked(fetchFleetEnergy).mockResolvedValue(live(wall));
+    vi.mocked(fetchEnergyHistory).mockResolvedValue(history(true));
+    let finish!: (result: { removed: number }) => void;
+    vi.mocked(clearFleetEnergy).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { container } = render(<EnergyPage sparks={sparks} settings={null} />);
+    await settle();
+    const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === text)!;
+
+    act(() => button("Reset…").click());
+    act(() => button("Older than 7 days").click());
+    await act(() => setLocale("zh-CN"));
+    expect(container.textContent).toContain("删除 7 天以前的能耗历史？");
+    expect(container.querySelector(".en-meter-chip")?.getAttribute("title")).toContain("https://homeassistant.lan · 每 10 秒一次 · 记录截至");
+    expect(container.querySelector(".en-meter-chip")?.getAttribute("title")).toContain("Dan 55 W");
+
+    act(() => button("删除").click());
+    expect(clearFleetEnergy).toHaveBeenCalledExactlyOnceWith(7 * 24 * HOUR);
+    expect(button("正在删除…").disabled).toBe(true);
+    await act(async () => finish({ removed: 2 }));
+    await settle();
+    expect(container.textContent).toContain("已删除 2 条能耗记录");
+
+    await act(() => setLocale("en"));
+    expect(container.textContent).toContain("Deleted 2 energy records");
   });
 });
 

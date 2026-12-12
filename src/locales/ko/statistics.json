@@ -290,7 +290,8 @@
     "catalogAria": "모델 가격 카탈로그",
     "searchPlaceholder": "모델 {{count}}개 검색…",
     "searchAria": "모델 검색",
-    "noModels": "“{{query}}”와 일치하는 모델이 없습니다."
+    "noModels": "“{{query}}”와 일치하는 모델이 없습니다.",
+    "spent": "지출 {{amount}}"
   },
   "energy": {
     "clear": {
@@ -299,7 +300,15 @@
       "24h": "24시간 이전",
       "24hAsk": "24시간 이전의 에너지 기록을 삭제하시겠습니까?",
       "all": "전체",
-      "allAsk": "기록된 모든 에너지 기록을 삭제하시겠습니까?"
+      "allAsk": "기록된 모든 에너지 기록을 삭제하시겠습니까?",
+      "cancel": "취소",
+      "delete": "삭제",
+      "deleting": "삭제 중…",
+      "irreversible": "이 작업은 실행 취소할 수 없습니다.",
+      "nothing": "삭제할 에너지 기록이 없습니다",
+      "deleted_one": "에너지 기록 {{count}}개 삭제됨",
+      "deleted_other": "에너지 기록 {{count}}개 삭제됨",
+      "failed": "에너지 기록을 삭제할 수 없습니다"
     },
     "kwh": "kWh",
     "subtitle": "GPU 및 CPU 전력 텔레메트리를 기반으로 추정한 Sparks의 전력 사용량입니다. 콘센트에서 측정한 값이 아닙니다.",
@@ -449,6 +458,31 @@
     "externalMeters": "외부 전력계",
     "filledShare": "{{percent}}% 채워짐",
     "powerLines": "전력선",
-    "wallLine": "벽면 전력"
+    "wallLine": "벽면 전력",
+    "insightEnd": ".",
+    "insightAverage": ". 보고 기간 평균 전력은 {{watts}}입니다.",
+    "insightSpread": " 두 번째 노드의 {{ratio}}배입니다.",
+    "insightLow": ". 최저 전력은 {{time}}에 {{watts}}였습니다.",
+    "meter": {
+      "notReading": "읽을 수 없음",
+      "failed": "실패",
+      "historyError": "기록 오류: {{error}}",
+      "noHistory": "기록 없음",
+      "connecting": "연결 중",
+      "loadingHistory": "기록 불러오는 중",
+      "pollEvery": "{{seconds}}초마다",
+      "recordThrough": "{{time}}까지 기록됨",
+      "unitWatts": "{{name}} {{watts}}",
+      "off": "전력계 꺼짐: {{error}}",
+      "issue": "{{name}}: {{error}}",
+      "separator": ", ",
+      "missingFilled": "{{issues}}. 누락된 측정값은 추정값으로 채웁니다."
+    }
+  },
+  "chart": {
+    "empty": "선택한 기간에 아직 데이터가 없습니다.",
+    "noData": "데이터 없음",
+    "missingPoint": "{{title}}: 데이터 없음",
+    "total": "합계"
   }
 }
