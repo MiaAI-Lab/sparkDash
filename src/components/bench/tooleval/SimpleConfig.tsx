@@ -88,7 +88,7 @@ export function SimpleConfig({ type, spark, state, onChange, ports, port, onAdva
                 type="text"
                 value={baseUrl}
                 onChange={(e) => setValue("base-url", e.target.value)}
-                placeholder="https://host/v1  or  http://192.168.1.50:8000"
+                placeholder={t("ui.simple.baseUrlPlaceholder")}
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"

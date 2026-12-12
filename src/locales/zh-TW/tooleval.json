@@ -201,6 +201,7 @@
   "ui.simple.whatToTest": "要測試的項目",
   "ui.header.localTag": "本機",
   "ui.simple.baseUrl": "Base URL",
+  "ui.simple.baseUrlPlaceholder": "https://host/v1 或 http://192.168.1.50:8000",
   "ui.simple.customBaseUrl": "自訂 Base URL",
   "ui.simple.autoDetect": "自動偵測",
   "ui.simple.modelName": "模型名稱",
@@ -677,5 +678,15 @@
   "history.compareDate": "比較 {{date}} 的執行",
   "history.safetyCount": "{{count}} 項安全警告",
   "result.stars": "{{n}}／{{max}} 顆星",
-  "result.finalScore": "最終分數"
+  "result.finalScore": "最終分數",
+  "live.progressValue": "已完成 {{done}} / {{total}} 個情境",
+  "live.timeLeft": " · 約剩 {{duration}}",
+  "live.scenarioPoints": "· {{points}} 分",
+  "result.ratingCapped": "因安全警告，評等設有上限。",
+  "result.scenarioTotal": "/ {{total}} 個情境",
+  "result.categoryNoScore": "{{category}}：無分數",
+  "result.categoryPercent": "{{category}}：{{percent}}%",
+  "result.filteredScenarioCount": "{{shown}} / {{total}}",
+  "result.scenarioPoints": "{{points}} 分",
+  "result.scenarioPointsOutOf": "{{points}}/{{maxPoints}} 分"
 }
