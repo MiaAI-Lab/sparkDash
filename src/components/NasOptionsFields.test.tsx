@@ -5,6 +5,7 @@ import type { SparkConfig } from "../api/types";
 import { AddSparkDialog } from "./AddSparkDialog";
 import { EditSparkDialog } from "./EditSparkDialog";
 import { flush, render } from "../testing/render";
+import { setLocale } from "../i18n";
 
 vi.mock("../api/client", () => ({
   addSpark: vi.fn(),
@@ -76,6 +77,14 @@ describe("NAS monitoring fields in AddSparkDialog and EditSparkDialog", () => {
     expect(hddWarn.value).toBe("50");
     expect(smartctl.checked).toBe(true);
     expect(upsName.placeholder).toBe("ups or ups@host");
+    const initialName = upsName.value;
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(upsName.placeholder).toBe("ups 或 ups@host");
+      expect(upsName.value).toBe(initialName);
+    } finally {
+      await act(() => setLocale("en"));
+    }
 
     // GPU clock / power sections and "This host" (isLocal) are hidden for NAS in Edit.
     expect(fetchGpuClock).not.toHaveBeenCalled();
