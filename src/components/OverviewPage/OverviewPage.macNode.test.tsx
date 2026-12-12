@@ -6,11 +6,15 @@
  * for lack of root: GPU busy and GPU power are declared unavailable. The card
  * must say "unavailable", never 0% / 0W, and must show what is actually serving.
  */
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { describe, expect, it, beforeEach } from "vitest";
 import type { SparkSnapshot } from "../../api/types";
 import { makeSpark } from "../../testing/fixtures";
 import { render } from "../../testing/render";
+import { resetPowerPeaks } from "../../shared/powerPeak";
 import { OverviewPage } from "./OverviewPage";
+
+beforeEach(resetPowerPeaks);
 
 const ROOT_POWER_GAP = {
   metric: "gpu.power",
@@ -188,6 +192,36 @@ it("shows recovered measured Mac power despite an older runtime-poll power gap",
     unavailable: [ROOT_POWER_GAP],
   });
   const { container } = render(<OverviewPage sparks={[spark]} />);
-  expect(container.textContent).toContain("8 W · sys 12 W");
+  expect(container.textContent).toContain("8 W · peak 8 W");
+  expect(container.textContent).toContain("System12 W");
   expect(container.querySelector('[title*="powermetrics requires root"]')).toBeNull();
+});
+
+it("gives the Mac CPU power bar a visible fill without a TDP", () => {
+  const spark = makeMacSpark({ cpu: { usage: 3, temperature: 40, draw: 2.4, tdp: 0 } });
+  const { container } = render(<OverviewPage sparks={[spark]} />);
+  const bar = [...container.querySelectorAll(".ov-bar")].find((b) => b.getAttribute("aria-label") === "CPU power")!;
+  expect(bar.querySelector("i")?.getAttribute("style")).toContain("width: 100%");
+  expect(container.textContent).toContain("2.4 W · peak 2.4 W");
+  const title = [...container.querySelectorAll("[title]")].map((n) => n.getAttribute("title")).join(" ");
+  expect(title).toContain("peak hold");
+});
+
+it("scales the Mac GPU power bar to the highest draw seen, not to a limit", () => {
+  const base = makeMacSpark();
+  const withPower = (draw: number, systemDraw: number): SparkSnapshot =>
+    makeMacSpark({
+      gpu: { ...base.metrics.gpu!, power: { draw, limit: 0, systemDraw }, powermetricsAvailable: true, unavailable: [] },
+    });
+  const { container, root } = render(<OverviewPage sparks={[withPower(8, 12)]} />);
+  const bar = () => [...container.querySelectorAll(".ov-bar")].find((b) => b.getAttribute("aria-label") === "GPU power")!;
+  expect(bar().querySelector("i")?.getAttribute("style")).toContain("width: 100%");
+  expect([...container.querySelectorAll(".ov-sub")].map((n) => n.textContent)).toContain("System12 W");
+  // A later lower reading keeps the peak as the denominator, so the bar moves.
+  act(() => root.render(<OverviewPage sparks={[withPower(4, 7)]} />));
+  expect(container.textContent).toContain("4 W · peak 8 W");
+  expect(bar().querySelector("i")?.getAttribute("style")).toContain("width: 50%");
+  // The scale is labelled as a peak hold, never as a hardware limit.
+  const title = [...container.querySelectorAll("[title]")].map((n) => n.getAttribute("title")).join(" ");
+  expect(title).toContain("peak hold, not a limit");
 });

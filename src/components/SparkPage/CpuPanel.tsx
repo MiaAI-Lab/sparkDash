@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 import { TrendLine } from "../ui/TrendLine";
 import { Panel } from "../ui/Panel";
 import { CpuIcon } from "../ui/icons";
+import { MetricBar } from "../ui/MetricBar";
 import { honestGap } from "../ui/platform";
+import { usePowerPeak } from "../../hooks/usePowerPeak";
+import { formatPeakWatts } from "../../shared/powerPeak";
 import { useMetricsHistoryTail } from "../../hooks/metricsStore";
 
 interface CpuPanelProps {
@@ -48,6 +51,7 @@ export function CpuPanel({
   const temperature = cpu?.temperature ?? 0;
   const draw = cpu?.draw ?? 0;
   const tdp = cpu?.tdp ?? 0;
+  const cpuPeak = usePowerPeak(sparkId, "cpu", draw);
 
   // No sensor (Windows exposes none without a driver): show a dash, not 0 °C.
   const hasTemp = temperature > 0 || Boolean(cpu?.temperatureSource);
@@ -136,12 +140,27 @@ export function CpuPanel({
           )}
         </div>
       </div>
-      <div className="sp-row">
-        <span className="text-muted">{t("cpu.power")}</span>
-        <span className={`mono ${powerView.muted ? "text-muted" : "text-text"}`} title={powerView.title}>
-          {powerView.text}
-        </span>
-      </div>
+      {!powerView.muted && tdp <= 0 && draw > 0 ? (
+        // No published CPU power limit: fill against the highest draw seen (the
+        // same peak hold as the GPU bar) so the bar is not permanently empty.
+        <MetricBar
+          label={t("cpu.power")}
+          value={draw}
+          max={cpuPeak}
+          color="bg-violet"
+          band={false}
+          caption={`${draw} W`}
+          title={t("cpu.powerPeakScale", { peak: formatPeakWatts(cpuPeak) })}
+          subCaption={t("cpu.peakHold", { watts: formatPeakWatts(cpuPeak) })}
+        />
+      ) : (
+        <div className="sp-row">
+          <span className="text-muted">{t("cpu.power")}</span>
+          <span className={`mono ${powerView.muted ? "text-muted" : "text-text"}`} title={powerView.title}>
+            {powerView.text}
+          </span>
+        </div>
+      )}
       {model && (
         <div className="sp-row sp-row--rule">
           <span className="text-muted">{t("cpu.model")}</span>

@@ -270,9 +270,7 @@ export function GpuPanel({
   const powerView = honestGap(
     gaps,
     "gpu.power",
-    mac
-      ? `${powerDraw}W · system ${gpu?.power?.systemDraw ?? 0}W`
-      : `${powerDraw}W / ${powerLimit}W`,
+    mac ? `${powerDraw}W` : `${powerDraw}W / ${powerLimit}W`,
     { nonDgx: macUnmeasured }
   );
   if (powerView.muted && !powerView.title) {
