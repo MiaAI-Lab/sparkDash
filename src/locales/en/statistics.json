@@ -1,4 +1,10 @@
 {
+  "chart": {
+    "empty": "No data in this range yet.",
+    "noData": "No data",
+    "missingPoint": "{{title}}: no data",
+    "total": "Total"
+  },
   "clear": {
     "cancel": "Cancel",
     "delete": "Delete",
@@ -228,6 +234,7 @@
     "roleWorker": "worker"
   },
   "cost": {
+    "spent": "{{amount}} spent",
     "usageLoadFailed": "Could not load usage history",
     "catalogLoadFailed": "Could not load the price catalog",
     "catalogPrefix": "Prices come from the community-maintained",
@@ -299,7 +306,15 @@
       "24h": "Older than 24 hours",
       "24hAsk": "Delete energy history older than 24 hours?",
       "all": "Everything",
-      "allAsk": "Delete all recorded energy history?"
+      "allAsk": "Delete all recorded energy history?",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "deleting": "Deleting…",
+      "irreversible": "This can't be undone.",
+      "nothing": "No energy records to delete",
+      "deleted_one": "Deleted {{count}} energy record",
+      "deleted_other": "Deleted {{count}} energy records",
+      "failed": "Could not delete energy records"
     },
     "kwh": "kWh",
     "subtitle": "Estimated electricity use of your Sparks from GPU and CPU power telemetry. Not wall-metered.",
@@ -340,6 +355,10 @@
     "efficiencyChartAria": "Energy per 1,000 generated tokens per {{unit}}",
     "tableCaption": "Energy by node for the last {{range}}",
     "efficiencyValue": "{{value}} Wh / 1k tok",
+    "insightEnd": ".",
+    "insightAverage": ", averaging {{watts}} while reporting.",
+    "insightSpread": " That is {{ratio}}x the next node.",
+    "insightLow": "; the lowest was {{time}} at {{watts}}.",
     "insightTop": "{{node}} uses the most energy: {{kwh}} kWh, {{share}}% of the fleet total{{wattsSuffix}}{{spreadSuffix}}",
     "insightPeak": "The highest-draw hour was {{highAt}} (local) at {{highWatts}}{{lowSuffix}}",
     "insightDay": "{{day}} was the highest-use day with {{kwh}} kWh, {{above}}% above the {{average}} kWh average of well-covered days.",
@@ -449,6 +468,21 @@
     "wallLine": "Wall",
     "currentPowerFilled": "30 s average, partly filled",
     "gpu": "GPU",
-    "cpu": "CPU"
+    "cpu": "CPU",
+    "meter": {
+      "notReading": "not reading",
+      "failed": "failed",
+      "historyError": "history: {{error}}",
+      "noHistory": "no history",
+      "connecting": "connecting",
+      "loadingHistory": "loading history",
+      "pollEvery": "every {{seconds}} s",
+      "recordThrough": "record through {{time}}",
+      "unitWatts": "{{name}} {{watts}}",
+      "off": "Power meters off: {{error}}",
+      "issue": "{{name}}: {{error}}",
+      "separator": "; ",
+      "missingFilled": "{{issues}}. Missing readings are filled from the estimate."
+    }
   }
 }

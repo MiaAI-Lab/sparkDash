@@ -1,4 +1,10 @@
 {
+  "chart": {
+    "empty": "所选时间范围内暂无数据。",
+    "noData": "暂无数据",
+    "missingPoint": "{{title}}：暂无数据",
+    "total": "合计"
+  },
   "clear": {
     "cancel": "取消",
     "delete": "删除",
@@ -191,7 +197,7 @@
     "decode": "解码",
     "prefill": "预填充",
     "tokPerSec": "tok/s",
-    "documentTitle": "sparkDash · 看板",
+    "documentTitle": "sparkDash · 大屏",
     "back": "返回仪表板（Esc）",
     "fleetDecode": "集群解码 tok/s",
     "hottestGpu": "最高 GPU 温度",
@@ -228,6 +234,7 @@
     "roleWorker": "工作节点"
   },
   "cost": {
+    "spent": "支出 {{amount}}",
     "usageLoadFailed": "无法加载使用历史",
     "catalogLoadFailed": "无法加载价格目录",
     "catalogPrefix": "价格来自社区维护的",
@@ -266,16 +273,16 @@
     "tokensPriced": "已计价 {{tokens}} 个 Token",
     "input": "输入（提示词）",
     "output": "输出（生成）",
-    "title": "费用对比",
+    "title": "成本对比",
     "subtitle": "根据社区价格表，估算集群 Token 使用量在托管 API 上的费用。",
     "retry": "重试",
     "pricedAs": "计价模型",
     "chooseModel": "选择一个托管模型来对比您的使用费用。",
-    "perUnit": "每 {{unit}} 费用",
+    "perUnit": "每{{unit}}费用",
     "rangeAria": "时间范围",
     "emptyChart": "此范围内尚无 Token 流量，因此没有可计价的数据。",
     "total": "总计",
-    "chartAria": "按 {{model}} 价格计算的每 {{unit}} Token 费用堆叠柱状图",
+    "chartAria": "按 {{model}} 价格计算的每{{unit}} Token 费用堆叠柱状图",
     "howPriced": "计价方式",
     "tokenCounters": "Token 与 Token 总量页面使用相同的计数器：覆盖整个集群、每个端口和模型。",
     "loadingPrices": "正在加载价格…",
@@ -284,7 +291,7 @@
     "totalCost": "总费用",
     "forRange": "{{range}}",
     "cacheSavings": "缓存节省",
-    "average": "每 {{unit}} 平均",
+    "average": "每{{unit}}平均",
     "blendedRate": "综合费率",
     "chooseModelEllipsis": "选择托管模型…",
     "catalogAria": "模型价格目录",
@@ -299,7 +306,15 @@
       "24h": "24 小时以前",
       "24hAsk": "删除 24 小时以前的能耗历史？",
       "all": "全部",
-      "allAsk": "删除全部已记录的能耗历史？"
+      "allAsk": "删除全部已记录的能耗历史？",
+      "cancel": "取消",
+      "delete": "删除",
+      "deleting": "正在删除…",
+      "irreversible": "此操作无法撤销。",
+      "nothing": "没有可删除的能耗记录",
+      "deleted_one": "已删除 {{count}} 条能耗记录",
+      "deleted_other": "已删除 {{count}} 条能耗记录",
+      "failed": "无法删除能耗记录"
     },
     "kwh": "kWh",
     "subtitle": "根据 GPU 和 CPU 功耗遥测估算 Spark 的用电量，非墙插电表读数。",
@@ -340,6 +355,10 @@
     "efficiencyChartAria": "每{{unit}}每 1,000 个生成 Token 的能耗",
     "tableCaption": "最近 {{range}} 各节点能耗",
     "efficiencyValue": "{{value}} Wh / 1k tok",
+    "insightEnd": "。",
+    "insightAverage": "，上报期间的平均功率为 {{watts}}。",
+    "insightSpread": "该节点的能耗是第二名的 {{ratio}} 倍。",
+    "insightLow": "。最低功率出现在 {{time}}，为 {{watts}}。",
     "insightTop": "{{node}} 的能耗最高：{{kwh}} kWh，占集群总能耗的 {{share}}%{{wattsSuffix}}{{spreadSuffix}}",
     "insightPeak": "功率最高的小时为 {{highAt}}（本地时间），功率为 {{highWatts}}{{lowSuffix}}",
     "insightDay": "{{day}} 的能耗最高，为 {{kwh}} kWh，比数据充分覆盖日期的平均值 {{average}} kWh 高 {{above}}%。",
@@ -449,6 +468,21 @@
     "wallLine": "电表",
     "currentPowerFilled": "30 秒平均值，部分由估算补齐",
     "gpu": "GPU",
-    "cpu": "CPU"
+    "cpu": "CPU",
+    "meter": {
+      "notReading": "无法读取",
+      "failed": "失败",
+      "historyError": "无法读取历史记录（{{error}}）",
+      "noHistory": "历史读取失败",
+      "connecting": "正在连接",
+      "loadingHistory": "正在加载历史",
+      "pollEvery": "每 {{seconds}} 秒一次",
+      "recordThrough": "记录截至 {{time}}",
+      "unitWatts": "{{name}} {{watts}}",
+      "off": "外接电表已关闭：{{error}}",
+      "issue": "{{name}}：{{error}}",
+      "separator": "；",
+      "missingFilled": "{{issues}}。缺失读数将由估算补齐。"
+    }
   }
 }

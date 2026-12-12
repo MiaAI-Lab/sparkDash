@@ -190,15 +190,15 @@ export function EnergyPage({
       : null;
     const summary = summarize(rows, win, nodeIds, tou ? hourPrice : price);
     const mode: "hour" | "day" = range === "24h" ? "hour" : "day";
-    const buckets = buildBuckets(rows, win, mode, tz, hourPrice);
-    const hourly = buildBuckets(rows, win, "hour", tz);
+    const buckets = buildBuckets(rows, win, mode, tz, hourPrice, i18n.language);
+    const hourly = buildBuckets(rows, win, "hour", tz, null, i18n.language);
     const powerBuckets = range === "24h" ? hourly : hourly.filter((b) => b.startMs >= floorHour(win.windowStartMs));
     const delta = previousPeriodDelta(rows, win, summary.kwh);
     // Under time of use the weekly-pace insight uses the range's average price.
     const insightPrice = tou ? (summary.cost != null && summary.kwh > 0 ? summary.cost / summary.kwh : null) : price;
-    const insights = buildInsights({ summary, buckets, rows: inRange, mode, tz, price: insightPrice, currency, nodeName: nameOf, t });
+    const insights = buildInsights({ summary, buckets, rows: inRange, mode, tz, price: insightPrice, currency, nodeName: nameOf, t, locale: i18n.language });
     return { rows, inRange, win, summary, mode, buckets, powerBuckets, delta, insights, nodeIds, wall };
-  }, [history, range, price, tou, hourPrice, currency, nameOf, tz, t]);
+  }, [history, range, price, tou, hourPrice, currency, nameOf, tz, t, i18n.language]);
 
   const colorOf = useMemo(() => {
     const map = new Map<string, string>();
@@ -280,7 +280,7 @@ export function EnergyPage({
             {metered ? t("energy.subtitleMetered", { meter: meterLabel }) : t("energy.subtitle")}
             {history ? (
               <span className="mono en-updated">
-                {" "}{t("energy.updated", { time: new Date(history.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: activeTimeZone() }) })}
+                {" "}{t("energy.updated", { time: new Date(history.generatedAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit", timeZone: activeTimeZone() }) })}
                 <MeterChips status={meterStatus} nameOf={nameOf} />
               </span>
             ) : null}
@@ -298,6 +298,15 @@ export function EnergyPage({
             label={t("energy.reset.label")}
             choices={energyClear}
             note={t("energy.resetNote")}
+            copy={{
+              cancel: t("energy.clear.cancel"),
+              delete: t("energy.clear.delete"),
+              deleting: t("energy.clear.deleting"),
+              irreversible: t("energy.clear.irreversible"),
+              nothing: t("energy.clear.nothing"),
+              deleted: (count) => t("energy.clear.deleted", { count }),
+              failed: t("energy.clear.failed"),
+            }}
             onRun={async (ms) => {
               const { removed } = await clearFleetEnergy(ms);
               await Promise.all([loadHistory(), loadLive()]);
@@ -370,7 +379,7 @@ function EnergyBody({
   sparks: SparkSnapshot[];
   meterLabel: string;
 }) {
-  const { t } = useTranslation("statistics");
+  const { t, i18n } = useTranslation("statistics");
   const { summary, win, mode, buckets, powerBuckets, delta, insights, wall } = model;
   const metered = wall !== null;
   const tz = browserTzOffset;
@@ -414,11 +423,11 @@ function EnergyBody({
 
   const powerPoints: LinePoint[] = powerBuckets.map((b) => ({
     key: b.key,
-    label: win.range === "24h" ? b.label : `${formatShortDay(b.startMs, tz)}`,
+    label: win.range === "24h" ? b.label : formatShortDay(b.startMs, tz, i18n.language),
     title:
       b.reportingNodeCount != null && b.reportingNodeCount < total
-        ? `${formatLocalHour(b.startMs, tz)} · ${t("energy.reportingOf", { fresh: b.reportingNodeCount, total })}`
-        : formatLocalHour(b.startMs, tz),
+        ? `${b.title} · ${t("energy.reportingOf", { fresh: b.reportingNodeCount, total })}`
+        : b.title,
     value: b.avgWatts,
   }));
   // The line is drawn from whatever reported; say how few machines that was at the worst hour.
@@ -505,7 +514,7 @@ function EnergyBody({
         </Tile>
         <Tile label={t("energy.peakHour")}>
           <div className="big-num mono">{summary.peak ? Math.round(summary.peak.watts) : "—"}<small>W</small></div>
-          <div className="en-tile__sub"><span>{summary.peak ? t("energy.localTime", { time: formatLocalHour(summary.peak.atMs, tz) }) : t("energy.noFullHour")}</span></div>
+          <div className="en-tile__sub"><span>{summary.peak ? t("energy.localTime", { time: formatLocalHour(summary.peak.atMs, tz, i18n.language) }) : t("energy.noFullHour")}</span></div>
         </Tile>
         <Tile
           label={
@@ -665,9 +674,9 @@ function EnergyBody({
                         </span>
                       </td>
                       <td className="mono">{formatWatts(n.avgWatts)}</td>
-                      <td className="mono" title={n.peakAtMs != null ? t("energy.localTime", { time: formatLocalHour(n.peakAtMs, tz) }) : undefined}>
+                      <td className="mono" title={n.peakAtMs != null ? t("energy.localTime", { time: formatLocalHour(n.peakAtMs, tz, i18n.language) }) : undefined}>
                         {formatWatts(n.peakWatts)}
-                        {n.peakAtMs != null ? <span className="en-table__when"> {formatLocalHour(n.peakAtMs, tz)}</span> : null}
+                        {n.peakAtMs != null ? <span className="en-table__when"> {formatLocalHour(n.peakAtMs, tz, i18n.language)}</span> : null}
                       </td>
                       <td className="mono">{pct(n.coverage, 1)}</td>
                       <td className="mono">{n.cost != null ? formatMoney(n.cost, currency) : "—"}</td>
