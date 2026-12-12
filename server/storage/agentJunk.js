@@ -43,10 +43,9 @@ export const JUNK_RULES = Object.freeze([
   { id: "tmp-browser", group: "temp", agent: "Browser tests", base: 0.85, test: (p) => new RegExp(`${TMP}(?:playwright|puppeteer|\\.org\\.chromium\\.|chrome_|chromium|\\.com\\.google\\.Chrome|lighthouse)[^/]*$`).test(p) },
   { id: "tmp-tool", group: "temp", agent: "Build & test tools", base: 0.7, test: (p) => new RegExp(`${TMP}(?:pytest-of-|tmp|npm-|pip-|uv-|vite|jiti$|node-compile-cache$|tsx-)[^/]*$`).test(p) },
 
-  { id: "claude-sessions", group: "sessions", agent: "Claude Code", base: 0.6, type: "d", test: homeRe(String.raw`\.claude/projects/[^/]+`) },
   { id: "claude-state", group: "sessions", agent: "Claude Code", base: 0.85, type: "d", test: homeRe(String.raw`\.claude/(?:shell-snapshots|todos|debug|statsig|file-history|paste-cache|session-env|ide)`) },
   { id: "claude-logs", group: "sessions", agent: "Claude Code", base: 0.9, type: "d", test: homeRe(String.raw`\.cache/(?:claude-cli-nodejs|claude)`) },
-  { id: "codex-sessions", group: "sessions", agent: "Codex", base: 0.65, type: "d", test: homeRe(String.raw`\.codex/(?:sessions|archived_sessions|log)`) },
+  { id: "codex-sessions", group: "sessions", agent: "Codex", base: 0.65, type: "d", test: homeRe(String.raw`\.codex/log`) },
   { id: "gemini-tmp", group: "sessions", agent: "Gemini CLI", base: 0.85, type: "d", test: homeRe(String.raw`\.gemini/tmp`) },
   { id: "opencode-logs", group: "sessions", agent: "opencode", base: 0.75, type: "d", test: homeRe(String.raw`\.local/share/opencode/(?:log|snapshot)`) },
   { id: "continue-sessions", group: "sessions", agent: "Continue", base: 0.6, type: "d", test: homeRe(String.raw`\.continue/sessions`) },
@@ -70,6 +69,9 @@ const RULE_BY_ID = new Map(JUNK_RULES.map((r) => [r.id, r]));
 
 /** The rule a candidate matches, or null. */
 export function matchRule(path, type) {
+  // Transcripts and project memory can outlive a worktree. Exclude their entire trees
+  // so even a memory file named like a scratch report stays out of the cleanup list.
+  if (/\/(?:\.claude\/projects|\.codex\/(?:sessions|archived_sessions))(?:\/|$)/.test(path)) return null;
   for (const r of JUNK_RULES) if ((!r.type || r.type === type) && r.test(path)) return r;
   return null;
 }
@@ -173,11 +175,6 @@ export function classifyCandidate(c, { now, newestEditor = new Set(), homes = ne
   if (rule.id === "scratch-script" && /\/(?:tests?|__tests__|spec)\//.test(path)) {
     signals.push({ code: "tests-folder" });
     score -= 0.3;
-  }
-  if (rule.id === "claude-sessions" && /-claude-worktrees-[^/]+$/.test(path)) {
-    // Transcripts of a session that ran in a throwaway worktree.
-    signals.push({ code: "worktree-session" });
-    score += 0.2;
   }
   if (rule.id === "editor-server" && newestEditor.has(path)) {
     signals.push({ code: "current-version" });
