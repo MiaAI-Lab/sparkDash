@@ -24,6 +24,7 @@ export const BACKEND_LABELS = Object.freeze({
   pico: "Pico",
   ignis: "ignis",
   infernix: "infernix",
+  basalt: "Basalt",
   "llama-swap": "llama-swap",
 });
 
