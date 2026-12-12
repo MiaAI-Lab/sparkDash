@@ -73,6 +73,58 @@ describe("QualityBenchDialog", () => {
     vi.mocked(listQualityBenchFleet).mockResolvedValue({ runs: [], references: {} });
   });
 
+  it("localizes quality labels and completed status in the Chinese fixture", async () => {
+    const current = run("b-zh", "fp4 KV", [true, false], "z");
+    try {
+      await setLocale("zh-CN");
+      vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: current, history: [current], defaults });
+      render(<QualityBenchDialog open variant="page" onClose={() => {}} sparkId="s1" llmPort={8888} modelId="test-model" contextLength={32768} />);
+      await flush();
+      expect(document.body.textContent).toContain("质量基准测试");
+      expect(document.body.textContent).toContain("已完成");
+      expect(document.body.textContent).toContain("端口 8888");
+      expect(document.querySelector(".bp-table")?.textContent).toContain("测试套件 v1 · 评分规则 v1");
+      const howItWorks = [...document.querySelectorAll(".qsel-card__more")].find((button) => button.textContent === "工作原理") as HTMLButtonElement;
+      await act(async () => howItWorks.click());
+      const info = document.querySelector("#q-info-panel") as HTMLElement;
+      expect(info.textContent).toContain("简短、可核验的问题检查基本准确性");
+      expect(info.textContent).toContain("共 150 道短题");
+      expect(info.textContent).toContain("每题 256 token");
+      await act(() => setLocale("en"));
+      expect(info.textContent).toContain("Basic accuracy on short, checkable questions");
+      expect(info.textContent).not.toContain("quality.categoryInfo.");
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
+  it("renders Chinese comparison verdict evidence and keeps the selected run", async () => {
+    const current = run("b-zh-current", "当前", Array(12).fill(true), "a");
+    const previous = run("b-zh-previous", "参考", Array(12).fill(false), "b");
+    const { items: _items, ...previousSummary } = previous.results;
+    try {
+      await setLocale("zh-CN");
+      vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: current, history: [current, { ...previous, results: previousSummary }], defaults });
+      vi.mocked(getQualityBench).mockResolvedValue(previous);
+      render(<QualityBenchDialog open variant="page" onClose={() => {}} sparkId="s1" llmPort={8888} modelId="test-model" contextLength={32768} />);
+      await flush();
+      const select = document.querySelector("select") as HTMLSelectElement;
+      await act(async () => {
+        select.value = "b-zh-previous";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+      const verdict = document.querySelector(".q-verdicts") as HTMLElement;
+      expect(select.value).toBe("b-zh-previous");
+      expect(verdict.textContent).toContain("差异所在");
+      expect(verdict.textContent).toContain("A 更好");
+      expect(verdict.textContent).toContain("问答 +100.0 分");
+      expect(verdict.textContent).toContain("两次运行均未测量");
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
   it("starts a new run from the Defaults preset, not the last run's categories", async () => {
     const last = run("b-last", "custom run", [true, true, false, true], "z");
     last.config.categories = ["qa"];
@@ -493,6 +545,13 @@ describe("QualityBenchDialog", () => {
     });
     await flush();
     expect(dialog.textContent).toContain("scored by different rules");
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(dialog.textContent).toContain("两次运行的评分规则不同（v2 和 v1）");
+      expect(dialog.textContent).not.toContain("scored by different rules");
+    } finally {
+      await act(() => setLocale("en"));
+    }
     expect(dialog.textContent).not.toContain("McNemar p =");
   });
 
@@ -521,6 +580,13 @@ describe("QualityBenchDialog", () => {
     const bar = document.querySelector('[role="progressbar"]') as HTMLElement;
     expect(bar.getAttribute("aria-valuenow")).toBe("25");
     expect(document.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain("Running");
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(document.querySelector(".bench-progress__track + p")?.textContent).toBe("问答…");
+      expect(bar.getAttribute("aria-valuetext")).toBe("共 4 项，已完成 1 项");
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("pauses and resumes a running job from the footer, and reads a paused job as Paused", async () => {

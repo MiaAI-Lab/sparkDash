@@ -353,22 +353,23 @@ function versionsOf(run) {
  * Can two runs be paired item-by-item? Different suite versions mean different items/seeds under
  * the same ids; different scoring versions mean the same reply can pass in one and fail in the
  * other. Both make a McNemar table meaningless, so comparison is refused.
+ * @param {(kind: "suite" | "scoring", a: number, b: number) => string} [formatReason] Optional UI translation.
  * @returns {{ ok: boolean, reason: string | null }}
  */
-export function checkQualityComparable(a, b) {
+export function checkQualityComparable(a, b, formatReason) {
   if (!a || !b) return { ok: true, reason: null };
   const va = versionsOf(a);
   const vb = versionsOf(b);
   if (va.suite !== vb.suite) {
     return {
       ok: false,
-      reason: `These runs used different item sets (suite v${va.suite} vs v${vb.suite}), so items with the same id are not the same question. Re-run one of them to compare.`,
+      reason: formatReason?.("suite", va.suite, vb.suite) ?? `These runs used different item sets (suite v${va.suite} vs v${vb.suite}), so items with the same id are not the same question. Re-run one of them to compare.`,
     };
   }
   if (va.scoring !== vb.scoring) {
     return {
       ok: false,
-      reason: `These runs were scored by different rules (scoring v${va.scoring} vs v${vb.scoring}), so a pass in one is not a pass in the other. Re-run one of them to compare.`,
+      reason: formatReason?.("scoring", va.scoring, vb.scoring) ?? `These runs were scored by different rules (scoring v${va.scoring} vs v${vb.scoring}), so a pass in one is not a pass in the other. Re-run one of them to compare.`,
     };
   }
   return { ok: true, reason: null };
