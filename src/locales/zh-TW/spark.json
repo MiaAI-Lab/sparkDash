@@ -595,7 +595,22 @@
       "cachedTokens": "快取的提示詞 token",
       "computedTokens": "已計算的提示詞 token",
       "prefillShare": "預填充佔比",
-      "cacheHitRate": "快取命中率"
+      "cacheHitRate": "快取命中率",
+      "peak": "峰值",
+      "stateAria": "各時段的{{queue}}、{{prefill}}、{{decode}}與{{overhead}}",
+      "tokenAria": "各時段的{{cached}}與{{computed}}提示詞 Token",
+      "queueAria": "各時段的{{queue}}、{{running}}與{{decode}}"
+    },
+    "cacheEvents": {
+      "engineRestart": "引擎重新啟動",
+      "counterReset": "計數器重設",
+      "observationBackwards": "觀測時間倒退",
+      "telemetryLost": "遙測資料遺失",
+      "telemetryInvalid": "遙測資料無效",
+      "histogramEdgesChanged": "直方圖區間邊界已變更",
+      "clockSkew": "時鐘偏移",
+      "collectionGap": "資料收集間斷",
+      "cachePressure": "快取壓力"
     }
   },
   "llmInsights": {

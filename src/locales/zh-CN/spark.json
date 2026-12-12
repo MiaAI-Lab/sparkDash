@@ -595,7 +595,22 @@
       "cachedTokens": "缓存提示 token",
       "computedTokens": "计算提示 token",
       "prefillShare": "预填充占比",
-      "cacheHitRate": "缓存命中率"
+      "cacheHitRate": "缓存命中率",
+      "peak": "峰值",
+      "stateAria": "每个时间段的{{queue}}、{{prefill}}、{{decode}}和{{overhead}}",
+      "tokenAria": "每个时间段的{{cached}}与{{computed}}提示 Token",
+      "queueAria": "每个时间段的{{queue}}、{{running}}和{{decode}}"
+    },
+    "cacheEvents": {
+      "engineRestart": "引擎重启",
+      "counterReset": "计数器重置",
+      "observationBackwards": "观测时间倒退",
+      "telemetryLost": "遥测丢失",
+      "telemetryInvalid": "遥测无效",
+      "histogramEdgesChanged": "直方图边界已更改",
+      "clockSkew": "时钟偏移",
+      "collectionGap": "采集间隔缺失",
+      "cachePressure": "缓存压力"
     }
   },
   "llmInsights": {
