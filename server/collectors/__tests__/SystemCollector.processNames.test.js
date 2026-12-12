@@ -1,0 +1,200 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { SystemCollector, cmdlineLabel, cmdlineModelHint, cgroupQualifier } from "../SystemCollector.js";
+
+function collector() {
+  return new SystemCollector({
+    id: "procnames-test",
+    name: "Proc Names Test",
+    isLocal: true,
+    lanIp: "127.0.0.1",
+  });
+}
+
+/** Point _readHostFile at an in-memory /proc; unknown paths throw ENOENT. */
+function stubProcFiles(c, files) {
+  c._readHostFile = async (p) => {
+    if (Object.hasOwn(files, p)) return files[p];
+    const err = new Error("ENOENT");
+    err.code = "ENOENT";
+    throw err;
+  };
+}
+
+/** /proc/<pid>/cmdline body: NUL-separated argv. */
+function cmdline(...argv) {
+  return argv.join("\0");
+}
+
+test("cmdlineLabel: -m module and script basename", () => {
+  assert.equal(cmdlineLabel(["python3", "-m", "sglang.launch_server", "--host", "0.0.0.0"]), "sglang.launch_server");
+  assert.equal(cmdlineLabel(["/venv/bin/python3", "/venv/bin/infinity_emb", "v2"]), "infinity_emb");
+  assert.equal(cmdlineLabel(["python3", "-u", "server.py"]), "server.py");
+});
+
+test("cmdlineLabel: skips options, including value-taking ones, before the target", () => {
+  assert.equal(cmdlineLabel(["python3", "-u", "-X", "utf8", "-m", "foo.bar"]), "foo.bar");
+  assert.equal(cmdlineLabel(["python3", "-W", "ignore", "-m", "foo.bar"]), "foo.bar");
+});
+
+test("cmdlineLabel: null for inline code, empty or missing targets", () => {
+  assert.equal(cmdlineLabel(["python3", "-c", "print(1)"]), null);
+  assert.equal(cmdlineLabel(["python3"]), null);
+  assert.equal(cmdlineLabel(["python3", "-m"]), null);
+  assert.equal(cmdlineLabel(["python3", "--help"]), null);
+});
+
+test("cmdlineModelHint: flag priority beats position", () => {
+  const argv = [
+    "python3",
+    "-m",
+    "sglang.launch_server",
+    "--model-path",
+    "/models/target",
+    "--served-model-name",
+    "qwen4-35b-a3b-nvfp4",
+  ];
+  assert.equal(cmdlineModelHint(argv), "qwen4-35b-a3b-nvfp4");
+});
+
+test("cmdlineModelHint: basename and --flag=value form", () => {
+  assert.equal(cmdlineModelHint(["python3", "serve.py", "--model-id", "BAAI/bge-reranker-v2-m3"]), "bge-reranker-v2-m3");
+  assert.equal(cmdlineModelHint(["python3", "serve.py", "--model=meta-llama/Llama-3-8B"]), "Llama-3-8B");
+  assert.equal(cmdlineModelHint(["python3", "serve.py"]), null);
+});
+
+test("cgroupQualifier: systemd unit, container id, nothing", () => {
+  assert.equal(cgroupQualifier("0::/system.slice/whisper-server.service"), "whisper-server.service");
+  assert.equal(
+    cgroupQualifier("12:devices:/docker/e9d6f13bfaea2efa3c7ec59ce0f12f6d5ea833acf8e18e56e27ad9a30a63e03d\n"),
+    "container e9d6f13bfaea",
+  );
+  assert.equal(cgroupQualifier(""), null);
+  assert.equal(cgroupQualifier("0::/user.slice/user-1000.slice"), null);
+});
+
+test("_resolveProcessIdentity: sglang launcher enriched with the served model name", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/486583/cmdline": cmdline(
+      "python3",
+      "-m",
+      "sglang.launch_server",
+      "--model-path",
+      "/models/target",
+      "--trust-remote-code",
+      "--served-model-name",
+      "qwen4-35b-a3b-nvfp4",
+    ),
+    "/proc/486583/cgroup": "0::/docker/e9d6f13bfaea2efa3c7ec59ce0f12f6d5ea833acf8e18e56e27ad9a30a63e03d",
+  });
+  const identity = await c._resolveProcessIdentity(486583, "python3");
+  assert.equal(identity.name, "sglang.launch_server · qwen4-35b-a3b-nvfp4");
+  assert.match(identity.cmd, /sglang\.launch_server --model-path \/models\/target/);
+});
+
+test("_resolveProcessIdentity: venv script with --model-id (reranker)", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/121216/cmdline": cmdline(
+      "/home/simone/devs/reranker/venv-gpu/bin/python3",
+      "venv-gpu/bin/infinity_emb",
+      "v2",
+      "--model-id",
+      "BAAI/bge-reranker-v2-m3",
+      "--device",
+      "cuda",
+    ),
+  });
+  const identity = await c._resolveProcessIdentity(121216, "python3");
+  assert.equal(identity.name, "infinity_emb · bge-reranker-v2-m3");
+});
+
+test("_resolveProcessIdentity: systemd unit when no model flag is present", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/900/cmdline": cmdline("python3", "/opt/tts/server.py"),
+    "/proc/900/cgroup": "0::/system.slice/tts-server.service",
+  });
+  const identity = await c._resolveProcessIdentity(900, "python3");
+  assert.equal(identity.name, "server.py · tts-server.service");
+});
+
+test("_resolveProcessIdentity: names that already carry meaning stay untouched", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/490995/cmdline": cmdline("sglang::scheduler"),
+    "/proc/119224/cmdline": cmdline("build-cuda/bin/whisper-server"),
+  });
+  assert.equal(await c._resolveProcessIdentity(490995, "sglang::scheduler"), null);
+  assert.equal(await c._resolveProcessIdentity(119224, "build-cuda/bin/whisper-server"), null);
+});
+
+test("_resolveProcessIdentity: null when /proc is unreadable", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {});
+  assert.equal(await c._resolveProcessIdentity(999, "python3"), null);
+});
+
+test("_resolveProcessIdentity: bounds the tooltip cmdline", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/901/cmdline": cmdline("python3", "serve.py", "--some-flag", "y".repeat(500)),
+    "/proc/901/cgroup": "0::/system.slice/serve.service",
+  });
+  const identity = await c._resolveProcessIdentity(901, "python3");
+  assert.equal(identity.cmd.length, 240);
+  assert.ok(identity.cmd.endsWith("…"));
+});
+
+test("_enrichProcessIdentities: rewrites cache names in place, keeps unresolvable ones", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  c.nvidiaComputeAppsCache.set("121216", { pid: 121216, name: "python3", vramMB: 2467, gpuUuid: null });
+  c.nvidiaComputeAppsCache.set("490995", { pid: 490995, name: "sglang::scheduler", vramMB: 78619, gpuUuid: null });
+  c.nvidiaComputeAppsCache.set("999999", { pid: 999999, name: "python3", vramMB: 1, gpuUuid: null });
+  stubProcFiles(c, {
+    "/proc/121216/cmdline": cmdline(
+      "/home/simone/devs/reranker/venv-gpu/bin/python3",
+      "venv-gpu/bin/infinity_emb",
+      "v2",
+      "--model-id",
+      "BAAI/bge-reranker-v2-m3",
+    ),
+    "/proc/121216/cgroup": "0::/user.slice/user-1000.slice/user@1000.service",
+  });
+  await c._enrichProcessIdentities();
+  assert.equal(c.nvidiaComputeAppsCache.get("121216").name, "infinity_emb · bge-reranker-v2-m3");
+  assert.match(c.nvidiaComputeAppsCache.get("121216").cmd, /infinity_emb v2/);
+  assert.equal(c.nvidiaComputeAppsCache.get("490995").name, "sglang::scheduler");
+  assert.equal(c.nvidiaComputeAppsCache.get("490995").cmd, undefined);
+  assert.equal(c.nvidiaComputeAppsCache.get("999999").name, "python3");
+});
+
+test("_enrichProcessIdentities: no-op when enrichment is disabled", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => false;
+  stubProcFiles(c, { "/proc/7/cmdline": cmdline("python3", "-m", "foo.bar") });
+  c.nvidiaComputeAppsCache.set("7", { pid: 7, name: "python3", vramMB: 10, gpuUuid: null });
+  await c._enrichProcessIdentities();
+  assert.equal(c.nvidiaComputeAppsCache.get("7").name, "python3");
+});
+
+test("_topProcesses and _cachedApps carry cmd through", () => {
+  const c = collector();
+  c.nvidiaComputeAppsCache.set("1", { pid: 1, name: "infinity_emb · bge-reranker-v2-m3", vramMB: 100, gpuUuid: null, cmd: "venv python3" });
+  c.nvidiaComputeAppsCache.set("2", { pid: 2, name: "x", vramMB: 5, gpuUuid: null });
+  const apps = c._cachedApps();
+  assert.equal(apps[0].cmd, "venv python3");
+  assert.equal(apps[1].cmd, null);
+  const top = c._topProcesses(apps);
+  assert.equal(top[0].cmd, "venv python3");
+  assert.equal(top[1].cmd, null);
+});
