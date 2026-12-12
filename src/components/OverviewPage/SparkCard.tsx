@@ -19,7 +19,7 @@ import { idToPath } from "../../constants";
 import { VramBreakdownBar } from "../ui/VramBreakdownBar";
 import { MacPhysicalMemoryBar } from "../ui/MacPhysicalMemoryBar";
 import { HEADROOM_THRESHOLDS_MB, computeVramBreakdown, memoryModelFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
-import { powerPeakPercent } from "../../shared/powerPeak";
+import { formatPeakWatts, powerPeakPercent } from "../../shared/powerPeak";
 import { usePowerPeak } from "../../hooks/usePowerPeak";
 import { ImageIcon, PowerOnIcon } from "../ui/icons";
 import { formatCtx } from "./fleetStats";
@@ -180,6 +180,7 @@ function SparkCardImpl({
   // seen instead (see shared/powerPeak.ts). NVIDIA hosts keep draw / limit.
   const macGpuPower = spark.kind === "mac" ? (power?.draw ?? 0) : 0;
   const gpuPeak = usePowerPeak(spark.id, "gpu", macGpuPower);
+  const cpuPeak = usePowerPeak(spark.id, "cpu", cpuMetrics?.draw ?? 0);
   // Mac units: a metric the node cannot measure (powermetrics needs root) is a
   // declared gap, never a 0.
   const macNoPowermetrics = spark.kind === "mac" && gpu?.powermetricsAvailable === false;
@@ -594,11 +595,19 @@ function SparkCardImpl({
                 />
               ) : null}
               {cpuPower ? (
-                // No TDP (a Mac) means no limit to fill against: show the draw alone, not "/ 0 W".
+                // A Mac publishes no CPU TDP: fill against the highest draw seen,
+                // the same peak hold as the GPU bar, rather than pct 0.
                 <Bar
                   label={t("card.cpuPower")}
-                  caption={cpuPower.tdp > 0 ? `${cpuPower.draw} / ${cpuPower.tdp} W` : `${cpuPower.draw} W`}
-                  pct={cpuPowerPct}
+                  caption={
+                    cpuPower.tdp > 0
+                      ? `${cpuPower.draw} / ${cpuPower.tdp} W`
+                      : cpuPeak > 0
+                        ? `${cpuPower.draw} W · ${t("card.peak", { watts: formatPeakWatts(cpuPeak) })}`
+                        : `${cpuPower.draw} W`
+                  }
+                  title={cpuPower.tdp > 0 ? undefined : t("card.powerPeakScale", { peak: formatPeakWatts(cpuPeak) })}
+                  pct={cpuPower.tdp > 0 ? cpuPowerPct : powerPeakPercent(cpuPower.draw, cpuPeak)}
                   color="var(--color-violet)"
                 />
               ) : null}

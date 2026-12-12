@@ -197,6 +197,16 @@ it("shows recovered measured Mac power despite an older runtime-poll power gap",
   expect(container.querySelector('[title*="powermetrics requires root"]')).toBeNull();
 });
 
+it("gives the Mac CPU power bar a visible fill without a TDP", () => {
+  const spark = makeMacSpark({ cpu: { usage: 3, temperature: 40, draw: 2.4, tdp: 0 } });
+  const { container } = render(<OverviewPage sparks={[spark]} />);
+  const bar = [...container.querySelectorAll(".ov-bar")].find((b) => b.getAttribute("aria-label") === "CPU power")!;
+  expect(bar.querySelector("i")?.getAttribute("style")).toContain("width: 100%");
+  expect(container.textContent).toContain("2.4 W · peak 2.4 W");
+  const title = [...container.querySelectorAll("[title]")].map((n) => n.getAttribute("title")).join(" ");
+  expect(title).toContain("peak hold");
+});
+
 it("scales the Mac GPU power bar to the highest draw seen, not to a limit", () => {
   const base = makeMacSpark();
   const withPower = (draw: number, systemDraw: number): SparkSnapshot =>

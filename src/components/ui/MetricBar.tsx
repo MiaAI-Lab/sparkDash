@@ -15,6 +15,11 @@ interface MetricBarProps {
   subCaption?: string;
   /** Tooltip for a label that is easy to misread. */
   title?: string;
+  /**
+   * Colour by severity bands (default). Pass false for a fill that is not a
+   * severity — a peak-hold share of a reading, which reaches 100 % in normal use.
+   */
+  band?: boolean;
 }
 
 /**
@@ -29,9 +34,10 @@ export function MetricBar({
   caption,
   subCaption,
   title,
+  band = true,
 }: MetricBarProps) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
-  const barColor = bandColor(pct, color);
+  const barColor = band ? bandColor(pct, color) : color;
 
   return (
     <div className="metric-bar space-y-1.5">

@@ -7,6 +7,8 @@
     "cpuSensorHelp": "Reading from {{source}} — the CPU package sensor",
     "boardSensorHelp": "Reading from {{source}} — an ACPI/board thermal zone, not a CPU package sensor",
     "power": "CPU power",
+    "peakHold": "Peak {{watts}} W (peak hold, not a limit)",
+    "powerPeakScale": "No CPU power limit is published for this platform, so the bar is scaled to the highest draw seen since the dashboard opened (a {{peak}} W peak hold).",
     "model": "Model",
     "cores": " · {{count}} cores",
     "unavailable": "unavailable",

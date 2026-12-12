@@ -42,6 +42,11 @@ export function powerPeakPercent(watts: number, peak: number): number {
   return Math.max(0, Math.min(100, Math.round((watts / peak) * 100)));
 }
 
+/** A peak for a label: whole watts at 10 W and above, one decimal below. */
+export function formatPeakWatts(watts: number): string {
+  return watts >= 10 ? String(Math.round(watts)) : watts.toFixed(1).replace(/\.0$/, "");
+}
+
 /** Forget every peak (the dashboard's own lifetime is the scale's real scope). */
 export function resetPowerPeaks(): void {
   peaks.clear();

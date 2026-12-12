@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { notePowerPeak, powerPeakPercent, powerPeakWatts, resetPowerPeaks } from "./powerPeak";
+import { formatPeakWatts, notePowerPeak, powerPeakPercent, powerPeakWatts, resetPowerPeaks } from "./powerPeak";
 
 afterEach(resetPowerPeaks);
 
@@ -29,5 +29,12 @@ describe("power peak-hold scale", () => {
     expect(powerPeakPercent(0, 108)).toBe(0);
     expect(powerPeakPercent(4, 0)).toBe(0);
     expect(powerPeakPercent(Number.NaN, 10)).toBe(0);
+  });
+
+  it("labels a peak at the precision of its size", () => {
+    expect(formatPeakWatts(108.4)).toBe("108");
+    expect(formatPeakWatts(9.5)).toBe("9.5");
+    expect(formatPeakWatts(2.4)).toBe("2.4");
+    expect(formatPeakWatts(8)).toBe("8");
   });
 });

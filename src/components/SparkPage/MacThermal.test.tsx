@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { beforeEach, describe, expect, it } from "vitest";
 import { render } from "../../testing/render";
 import { makeSpark } from "../../testing/fixtures";
+import { resetPowerPeaks } from "../../shared/powerPeak";
 import { CpuPanel } from "./CpuPanel";
 import { GpuPanel } from "./GpuPanel";
+
+beforeEach(resetPowerPeaks);
 
 const reason = "requires root for powermetrics";
 const unavailable = ["cpu.temperature", "gpu.temperature"].map(metric => ({ metric, reason }));
@@ -48,6 +52,27 @@ describe("Mac thermal reporting", () => {
     expect(container.textContent).toContain("55°C");
     expect(container.textContent).not.toContain("unavailable");
   });
+});
+
+it("fills a Mac CPU power bar against the peak draw when no TDP is published", () => {
+  const cpu = { usage: 3, temperature: 40, draw: 2.4, tdp: 0 };
+  const { container, root } = render(
+    <CpuPanel cpu={cpu as never} mac sparkId="mac-cpu-power" temperatureUnit="celsius" unavailable={[]} />
+  );
+  const fill = () => container.querySelector(".metric-bar-fill")?.getAttribute("style") ?? "";
+  expect(container.querySelector(".metric-bar")?.textContent).toContain("CPU power2.4 W");
+  expect(fill()).toContain("--bar-pct: 100%");
+  expect(container.textContent).toContain("Peak 2.4 W (peak hold, not a limit)");
+  // A quieter sample keeps the peak as the denominator, so the fill is visible.
+  act(() => root.render(<CpuPanel cpu={{ ...cpu, draw: 1.2 } as never} mac sparkId="mac-cpu-power" temperatureUnit="celsius" unavailable={[]} />));
+  expect(fill()).toContain("--bar-pct: 50%");
+});
+
+it("keeps the DGX CPU power row on draw over TDP", () => {
+  const cpu = { usage: 3, temperature: 40, draw: 12, tdp: 30 };
+  const { container } = render(<CpuPanel cpu={cpu as never} sparkId="dgx-cpu-power" temperatureUnit="celsius" />);
+  expect(container.querySelector(".metric-bar")).toBeNull();
+  expect(container.textContent).toContain("12W / 30W");
 });
 
 it("keeps unavailable non-Mac GPU readings unknown and retains measured partial fields", () => {
