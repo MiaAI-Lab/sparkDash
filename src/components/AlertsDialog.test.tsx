@@ -4,6 +4,7 @@ import { AlertsDialog } from "./AlertsDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import type { AlertsConfig } from "../api/types";
 import { flush, render } from "../testing/render";
+import { setLocale } from "../i18n";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -62,6 +63,23 @@ function typeInto(input: HTMLInputElement, value: string) {
 
 describe("AlertsDialog", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("translates the ntfy example without changing the channel or sending a test", async () => {
+    const calls = stubServer(true);
+    render(<AlertsDialog open onClose={() => {}} onSettingsSaved={vi.fn()} />);
+    await settle();
+    const url = dialog().querySelector<HTMLInputElement>('.alerts-channel input[placeholder*="ntfy.sh"]')!;
+    const saved = url.value;
+    expect(url.placeholder).toBe("https://ntfy.sh/your-topic or http://192.168.1.10/topic");
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(url.placeholder).toBe("https://ntfy.sh/your-topic 或 http://192.168.1.10/topic");
+      expect(url.value).toBe(saved);
+      expect(calls.every((c) => c.method === "GET")).toBe(true);
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
 
   it("off: the switch saves the setting at once; rules and channels stay locked until it is on", async () => {
     const calls = stubServer(false);
