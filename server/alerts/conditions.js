@@ -47,7 +47,7 @@ export const RULES = Object.freeze([
   { id: "roce-loss", source: "health", name: "RoCE packet loss", description: "Health finding: RoCE loss counters keep rising.", defaults: { enabled: true, forSec: 120 } },
   { id: "link-speed", source: "health", name: "Slow network link", description: "Health finding: the primary interface negotiated less than 1 Gb/s.", defaults: { enabled: true, forSec: 300 } },
   // Advice rather than a fault, so it does not notify unless asked to.
-  { id: "concurrency", source: "health", name: "Several models loaded", description: "Health finding: more than one model serving while memory is above 70 %.", defaults: { enabled: false, forSec: 300 } },
+  { id: "concurrency", source: "health", name: "Several models loaded", description: "Health finding: more than one model serving while unified memory is tight (70 % in use with under 64 GB free, or under 15 % of the pool free).", defaults: { enabled: false, forSec: 300 } },
   { id: "roce-pressure", source: "health", name: "RoCE receiver pressure", description: "Health finding: receive buffers keep running out on a RoCE port (RDMA RNR retries, or host receive-queue drops on the port's netdev). Not loss on the wire, which is its own rule.", defaults: { enabled: false, forSec: 600 } },
 ]);
 
