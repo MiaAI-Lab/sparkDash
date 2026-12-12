@@ -592,7 +592,22 @@
       "cachedTokens": "Cached prompt tokens",
       "computedTokens": "Computed prompt tokens",
       "prefillShare": "Prefill share",
-      "cacheHitRate": "Cache hit rate"
+      "cacheHitRate": "Cache hit rate",
+      "peak": "peak",
+      "stateAria": "{{queue}}, {{prefill}}, {{decode}}, {{overhead}} per bucket",
+      "tokenAria": "{{cached}}, {{computed}} prompt tokens per bucket",
+      "queueAria": "{{queue}}, {{running}} and {{decode}} per bucket"
+    },
+    "cacheEvents": {
+      "engineRestart": "engine restart",
+      "counterReset": "counter reset",
+      "observationBackwards": "observation backwards",
+      "telemetryLost": "telemetry lost",
+      "telemetryInvalid": "telemetry invalid",
+      "histogramEdgesChanged": "histogram edges changed",
+      "clockSkew": "clock skew",
+      "collectionGap": "collection gap",
+      "cachePressure": "cache pressure"
     }
   },
   "llmInsights": {

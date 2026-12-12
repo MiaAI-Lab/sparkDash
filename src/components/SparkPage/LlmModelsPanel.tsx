@@ -187,6 +187,10 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
   const [queuedStart, setQueuedStart] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { job, lines, partial, truncated, error: jobError, follow, cancel } = useLauncherJob(sparkId);
+  // A missing job also stops the watcher, but it did not reach the six-hour timeout.
+  const outputTitle = job && job.status === "detached" && jobError?.code === "JOB_GONE"
+    ? t("models.outputName", { name: job.launcherName })
+    : job ? jobHeadline(job, t) : t("models.output");
   const adoptedRef = useRef(false);
   // Saves of a new order still in flight: a refresh that lands meanwhile must not put the old order back.
   const savingOrderRef = useRef(0);
@@ -542,7 +546,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
             <div className="sp-job__bar">
               <div className="sp-job__title">
                 <Tag tone={jobTone(job)}>{statusLabels(t)[job.status]}</Tag>
-                <span className="sp-job__name">{jobHeadline(job, t)}</span>
+                <span className="sp-job__name">{outputTitle}</span>
                 <Elapsed job={job} />
               </div>
               <div className="sp-job__tools">
@@ -576,7 +580,15 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
               </div>
             </div>
             {job.error ? <p className="sp-models__error">{job.error}</p> : null}
-            {jobError ? <p className="sp-models__hint">{t("models.lost", { error: jobError })}</p> : null}
+            {jobError ? (
+              <p className="sp-models__hint">
+                {jobError.code === "JOB_GONE"
+                  ? t("models.jobGone")
+                  : job.status === "running"
+                    ? t("models.lost", { error: jobError.diagnostic })
+                    : t("models.readFailed", { error: jobError.diagnostic })}
+              </p>
+            ) : null}
             {showTerminal ? (
               <>
                 <LiveTerminal lines={lines} partial={partial} running={job.status === "running"} />
@@ -605,7 +617,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
       />
       <TerminalModal
         open={expanded && Boolean(job)}
-        title={job ? jobHeadline(job, t) : t("models.output")}
+        title={outputTitle}
         lines={lines}
         partial={partial}
         running={job?.status === "running"}

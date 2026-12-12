@@ -7,7 +7,7 @@ vi.mock("../api/client", () => ({
   cancelLauncherJob: vi.fn(),
 }));
 
-import { JOB_GONE_MESSAGE, isJobGone, useLauncherJob } from "./useLauncherJob";
+import { isJobGone, useLauncherJob } from "./useLauncherJob";
 import type { LauncherJob } from "../api/types";
 import { flush, render } from "../testing/render";
 
@@ -51,7 +51,7 @@ describe("useLauncherJob", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("stops polling and explains when the job is gone", async () => {
+  it("stops polling when the polling read says the job is gone", async () => {
     readLauncherJob.mockResolvedValueOnce({ job: job("j1"), lines: [], partial: "", nextSeq: 0, truncated: false });
     const { ref } = mount("s1");
     act(() => ref.api!.follow(job("j1")));
@@ -60,7 +60,7 @@ describe("useLauncherJob", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(800);
     });
-    expect(ref.api!.error).toBe(JOB_GONE_MESSAGE);
+    expect(ref.api!.error).toEqual({ code: "JOB_GONE" });
     expect(ref.api!.job?.status).toBe("detached");
     const calls = readLauncherJob.mock.calls.length;
     await act(async () => {
@@ -78,19 +78,77 @@ describe("useLauncherJob", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2200);
     });
-    expect(ref.api!.error).toBe("HTTP 500");
+    expect(ref.api!.error).toEqual({ code: "DISCONNECTED", diagnostic: "HTTP 500" });
     expect(readLauncherJob.mock.calls.length).toBeGreaterThan(3);
   });
 
-  it("drops the previous Spark's job when the Spark changes", async () => {
-    readLauncherJob.mockResolvedValue({ job: job("j1"), lines: [{ seq: 1, text: "hello" }], partial: "", nextSeq: 1, truncated: false });
+  it("keeps a finished job's initial read failure without calling it a retry", async () => {
+    readLauncherJob.mockRejectedValue(new Error("HTTP 500"));
+    const { ref } = mount("s1");
+    act(() => ref.api!.follow({ ...job("j1"), status: "completed", finishedAt: 2 }));
+    await flush();
+    expect(ref.api!.error).toEqual({ code: "DISCONNECTED", diagnostic: "HTTP 500" });
+    const calls = readLauncherJob.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(readLauncherJob.mock.calls.length).toBe(calls);
+  });
+
+  it("stops immediately when the initial read says the job is gone", async () => {
+    readLauncherJob.mockRejectedValue(new Error("HTTP 404"));
+    const { ref } = mount("s1");
+    act(() => ref.api!.follow(job("j1")));
+    await flush();
+    expect(ref.api!.error).toEqual({ code: "JOB_GONE" });
+    expect(ref.api!.job?.status).toBe("detached");
+    const calls = readLauncherJob.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(readLauncherJob.mock.calls.length).toBe(calls);
+  });
+
+  it("drops a gone job and its status when the Spark changes", async () => {
+    readLauncherJob.mockRejectedValueOnce(new Error("HTTP 404"));
     const { ref, setSpark } = mount("s1");
     act(() => ref.api!.follow(job("j1")));
     await flush();
-    expect(ref.api!.lines).toHaveLength(1);
+    expect(ref.api!.error).toEqual({ code: "JOB_GONE" });
     setSpark("s2");
     await flush();
     expect(ref.api!.job).toBeNull();
     expect(ref.api!.lines).toHaveLength(0);
+    expect(ref.api!.error).toBeNull();
+    expect(readLauncherJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores late initial read errors once a poll has succeeded", async () => {
+    let rejectInitial!: (error: Error) => void;
+    readLauncherJob.mockImplementationOnce(() => new Promise((_, reject) => { rejectInitial = reject; }));
+    readLauncherJob.mockResolvedValueOnce({ job: job("j1"), lines: [], partial: "", nextSeq: 0, truncated: false });
+    const { ref } = mount("s1");
+    act(() => ref.api!.follow(job("j1")));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    await act(async () => { rejectInitial(new Error("HTTP 404")); });
+    expect(ref.api!.job?.status).toBe("running");
+    expect(ref.api!.error).toBeNull();
+  });
+
+  it("does not revive a gone job when its initial read returns after polling", async () => {
+    let resolveInitial!: (value: { job: LauncherJob; lines: []; partial: string; nextSeq: number; truncated: boolean }) => void;
+    readLauncherJob.mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }));
+    readLauncherJob.mockRejectedValueOnce(new Error("HTTP 404"));
+    const { ref } = mount("s1");
+    act(() => ref.api!.follow(job("j1")));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(ref.api!.job?.status).toBe("detached");
+    await act(async () => {
+      resolveInitial({ job: job("j1"), lines: [], partial: "", nextSeq: 0, truncated: false });
+      await Promise.resolve();
+    });
+    expect(ref.api!.job?.status).toBe("detached");
   });
 });
