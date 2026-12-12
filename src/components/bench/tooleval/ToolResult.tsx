@@ -8,6 +8,7 @@ import { fmtDuration, fmtNum, scoreTier, toneColor } from "./format";
 import { CATEGORY_NAMES, type NormScenario, type NormToolResult, type ScenarioStatus } from "./normalize";
 import { JsonDisclosure } from "./parts";
 import { useToolEvalPresentation } from "./presentation";
+import { scenarioStatusLabel } from "./status";
 
 const STATUS_TONE: Record<ScenarioStatus, "good" | "warn" | "bad" | "neutral"> = { pass: "good", partial: "warn", fail: "bad", other: "neutral" };
 const STATUS_RANK: Record<ScenarioStatus, number> = { fail: 0, partial: 1, other: 2, pass: 3 };
@@ -45,7 +46,7 @@ export function ToolResult({ data, raw }: { data: NormToolResult; raw: unknown }
             <b>{data.rating?.replace(/[★☆]+/g, "").trim() || tier?.label || t("ui.unrated")}</b>
           </div>
           <p className="te-faint">
-            {data.safety.length ? "The rating is capped because of safety warnings. " : ""}
+            {data.safety.length ? `${t("result.ratingCapped")} ` : ""}
             {t("ui.tiers90Excellent75Good60Adequate")}
           </p>
           <div className="te-tiles">
@@ -55,7 +56,7 @@ export function ToolResult({ data, raw }: { data: NormToolResult; raw: unknown }
               <span className="eyebrow">{t("ui.completion")}</span>
               <b className="big-num">
                 {done}
-                <small>/ {data.total ?? done} {t("ui.scenarios")}</small>
+                <small>{t("result.scenarioTotal", { total: data.total ?? done })}</small>
               </b>
               <span className="te-counters te-counters--tight">
                 <span className="te-counter-chip is-pass"><b>{data.counts.pass}</b> {t("ui.pass")}</span>
@@ -133,7 +134,7 @@ function Categories({ data }: { data: NormToolResult }) {
             <li key={c.id} title={c.name ? undefined : name ? t("ui.categoryNameFromTheToolSDocumentation") : undefined}>
               <span className="te-catbars__id">{c.id}</span>
               <span className="te-catbars__name">{name ?? t("ui.filters.category")}</span>
-              <span className="te-catbars__track" role="img" aria-label={`${c.id}: ${pct == null ? t("ui.noScore") : `${Math.round(pct)} percent`}`}>
+              <span className="te-catbars__track" role="img" aria-label={pct == null ? t("result.categoryNoScore", { category: c.id }) : t("result.categoryPercent", { category: c.id, percent: Math.round(pct) })}>
                 <i style={pct != null ? { width: `${pct}%`, background: toneColor(tier?.tone ?? "neutral") } : undefined} />
               </span>
               <span className="te-catbars__val mono">{pct != null ? `${Math.round(pct)}%` : "–"}</span>
@@ -172,7 +173,7 @@ function Scenarios({ scenarios }: { scenarios: NormScenario[] }) {
 
   return (
     <section className="te-section">
-      <h3>{t("ui.scenarios_ToolResult")} <span className="te-faint">({rows.length === scenarios.length ? scenarios.length : `${rows.length} of ${scenarios.length}`})</span></h3>
+      <h3>{t("ui.scenarios_ToolResult")} <span className="te-faint">({rows.length === scenarios.length ? scenarios.length : t("result.filteredScenarioCount", { shown: rows.length, total: scenarios.length })})</span></h3>
       <div className="te-filters">
         <input type="search" aria-label={t("ui.searchScenarios")} placeholder={t("ui.searchIdTitleReasoning")} value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label={t("ui.filterByStatus")} value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
@@ -209,11 +210,11 @@ function Scenarios({ scenarios }: { scenarios: NormScenario[] }) {
           return (
             <li key={s.id} className={`te-scn-row is-${STATUS_TONE[s.status]}`}>
               <button type="button" className="te-scn-row__head" aria-expanded={isOpen} onClick={() => toggle(s.id)}>
-                <Tag tone={STATUS_TONE[s.status]}>{s.rawStatus ?? s.status}</Tag>
+                <Tag tone={STATUS_TONE[s.status]}>{scenarioStatusLabel(s.rawStatus ?? s.status, t)}</Tag>
                 <span className="mono te-scn-row__id">{s.id}</span>
                 <span className="te-scn-row__title">{s.title ?? <span className="te-faint">{t("ui.noTitle")}</span>}</span>
                 {s.category ? <span className="te-token" title={categoryNames[s.category]}>{s.category}</span> : null}
-                <span className="mono te-scn-row__pts">{s.points != null ? `${fmtNum(s.points, 1)}${s.maxPoints != null ? `/${s.maxPoints}` : " pts"}` : ""}</span>
+                <span className="mono te-scn-row__pts">{s.points != null ? s.maxPoints != null ? t("result.scenarioPointsOutOf", { points: fmtNum(s.points, 1), maxPoints: fmtNum(s.maxPoints, 1) }) : t("result.scenarioPoints", { points: fmtNum(s.points, 1) }) : ""}</span>
                 <span className="te-faint te-scn-row__dur">{s.durationSeconds != null ? fmtDuration(s.durationSeconds) : ""}</span>
                 <span className="te-scn-row__chev" aria-hidden>{isOpen ? "−" : "+"}</span>
               </button>

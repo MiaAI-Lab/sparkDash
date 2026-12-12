@@ -5,7 +5,7 @@ import { Tag } from "../../ui/Tag";
 import { estimateRemaining, explainErrorCode, fmtDuration, toolNotes } from "./format";
 import type { Followed } from "./hooks";
 import { CopyButton, Notice, RunTerminal, linesText } from "./parts";
-import { statusLabel, statusTone } from "./status";
+import { scenarioStatusLabel, statusLabel, statusTone } from "./status";
 import { useToolEvalPresentation } from "./presentation";
 
 interface LiveRunProps {
@@ -126,14 +126,14 @@ export function LiveRun({ followed, polling, pollError, actionError, scenarioMod
           aria-valuemin={0}
           aria-valuemax={total || undefined}
           aria-valuenow={pct == null ? undefined : done}
-          aria-valuetext={total ? `${done} of ${total} scenarios` : phaseText}
+          aria-valuetext={total ? t("live.progressValue", { done, total }) : phaseText}
         >
           <i className={err || run.status === "failed" ? "is-bad" : undefined} style={pct != null ? { width: `${pct}%` } : finished ? { width: "100%" } : undefined} />
         </div>
         <div className="te-progress__meta" aria-live="polite">
           <span>{total ? <><b className="mono">{done}</b> / {total} {t("ui.scenarios")}</> : phaseText}</span>
           <span className="te-faint">
-            {fmtDuration(elapsed)} {t("ui.elapsed")}{eta != null ? ` · about ${fmtDuration(eta)} left` : ""}
+            {fmtDuration(elapsed)} {t("ui.elapsed")}{eta != null ? t("live.timeLeft", { duration: fmtDuration(eta) }) : ""}
           </span>
         </div>
       </div>
@@ -228,8 +228,8 @@ export function LiveRun({ followed, polling, pollError, actionError, scenarioMod
           }}
         >
           {p.scenarios.map((s, i) => (
-            <li key={`${s.id}-${i}`} className={`is-${CHIP[s.status] ?? "neutral"}`} title={`${s.title ?? ""} ${s.points != null ? `· ${s.points} pts` : ""}`}>
-              <Tag tone={CHIP[s.status] ?? "neutral"}>{s.status}</Tag>
+            <li key={`${s.id}-${i}`} className={`is-${CHIP[s.status] ?? "neutral"}`} title={`${s.title ?? ""} ${s.points != null ? t("live.scenarioPoints", { points: s.points }) : ""}`.trim()}>
+              <Tag tone={CHIP[s.status] ?? "neutral"}>{scenarioStatusLabel(s.status, t)}</Tag>
               <span className="mono">{s.id}</span>
               <span className="te-scn-list__title">{s.title ?? ""}</span>
               {s.durationSeconds != null ? <span className="te-faint">{s.durationSeconds.toFixed(1)}s</span> : null}

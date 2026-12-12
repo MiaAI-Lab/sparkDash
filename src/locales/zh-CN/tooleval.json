@@ -201,6 +201,7 @@
   "ui.simple.whatToTest": "要测试的目标",
   "ui.header.localTag": "本地",
   "ui.simple.baseUrl": "基础 URL",
+  "ui.simple.baseUrlPlaceholder": "https://host/v1 或 http://192.168.1.50:8000",
   "ui.simple.customBaseUrl": "自定义基础 URL",
   "ui.simple.autoDetect": "自动检测",
   "ui.simple.modelName": "模型名称",
@@ -677,5 +678,15 @@
   "history.compareDate": "比较 {{date}} 的运行",
   "history.safetyCount": "{{count}} 条安全警告",
   "result.stars": "{{n}} / {{max}} 星",
-  "result.finalScore": "最终得分"
+  "result.finalScore": "最终得分",
+  "live.progressValue": "{{done}} / {{total}} 个场景",
+  "live.timeLeft": " · 约剩 {{duration}}",
+  "live.scenarioPoints": "· {{points}} 分",
+  "result.ratingCapped": "因安全警告，评级已受限。",
+  "result.scenarioTotal": "/ {{total}} 个场景",
+  "result.categoryNoScore": "{{category}}：无得分",
+  "result.categoryPercent": "{{category}}：{{percent}}%",
+  "result.filteredScenarioCount": "{{shown}} / {{total}}",
+  "result.scenarioPoints": "{{points}} 分",
+  "result.scenarioPointsOutOf": "{{points}}/{{maxPoints}} 分"
 }
