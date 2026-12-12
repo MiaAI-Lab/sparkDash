@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useActivityLabels } from "./useActivityLabels";
+import { useActivityMessage } from "./useActivityMessage";
 import type { SparkSnapshot } from "../../api/types";
 import { StackedBarChart, type BarBucket, type BarSeries } from "../ui/StackedBarChart";
 import { RotateIcon, SearchIcon, XIcon } from "../ui/icons";
@@ -71,7 +72,8 @@ function formatUpdated(ts: number | null, now: number): string {
 }
 
 
-  const [filter, setFilter] = useState<ActivityFilter>(EMPTY_FILTER);
+  const [selection, setFilter] = useState<ActivityFilter>(EMPTY_FILTER);
+  const activityMessage = useActivityMessage();
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [now, setNow] = useState(() => Date.now());
   const [away, setAway] = useState(false);
@@ -86,6 +88,12 @@ function formatUpdated(ts: number | null, now: number): string {
   }, []);
   const feed = useActivityFeed(onArrive);
   const { events } = feed;
+  // Search the same summaries as the feed without replacing raw messages used by copy/export.
+  const searching = locale !== "en-US" && Boolean(selection.query.trim());
+  const localizedMessages = useMemo(() => searching
+    ? new Map(events.map(e => [e.id, activityMessage(e)]))
+    : undefined, [searching, events, activityMessage]);
+  const filter = useMemo(() => ({ ...selection, localizedMessages }), [selection, localizedMessages]);
 
   // Clock for relative labels and the Today/Yesterday headings.
   useEffect(() => {

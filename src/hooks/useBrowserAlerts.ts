@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { FleetAlert } from "../components/OverviewPage/FleetAlertStrip";
 import { BROWSER_ALERT_HOLD_MS, emptyDebounce, stepDebounce, type DebounceState } from "./alertDebounce";
 
@@ -172,6 +173,7 @@ export function useCountedAlerts(rows: FleetAlert[], ready: boolean, source: str
  * baseline: the same problems under the other side's keys are not news either.
  */
 export function useBrowserAlerts(rows: FleetAlert[], ready: boolean, source: "server" | "browser" = "browser"): void {
+  const { t } = useTranslation("overview");
   const [prefs] = useBrowserAlertPrefs();
   const counted = useCountedAlerts(rows, ready, source);
   const count = counted?.length ?? 0;
@@ -183,8 +185,12 @@ export function useBrowserAlerts(rows: FleetAlert[], ready: boolean, source: "se
   const baseTitle = useRef<string | null>(null);
   useEffect(() => {
     if (baseTitle.current == null) baseTitle.current = baseTitleOf(document.title);
-    document.title = badge ? `(${count}) ${baseTitle.current}` : baseTitle.current;
-  }, [badge, count]);
+    // Preserve custom titles set by the host while localizing our index.html default.
+    const dashboardTitle = !baseTitle.current || baseTitle.current === t("dashboardTitle", { lng: "en" })
+      ? t("dashboardTitle")
+      : baseTitle.current;
+    document.title = badge ? `(${count}) ${dashboardTitle}` : dashboardTitle;
+  }, [badge, count, t]);
 
   // ─── Favicon ──────────────────────────────────────────
   const originalIcon = useRef<{ href: string | null; type: string | null } | null>(null);
@@ -245,7 +251,8 @@ export function useBrowserAlerts(rows: FleetAlert[], ready: boolean, source: "se
     for (const row of counted) {
       if (previous.has(row.key)) continue;
       try {
-        const n = new Notification(`${row.severity === "critical" ? "Critical" : "Warning"} · ${row.unitName}`, {
+        const severity = row.severity === "critical" ? t("health.critical") : t("health.warning");
+        const n = new Notification(`${severity} · ${row.unitName}`, {
           body: [row.label, row.detail].filter(Boolean).join(" — "),
           // Same key, same notification: the OS replaces it instead of stacking.
           tag: row.key,
@@ -258,5 +265,5 @@ export function useBrowserAlerts(rows: FleetAlert[], ready: boolean, source: "se
         /* e.g. Android Chrome requires a service worker for notifications */
       }
     }
-  }, [counted, source, prefs.desktop]);
+  }, [counted, source, prefs.desktop, t]);
 }

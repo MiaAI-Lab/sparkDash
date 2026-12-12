@@ -63,7 +63,8 @@
       "power": "功耗限制",
       "hw": "硬件降频",
       "unknown": "已限频",
-      "ok": "无限频"
+      "ok": "未限频",
+      "missing": "限频状态未知"
     },
     "heat": {
       "hot": "高温",
@@ -110,7 +111,17 @@
     "pcieBest": "最高 {{link}}",
     "throttleReasons": "限频原因",
     "throttleNone": "无",
-    "clockLocked": "频率锁定 ≤ {{mhz}} MHz"
+    "clockLocked": "频率锁定 ≤ {{mhz}} MHz",
+    "metricUnavailableSample": "本次采样未获取到 GPU {{metric}}",
+    "metricUnavailablePlatform": "此平台不提供 GPU {{metric}}数据",
+    "powermetricsNeedsRoot": "macOS 上的 powermetrics 需要 root 权限",
+    "throttleDetail": {
+      "clocksNotLimited": "GPU 未限频",
+      "hardwareThermalSlowdown": "硬件热降频",
+      "softwareThermalSlowdown": "软件热降频",
+      "softwarePowerCap": "软件功耗限制",
+      "hardwareSlowdown": "硬件降频"
+    }
   },
   "gpuChart": {
     "combined": "合并",

@@ -63,7 +63,8 @@
       "power": "Power cap",
       "hw": "HW slowdown",
       "unknown": "Throttled",
-      "ok": "No throttle"
+      "ok": "No throttle",
+      "missing": "Throttle status unknown"
     },
     "heat": {
       "hot": "Hot",
@@ -110,7 +111,17 @@
     "pcieBest": "best {{link}}",
     "throttleReasons": "Throttle reasons",
     "throttleNone": "None",
-    "clockLocked": "Clock locked ≤ {{mhz}} MHz"
+    "clockLocked": "Clock locked ≤ {{mhz}} MHz",
+    "metricUnavailableSample": "{{metric}} is unavailable in this sample",
+    "metricUnavailablePlatform": "{{metric}} is not reported by this platform",
+    "powermetricsNeedsRoot": "powermetrics needs root on macOS",
+    "throttleDetail": {
+      "clocksNotLimited": "Clocks not limited",
+      "hardwareThermalSlowdown": "HW thermal slowdown",
+      "softwareThermalSlowdown": "SW thermal slowdown",
+      "softwarePowerCap": "SW power cap",
+      "hardwareSlowdown": "HW slowdown"
+    }
   },
   "gpuChart": {
     "combined": "Combined",

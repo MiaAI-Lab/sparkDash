@@ -7,7 +7,7 @@ import { Ring } from "../ui/Ring";
 import { Tag, type TagTone } from "../ui/Tag";
 import { ActivityIcon } from "../ui/icons";
 import { MetricBar } from "../ui/MetricBar";
-import { honestGap } from "../ui/platform";
+import { honestGap, useThrottleDetail } from "../ui/platform";
 import { VramBreakdownBar } from "../ui/VramBreakdownBar";
 import { shortProcessName } from "../../shared/processName";
 import { useMetricsHistoryTail } from "../../hooks/metricsStore";
@@ -48,8 +48,21 @@ function celsiusToFahrenheit(c: number): number {
   return Math.round(c * 9 / 5 + 32);
 }
 
-function throttleTag(reason: string | undefined): { label: "thermal" | "power" | "hw" | "unknown" | "ok"; tone: TagTone } {
-  const r = reason ?? "ok";
+// An empty collector sample can carry the default "Clocks not limited"
+// even though neither the clock nor any of the GPU metrics was measured.
+function measuredThrottle(gpu: Pick<GpuMetrics, "throttle" | "metricAvailability"> | null) {
+  const t = gpu?.throttle;
+  const metrics = gpu?.metricAvailability;
+  if (
+    t?.reason === "ok" && !t.active && t.detail === "Clocks not limited" &&
+    t.smClockMHz == null && t.smClockPct == null && t.clockCapMHz == null &&
+    metrics && Object.values(metrics).every(value => value === false)
+  ) return null;
+  return t;
+}
+
+function throttleTag(r: string | undefined): { label: "thermal" | "power" | "hw" | "unknown" | "ok" | "missing"; tone: TagTone } {
+  if (!r) return { label: "missing", tone: "neutral" };
   if (r === "thermal") return { label: "thermal", tone: "bad" };
   if (r === "power") return { label: "power", tone: "neutral" };
   if (r === "hw") return { label: "hw", tone: "warn" };
@@ -83,7 +96,9 @@ function GpuCardFacts({ device: d, rowClass }: { device: GpuDevice; rowClass: st
   };
   const reasonLabel = (r: ReturnType<typeof throttleReasons>[number]) =>
     r.reason === "clockCap" ? tr("gpu.clockLocked", { mhz: r.mhz }) : throttleLabels[r.reason];
-  const reasons = d.throttle ? throttleReasons(d.throttle).map(reasonLabel).join(" · ") || tr("gpu.throttleNone") : "—";
+  const measured = measuredThrottle(d);
+  const reasons = measured ? throttleReasons(measured).map(reasonLabel).join(" · ") || tr("gpu.throttleNone") : "—";
+  const throttleDetail = useThrottleDetail(measured?.detail);
   return (
     <>
       {hasNvidiaReadings ? (
@@ -106,7 +121,7 @@ function GpuCardFacts({ device: d, rowClass }: { device: GpuDevice; rowClass: st
       ) : null}
       <div className={rowClass} data-testid="gpu-throttle-reasons">
         <span className="text-muted">{tr("gpu.throttleReasons")}</span>
-        <span className="font-tabular text-text">{reasons}</span>
+        <span className="font-tabular text-text" title={throttleDetail}>{reasons}</span>
       </div>
     </>
   );
@@ -131,6 +146,7 @@ function GpuDeviceRow({
     hw: tr("gpu.throttle.hw"),
     unknown: tr("gpu.throttle.unknown"),
     ok: tr("gpu.throttle.ok"),
+    missing: tr("gpu.throttle.missing"),
   };
   // One card's own VRAM and processes; its KV pool is not knowable per card.
   const breakdown = vramContext && d.metricAvailability?.vramUsed !== false && d.metricAvailability?.vramTotal !== false
@@ -147,10 +163,12 @@ function GpuDeviceRow({
     ? "—"
     : temperatureUnit === "fahrenheit" ? `${temp}°F` : `${temp}°C`;
   const tempColor = tempColorFor(d.temperature, "var(--color-accent)");
-  const chip = throttleTag(d.throttle?.reason);
+  const measured = measuredThrottle(d);
+  const chip = throttleTag(measured?.reason);
+  const throttleDetail = useThrottleDetail(measured?.detail);
   const short = shortGpuName(d.name);
   return (
-    <div className="sp-device space-y-1.5" title={d.throttle?.detail ?? undefined}>
+    <div className="sp-device space-y-1.5" title={throttleDetail}>
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="min-w-0 truncate font-medium text-text" title={d.name ?? undefined}>
           {d.vendor === "amd" ? `AMD GPU ${d.physicalIndex ?? d.index}` : `GPU ${d.physicalIndex ?? d.index}`}
@@ -218,13 +236,14 @@ export function GpuPanel({
   mac = false,
   unavailable = null,
 }: GpuPanelProps) {
-  const { t: tr } = useTranslation("spark");
+  const { t: tr, i18n } = useTranslation("spark");
   const throttleLabels = {
     thermal: tr("gpu.throttle.thermal"),
     power: tr("gpu.throttle.power"),
     hw: tr("gpu.throttle.hw"),
     unknown: tr("gpu.throttle.unknown"),
     ok: tr("gpu.throttle.ok"),
+    missing: tr("gpu.throttle.missing"),
   };
   const temperatureLabels = {
     hot: tr("gpu.heat.hot"),
@@ -263,8 +282,17 @@ export function GpuPanel({
   // "not measurable here".
   const declaredGaps = gpu?.unavailable ?? unavailable ?? [];
   const gaps = [...declaredGaps];
+  const metricLabel = (metric: string) => {
+    if (i18n.resolvedLanguage === "en") return metric;
+    if (metric === "gpu.temperature") return tr("gpu.temperature");
+    if (metric === "gpu.utilization") return tr("gpu.utilization");
+    return tr("gpu.power");
+  };
+  const platformGap = (metric: string) => tr("gpu.metricUnavailablePlatform", { metric: metricLabel(metric) });
   for (const [field, metric] of [["temperature", "gpu.temperature"], ["usage", "gpu.utilization"], ["powerDraw", "gpu.power"]] as const) {
-    if (metrics?.[field] === false && !gaps.some((gap) => gap.metric === metric)) gaps.push({ metric, reason: `${metric} is unavailable in this sample` });
+    if (metrics?.[field] === false && !gaps.some((gap) => gap.metric === metric)) {
+      gaps.push({ metric, reason: tr("gpu.metricUnavailableSample", { metric: metricLabel(metric) }) });
+    }
   }
   const macUnmeasured = mac && gpu?.powermetricsAvailable === false;
   const powerView = honestGap(
@@ -273,13 +301,14 @@ export function GpuPanel({
     mac
       ? `${powerDraw}W · system ${gpu?.power?.systemDraw ?? 0}W`
       : `${powerDraw}W / ${powerLimit}W`,
-    { nonDgx: macUnmeasured }
+    { nonDgx: macUnmeasured, nonDgxReason: platformGap("gpu.power") }
   );
   if (powerView.muted && !powerView.title) {
-    powerView.title = "powermetrics needs root on macOS";
+    powerView.title = tr("gpu.powermetricsNeedsRoot");
   }
   const usageView = honestGap(gaps, "gpu.utilization", `${usage}%`, {
     nonDgx: macUnmeasured,
+    nonDgxReason: platformGap("gpu.utilization"),
   });
 
   const hasTemperature =
@@ -287,6 +316,7 @@ export function GpuPanel({
   const tempValueText = temperatureAvailable ? `${displayTemp}${tempUnit}` : "—";
   const tempView = honestGap(gaps, "gpu.temperature", tempValueText, {
     nonDgx: !hasTemperature && (mac || gpu?.temperature == null),
+    nonDgxReason: platformGap("gpu.temperature"),
   });
   // A node that declared the gap (or a platform without the sensor) gets the
   // reason inline; a sample the probe merely could not read keeps the dash.
@@ -294,8 +324,10 @@ export function GpuPanel({
     declaredGaps.some((gap) => gap?.metric === "gpu.temperature") || (!hasTemperature && (mac || gpu?.temperature == null));
 
   const t = gpu?.throttle;
+  const measured = measuredThrottle(gpu);
+  const throttleDetail = useThrottleDetail(measured?.detail);
   const thermal = t?.reason === "thermal";
-  const throttle = throttleTag(t?.reason);
+  const throttle = throttleTag(measured?.reason);
   const temp = tempTag(temperature);
   const ringColor = thermal ? "var(--color-danger)" : "var(--color-accent)";
   const clock =
@@ -382,7 +414,7 @@ export function GpuPanel({
             <span className="sp-stat__sub mono">{tr("gpu.systemPower", { watts: systemDraw })}</span>
           ) : null}
         </div>
-        <div className="sp-stat" title={t?.detail ?? undefined}>
+        <div className="sp-stat" title={throttleDetail}>
           <span className="eyebrow">{mac ? tr("gpu.gpuClock") : tr("gpu.smClock")}</span>
           <div className="big-num">
             {clock.value}

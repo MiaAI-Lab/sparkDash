@@ -32,6 +32,25 @@ describe("language preference", () => {
     expect(document.documentElement.lang).toBe("en");
   });
 
+  it("selects the localized install manifest without overriding a page-specific title", async () => {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "/manifest.webmanifest";
+    const original = document.title;
+    document.title = "Kiosk";
+    document.head.append(link);
+    try {
+      await setLocale("zh-CN");
+      expect(link.getAttribute("href")).toBe("/manifest.zh-CN.webmanifest");
+      await setLocale("en");
+      expect(link.getAttribute("href")).toBe("/manifest.webmanifest");
+      expect(document.title).toBe("Kiosk");
+    } finally {
+      link.remove();
+      document.title = original;
+    }
+  });
+
   it("keeps switching when storage access throws", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });

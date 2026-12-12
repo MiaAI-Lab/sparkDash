@@ -76,7 +76,11 @@ void i18n.use(initReactI18next).init({
 });
 
 function updateDocumentLanguage() {
-  if (typeof document !== "undefined") document.documentElement.lang = i18n.resolvedLanguage ?? "en";
+  if (typeof document === "undefined") return;
+  const locale = i18n.resolvedLanguage ?? "en";
+  document.documentElement.lang = locale;
+  const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (manifest) manifest.href = locale === "zh-CN" ? "/manifest.zh-CN.webmanifest" : "/manifest.webmanifest";
 }
 i18n.on("languageChanged", updateDocumentLanguage);
 updateDocumentLanguage();

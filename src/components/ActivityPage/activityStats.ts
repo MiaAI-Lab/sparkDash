@@ -44,6 +44,7 @@ export interface ActivityFilter {
   /** Spark id, NO_SPARK, or "all". */
   sparkId: string;
   query: string;
+  localizedMessages?: ReadonlyMap<number, string>;
   range: RangeId;
 }
 
@@ -151,7 +152,7 @@ function matches(e: ActivityEvent, f: ActivityFilter, now: number, skip?: Dim): 
     const q = f.query.trim().toLowerCase();
     if (q) {
       const hay = `${e.message}\n${e.sparkName ?? ""}\n${e.type}\n${typeLabel(e.type)}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (!hay.includes(q) && !f.localizedMessages?.get(e.id)?.toLowerCase().includes(q)) return false;
     }
   }
   return true;
