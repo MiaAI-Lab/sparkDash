@@ -201,6 +201,7 @@
   "ui.simple.whatToTest": "What to test",
   "ui.header.localTag": "local",
   "ui.simple.baseUrl": "Base URL",
+  "ui.simple.baseUrlPlaceholder": "https://host/v1  or  http://192.168.1.50:8000",
   "ui.simple.customBaseUrl": "Custom base URL",
   "ui.simple.autoDetect": "auto-detect",
   "ui.simple.modelName": "Model name",
@@ -677,5 +678,15 @@
   "history.compareDate": "Compare run from {{date}}",
   "history.safetyCount": "{{count}} safety warning(s)",
   "result.stars": "{{n}} of {{max}} stars",
-  "result.finalScore": "Final score"
+  "result.finalScore": "Final score",
+  "live.progressValue": "{{done}} of {{total}} scenarios",
+  "live.timeLeft": " · about {{duration}} left",
+  "live.scenarioPoints": "· {{points}} pts",
+  "result.ratingCapped": "The rating is capped because of safety warnings.",
+  "result.scenarioTotal": "/ {{total}} scenarios",
+  "result.categoryNoScore": "{{category}}: no score",
+  "result.categoryPercent": "{{category}}: {{percent}} percent",
+  "result.filteredScenarioCount": "{{shown}} of {{total}}",
+  "result.scenarioPoints": "{{points}} pts",
+  "result.scenarioPointsOutOf": "{{points}}/{{maxPoints}} pts"
 }

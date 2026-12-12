@@ -86,6 +86,7 @@ it("keeps a custom target draft and its raw preview request through a locale rou
 
   await act(() => setLocale("zh-CN"));
   await flush();
+  expect(baseUrl.placeholder).toBe("https://host/v1 或 http://192.168.1.50:8000");
   expect(baseUrl.value).toBe("https://raw.example/v1");
   expect(model.value).toBe("raw/model:7b");
   expect(apiKey.value).toBe("sk-raw-key");
@@ -93,6 +94,7 @@ it("keeps a custom target draft and its raw preview request through a locale rou
 
   await act(() => setLocale("en"));
   await flush();
+  expect(baseUrl.placeholder).toBe("https://host/v1  or  http://192.168.1.50:8000");
   expect(baseUrl.value).toBe("https://raw.example/v1");
   expect(model.value).toBe("raw/model:7b");
   expect(apiKey.value).toBe("sk-raw-key");
