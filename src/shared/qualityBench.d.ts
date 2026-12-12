@@ -102,7 +102,8 @@ export function compareQualityRuns(
 
 export function checkQualityComparable(
   a: QualityComparable | null,
-  b: QualityComparable | null
+  b: QualityComparable | null,
+  formatReason?: (kind: "suite" | "scoring", a: number, b: number) => string
 ): { ok: boolean; reason: string | null };
 
 export function engineRecordLine(
