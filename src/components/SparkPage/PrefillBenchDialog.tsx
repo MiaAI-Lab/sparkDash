@@ -25,10 +25,11 @@ import {
   prefillCeilingFor,
 } from "../../shared/prefillBench.js";
 import { prefillFitsContext } from "../../shared/contextFit.js";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, useHistoryLabels } from "../bench/sparkdash/pageParts";
 import { prefillHistoryRow } from "../bench/sparkdash/historyRows";
 import { formatDuration } from "../../shared/formatDuration";
 import { formatLlmBaseUrl } from "../../shared/llmTarget.js";
+import { useBenchProgress, useBenchStatus } from "./useBenchStatus";
 
 interface PrefillBenchDialogProps {
   /** Modal only; the page variant is always open. */
@@ -73,21 +74,6 @@ function useBodyScrollLock(locked: boolean) {
       document.body.style.overflow = prev;
     };
   }, [locked]);
-}
-
-function statusLabel(status: PrefillBenchJob["status"]): string {
-  switch (status) {
-    case "running":
-      return "Running";
-    case "completed":
-      return "Completed";
-    case "failed":
-      return "Failed";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return status;
-  }
 }
 
 function formatTtft(ms: number): string {
@@ -136,15 +122,15 @@ function rowPartial(r: PrefillRow): boolean {
   return !rowFailed(r) && r.samples != null && r.samplesRequested != null && r.samples < r.samplesRequested;
 }
 
-function prefillTitle(r: PrefillRow): string | undefined {
+function prefillTitle(r: PrefillRow, t: ReturnType<typeof useTranslation>["t"]): string | undefined {
   if (!r.method) return undefined;
   const how =
     r.method === "server"
-      ? "server-reported prompt timing"
-      : `tokens ÷ (TTFT − ${Math.round(r.overheadMs ?? 0)} ms overhead, capped at half the TTFT)`;
-  const parts = [`Prefill: ${how}`, `median-rate sample of ${r.samples ?? 1}`];
-  if (r.cachedTokens) parts.push(`${r.cachedTokens.toLocaleString()} cached tokens excluded`);
-  if (r.lowConfidence) parts.push("overhead was over 30% of the TTFT");
+      ? t("prefill.serverTiming")
+      : t("prefill.calibratedTiming", { overhead: Math.round(r.overheadMs ?? 0) });
+  const parts = [t("prefill.resultTitle", { method: how }), t("prefill.medianSample", { count: r.samples ?? 1 })];
+  if (r.cachedTokens) parts.push(t("prefill.cachedExcluded", { count: r.cachedTokens.toLocaleString() }));
+  if (r.lowConfidence) parts.push(t("prefill.lowConfidenceReason"));
   if (r.notice) parts.push(r.notice);
   return parts.join(" · ");
 }
@@ -157,7 +143,7 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
   // A failed row has no bar at all (a 2% sliver reads as "very slow", not "failed").
   const pct = !failed && max > 0 ? Math.max(2, Math.round((r.prefillTps / max) * 100)) : 0;
   return (
-    <article className={`bench-result-row${failed ? " is-failed" : ""}`} title={failed ? reason : prefillTitle(r)}>
+    <article className={`bench-result-row${failed ? " is-failed" : ""}`} title={failed ? reason : prefillTitle(r, t)}>
       <div className="bench-result-row__load">
         <span className="bench-result-row__badge">{formatContextSize(r.targetTokens)}</span>
         <div className="bench-result-row__facts">
@@ -202,7 +188,7 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
             <p className="bench-result-row__note" role="note">
               {partial ? (r.notice ?? `${r.samples}/${r.samplesRequested} samples`) : null}
               {partial && r.lowConfidence ? " · " : null}
-              {r.lowConfidence ? "Low confidence: request overhead was over 30% of the TTFT" : null}
+              {r.lowConfidence ? t("prefill.lowConfidence") : null}
             </p>
           )}
           <div className="bench-result-row__bar" aria-hidden>
@@ -230,8 +216,10 @@ export function PrefillBenchDialog({
   onSwitchBench,
 }: PrefillBenchDialogProps) {
   const { t } = useTranslation("benchmarks");
+  const statusLabel = useBenchStatus();
+  const progressLabel = useBenchProgress();
   const shareCardLabels = useShareCardLabels();
-  const historyLabels = { peakAt: t("history.peakAt"), streamAtOne: t("history.streamAtOne"), startContext: t("history.startContext"), bestAt: t("history.bestAt"), category: t("history.category"), categories: t("history.categories") };
+  const historyLabels = useHistoryLabels();
   const isPage = variant === "page";
   const open = isPage || openProp;
   const [history, setHistory] = useState<PrefillBenchJob[]>([]);
@@ -305,7 +293,7 @@ export function PrefillBenchDialog({
                 }
                 setError(
                   err.message === "Benchmark not found"
-                    ? "Benchmark interrupted — server restarted during the run"
+                    ? t("dialog.interrupted")
                     : err.message
                 );
                 stopPoll();
@@ -313,7 +301,7 @@ export function PrefillBenchDialog({
               .catch(() => {
                 setError(
                   err.message === "Benchmark not found"
-                    ? "Benchmark interrupted — server restarted during the run"
+                    ? t("dialog.interrupted")
                     : err.message
                 );
                 stopPoll();
@@ -567,7 +555,7 @@ export function PrefillBenchDialog({
                       type="button"
                       disabled={isRunning || starting}
                       aria-pressed
-                      title={`${n.toLocaleString()} tokens — click to remove`}
+                      title={t("prefill.removeCustom", { count: n.toLocaleString() })}
                       onClick={() => toggleSize(n)}
                       className="bench-conc-btn is-on"
                     >
@@ -577,7 +565,7 @@ export function PrefillBenchDialog({
                 </div>
                 <div className="bench-custom-size">
                   <label htmlFor="prefill-custom-size" className="sr-only">
-                    Custom context size in tokens
+                    {t("prefill.customAria")}
                   </label>
                   <input
                     id="prefill-custom-size"
@@ -641,7 +629,7 @@ export function PrefillBenchDialog({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.min(100, progressPct)}
-                  aria-valuetext={`${job.progress.completedLevels} of ${job.progress.totalLevels} sizes`}
+                  aria-valuetext={t("prefill.progressValue", { completed: job.progress.completedLevels, total: job.progress.totalLevels })}
                 >
                   <div
                     className="bench-progress__fill"
@@ -649,7 +637,7 @@ export function PrefillBenchDialog({
                   />
                 </div>
                 {job.progress.message ? (
-                  <p className="bench-sheet__hint">{job.progress.message}</p>
+                  <p className="bench-sheet__hint">{progressLabel(job.progress.message)}</p>
                 ) : null}
               </div>
               {job.results.length > 0 && (
@@ -822,7 +810,7 @@ export function PrefillBenchDialog({
             <p className="bench-sheet__subtitle">
               {remoteTarget
                 ? formatLlmBaseUrl(remoteTarget)
-                : `Port ${llmPort}`}
+                : t("quality.port", { port: llmPort })}
               {resultModelId ? ` · ${resultModelId}` : ""}
             </p>
           </div>

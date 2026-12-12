@@ -71,12 +71,13 @@ import {
   wilsonInterval,
 } from "../../shared/qualityBench.js";
 import { compareDivergence } from "../../shared/qualityDivergence.js";
-import { plainVerdict, type AreaVerdict } from "./qualityVerdict";
+import { plainVerdict, type AreaVerdict, type QualityVerdictTranslator } from "./qualityVerdict";
 import { QUALITY_CATEGORY_INFO } from "./qualityCategoryInfo";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, useHistoryLabels } from "../bench/sparkdash/pageParts";
 import { qualityHistoryRow } from "../bench/sparkdash/historyRows";
 import { formatContextSize } from "../../shared/prefillBench.js";
 import { formatLlmBaseUrl } from "../../shared/llmTarget.js";
+import { useBenchProgress, useBenchStatus } from "./useBenchStatus";
 
 interface QualityBenchDialogProps {
   /** Modal only; the page variant is always open. */
@@ -135,27 +136,17 @@ function formatDuration(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-function statusLabel(status: QualityBenchJob["status"]): string {
-  switch (status) {
-    case "running":
-      return "Running";
-    case "completed":
-      return "Completed";
-    case "failed":
-      return "Failed";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return status;
-  }
-}
-
 function pct(v: number | null | undefined): string {
   return v == null ? "—" : `${v.toFixed(1)}%`;
 }
 
-function runLabel(job: QualityBenchJob): string {
-  const when = new Date(job.startedAt).toLocaleString(undefined, {
+function comparisonReason(t: TFunction<"benchmarks">) {
+  return (kind: "suite" | "scoring", a: number, b: number) =>
+    kind === "suite" ? t("quality.suiteMismatch", { a, b }) : t("quality.scoringMismatch", { a, b });
+}
+
+function runLabel(job: QualityBenchJob, t?: TFunction<"benchmarks">, locale?: string): string {
+  const when = new Date(job.startedAt).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -163,8 +154,8 @@ function runLabel(job: QualityBenchJob): string {
   });
   const parts = [when];
   if (job.config.label) parts.push(job.config.label);
-  parts.push(job.config.modelId || "unknown model");
-  if (Number.isInteger(job.config.port)) parts.push(`port ${job.config.port}`);
+  parts.push(job.config.modelId || t?.("quality.unknownModel") || "unknown model");
+  if (Number.isInteger(job.config.port)) parts.push(t?.("quality.runPort", { port: job.config.port }) || `port ${job.config.port}`);
   parts.push(pct(job.results?.overallPct));
   return parts.join(" · ");
 }
@@ -1085,7 +1076,7 @@ function CategoryBars({
               {(cmp || notes) && (
                 <div className="q-cat__note">
                   {cmp
-                    ? `same reply ${cmp.identical}/${cmp.paired} · only this ${cmp.onlyA} · only other ${cmp.onlyB} · ${verdictLine(cmp, band?.categories[cat] ?? null)}${notes ? ` · ${notes}` : ""}`
+                    ? `${t("quality.sameReply", { identical: cmp.identical, paired: cmp.paired })} · ${t("quality.onlyThis", { count: cmp.onlyA })} · ${t("quality.onlyOther", { count: cmp.onlyB })} · ${verdictLine(cmp, band?.categories[cat] ?? null)}${notes ? ` · ${notes}` : ""}`
                     : notes}
                 </div>
               )}
@@ -1135,8 +1126,8 @@ function DisagreementTable({ job, compareJob }: { job: QualityBenchJob; compareJ
                 <tr key={r.id}>
                   <td className="mono">{r.id}</td>
                   <td>{qualityCategories[r.category]}</td>
-                  <td className={r.okA ? "is-ok" : "is-no"}>{r.okA ? "✓ pass" : "✕ fail"}</td>
-                  <td className={r.okB ? "is-ok" : "is-no"}>{r.okB ? "✓ pass" : "✕ fail"}</td>
+                  <td className={r.okA ? "is-ok" : "is-no"}>{r.okA ? t("quality.pass") : t("quality.fail")}</td>
+                  <td className={r.okB ? "is-ok" : "is-no"}>{r.okB ? t("quality.pass") : t("quality.fail")}</td>
                   <td className="q-table__note">{r.note}</td>
                 </tr>
               ))}
@@ -1184,7 +1175,7 @@ function ItemTable({ job }: { job: QualityBenchJob }) {
                   : "border-border text-muted hover:text-text"
               }`}
             >
-              {f === "all" || f === "failed" ? f : qualityCategories[f]}
+              {f === "all" ? t("quality.filterAll") : f === "failed" ? t("quality.filterFailed") : qualityCategories[f]}
             </button>
           ))}
         </div>
@@ -1213,7 +1204,7 @@ function ItemTable({ job }: { job: QualityBenchJob }) {
                         <span className="block text-[10px] text-muted">
                           {[
                             it.detail,
-                            it.finishReason === "length" ? "hit max_tokens" : null,
+                            it.finishReason === "length" ? t("quality.hitMaxTokens") : null,
                             (it.reasoningTokens ?? 0) > 0 ? t("quality.reasoningTok", { count: it.reasoningTokens ?? 0 }) : null,
                           ]
                             .filter(Boolean)
@@ -1254,7 +1245,7 @@ export function QualityRunComparison({ job, compareJob }: { job: QualityBenchJob
   const { t } = useTranslation("benchmarks");
   const [fidelityCmp, setFidelityCmp] = useState<QualityFidelityCompare | null>(null);
   const compareRows = useMemo(() => compareQualityRuns(job, compareJob), [job, compareJob]);
-  const comparable = useMemo(() => checkQualityComparable(job, compareJob), [job, compareJob]);
+  const comparable = checkQualityComparable(job, compareJob, comparisonReason(t));
   const hasItems = (job.results.items?.length ?? 0) > 0 && (compareJob.results.items?.length ?? 0) > 0;
   return (
     <div className="q-compare">
@@ -1301,9 +1292,37 @@ function PlainVerdictCard({
   fidelity: QualityFidelityCompare | null;
 }) {
   const { t } = useTranslation("benchmarks");
+  const qualityCategories = useQualityCategoryLabels();
   const divergence = useMemo(() => compareDivergence(job, compareJob), [job, compareJob]);
   const band = useMemo(() => noiseBand(job, compareJob), [job, compareJob]);
-  const verdict = useMemo(() => plainVerdict({ job, compareJob, rows: compareRows, fidelity, divergence, band }), [job, compareJob, compareRows, fidelity, divergence, band]);
+  const verdictTranslator = useMemo<QualityVerdictTranslator>(() => ({
+    text: (key, _fallback, values) => {
+      switch (key) {
+        case "notMeasured": return t("quality.verdictEvidence.notMeasured", values);
+        case "rowDifferent": return t("quality.verdictEvidence.rowDifferent", values);
+        case "rowSame": return t("quality.verdictEvidence.rowSame", values);
+        case "equivalent": return t("quality.verdictEvidence.equivalent", values);
+        case "insideNoise": return t("quality.verdictEvidence.insideNoise", values);
+        case "noDifference": return t("quality.verdictEvidence.noDifference", values);
+        case "mixed": return t("quality.verdictEvidence.mixed", values);
+        case "sameLoss": return t("quality.verdictEvidence.sameLoss", values);
+        case "thisLowerLoss": return t("quality.verdictEvidence.thisLowerLoss", values);
+        case "otherLowerLoss": return t("quality.verdictEvidence.otherLowerLoss", values);
+        case "fidelity": return t("quality.verdictEvidence.fidelity", values);
+        case "fidelitySuffix": return t("quality.verdictEvidence.fidelitySuffix", values);
+        case "identical": return t("quality.verdictEvidence.identical", values);
+        case "jsonSchema": return t("quality.verdictEvidence.jsonSchema", values);
+        case "toolCalls": return t("quality.verdictEvidence.toolCalls", values);
+        case "needsDivergence": return t("quality.verdictEvidence.needsDivergence", values);
+        case "reliability": return t("quality.verdictEvidence.reliability", values);
+        case "noCost": return t("quality.verdictEvidence.noCost", values);
+        case "summary": return t("quality.verdictEvidence.summary", values);
+        default: return _fallback;
+      }
+    },
+    category: (category) => qualityCategories[category],
+  }), [t, qualityCategories]);
+  const verdict = useMemo(() => plainVerdict({ job, compareJob, rows: compareRows, fidelity, divergence, band, translator: verdictTranslator }), [job, compareJob, compareRows, fidelity, divergence, band, verdictTranslator]);
   const nameA = shortRunName(job, t("quality.thisRun"));
   const nameB = shortRunName(compareJob, t("quality.otherRun"));
   const tagLabel = (tag: AreaVerdict["tag"]) =>
@@ -1355,11 +1374,13 @@ export function QualityBenchDialog({
   posture = null,
   onSwitchBench,
 }: QualityBenchDialogProps) {
-  const { t } = useTranslation("benchmarks");
+  const { t, i18n } = useTranslation("benchmarks");
+  const statusLabel = useBenchStatus();
   const qualityCategories = useQualityCategoryLabels();
+  const progressLabel = useBenchProgress(qualityCategories);
   const shareCardLabels = useShareCardLabels();
   const qualityCategoryHints = useQualityCategoryHints();
-  const historyLabels = { peakAt: t("history.peakAt"), streamAtOne: t("history.streamAtOne"), startContext: t("history.startContext"), bestAt: t("history.bestAt"), category: t("history.category"), categories: t("history.categories") };
+  const historyLabels = useHistoryLabels();
   const isPage = variant === "page";
   const open = isPage || openProp;
   const [categories, setCategories] = useState<QualityCategory[]>([...QUALITY_DEFAULT_CATEGORIES]);
@@ -1381,6 +1402,7 @@ export function QualityBenchDialog({
   const [error, setError] = useState<string | null>(null);
   // Which category's "How it works" panel is open.
   const [infoFor, setInfoFor] = useState<QualityCategory | null>(null);
+  const categoryInfo = infoFor ? QUALITY_CATEGORY_INFO[infoFor](t) : null;
   const infoRef = useRef<HTMLDivElement | null>(null);
   // The panel sits below the whole grid; on a one-column phone layout that is off screen.
   useEffect(() => {
@@ -1486,7 +1508,7 @@ export function QualityBenchDialog({
                 }
                 setError(
                   err.message === "Benchmark not found"
-                    ? "Benchmark interrupted — server restarted during the run"
+                    ? t("dialog.interrupted")
                     : err.message
                 );
                 stopPoll();
@@ -1598,7 +1620,7 @@ export function QualityBenchDialog({
     () => (job && activeCompare ? compareQualityRuns(job, activeCompare) : []),
     [job, activeCompare]
   );
-  const comparable = useMemo(() => checkQualityComparable(job, activeCompare), [job, activeCompare]);
+  const comparable = checkQualityComparable(job, activeCompare, comparisonReason(t));
 
   // Same rule as the server (src/shared/contextFit.js): 1.2x headroom plus the reply budget.
   const sizeFits = (n: number) => qualityLongFitsContext(n, contextLength);
@@ -1919,7 +1941,7 @@ export function QualityBenchDialog({
                     );
                   })}
                 </div>
-                {infoFor ? (
+                {infoFor && categoryInfo ? (
                   <div className="q-info" id="q-info-panel" ref={infoRef} role="region" aria-label={t("quality.howTitle", { category: qualityCategories[infoFor] })}>
                     <div className="q-info__head">
                       <b>{t("quality.howTitle", { category: qualityCategories[infoFor] })}</b>
@@ -1930,23 +1952,23 @@ export function QualityBenchDialog({
                     <dl className="q-info__grid">
                       <div>
                         <dt>{t("quality.measures")}</dt>
-                        <dd>{QUALITY_CATEGORY_INFO[infoFor].measures}</dd>
+                        <dd>{categoryInfo.measures}</dd>
                       </div>
                       <div>
                         <dt>{t("quality.sends")}</dt>
-                        <dd>{QUALITY_CATEGORY_INFO[infoFor].how}</dd>
+                        <dd>{categoryInfo.how}</dd>
                       </div>
                       <div>
                         <dt>{t("quality.scored")}</dt>
-                        <dd>{QUALITY_CATEGORY_INFO[infoFor].scoring}</dd>
+                        <dd>{categoryInfo.scoring}</dd>
                       </div>
                       <div>
                         <dt>{t("quality.settings")}</dt>
-                        <dd>{QUALITY_CATEGORY_INFO[infoFor].settings}</dd>
+                        <dd>{categoryInfo.settings}</dd>
                       </div>
                       <div className="q-info__wide">
                         <dt>{t("quality.example")}</dt>
-                        <dd className="q-info__example">{QUALITY_CATEGORY_INFO[infoFor].example}</dd>
+                        <dd className="q-info__example">{categoryInfo.example}</dd>
                       </div>
                     </dl>
                   </div>
@@ -2065,11 +2087,11 @@ export function QualityBenchDialog({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.min(100, progressPct)}
-                  aria-valuetext={`${job.progress.done} of ${job.progress.total || "?"} items`}
+                  aria-valuetext={t("progress.items", { done: job.progress.done, total: job.progress.total || "?" })}
                 >
                   <div className="bench-progress__fill" style={{ width: `${Math.min(100, progressPct)}%` }} />
                 </div>
-                {job.progress.message ? <p className="bench-sheet__hint">{job.progress.message}</p> : null}
+                {job.progress.message ? <p className="bench-sheet__hint">{progressLabel(job.progress.message)}</p> : null}
               </div>
               <RunWarnings job={job} />
               <CategoryTable job={job} />
@@ -2087,7 +2109,7 @@ export function QualityBenchDialog({
                   {statusLabel(job.status)}
                 </span>
                 <span className="bench-status-meta">
-                  {new Date(job.startedAt).toLocaleString()} · {formatDuration(job.durationMs)}
+                  {new Date(job.startedAt).toLocaleString(i18n.language)} · {formatDuration(job.durationMs)}
                 </span>
               </div>
 
@@ -2103,7 +2125,7 @@ export function QualityBenchDialog({
                     <option value="">{t("quality.pickRun")}</option>
                     {compareChoices.map((h) => (
                       <option key={h.benchId} value={h.benchId}>
-                        {runLabel(h)}
+                        {runLabel(h, t, i18n.language)}
                         {pinnedRef?.benchId === h.benchId ? ` · ${t("quality.referenceTag")}` : ""}
                       </option>
                     ))}
@@ -2111,7 +2133,7 @@ export function QualityBenchDialog({
                       <optgroup label={t("quality.otherUnits")}>
                         {fleetChoices.map((h) => (
                           <option key={h.benchId} value={h.benchId}>
-                            {h.unit?.name || h.sparkId} · {runLabel(h)}
+                            {h.unit?.name || h.sparkId} · {runLabel(h, t, i18n.language)}
                             {pinnedRef?.benchId === h.benchId ? ` · ${t("quality.referenceTag")}` : ""}
                           </option>
                         ))}
@@ -2280,7 +2302,7 @@ export function QualityBenchDialog({
               {t("quality.title")}
             </h2>
             <p className="bench-sheet__subtitle">
-              {remoteTarget ? formatLlmBaseUrl(remoteTarget) : `Port ${llmPort}`}
+              {remoteTarget ? formatLlmBaseUrl(remoteTarget) : t("quality.port", { port: llmPort })}
               {(job?.config.modelId || modelId) ? ` · ${job?.config.modelId || modelId}` : ""}
               {job?.config.label ? ` · ${job.config.label}` : ""}
             </p>
