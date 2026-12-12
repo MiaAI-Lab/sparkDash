@@ -891,6 +891,35 @@
   font-size: 13px;
   color: var(--color-muted);
 }
+.sp-idle-ports {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.sp-idle-ports__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.sp-idle-ports__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.sp-idle-ports__toggle {
+  flex-shrink: 0;
+}
+.sp-idle-ports__chev {
+  transition: transform 0.15s ease;
+}
+.sp-idle-ports__chev.is-collapsed {
+  transform: rotate(-90deg);
+}
 .sp-add-port {
   display: flex;
   align-items: center;
