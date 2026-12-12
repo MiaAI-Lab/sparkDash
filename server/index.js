@@ -1489,10 +1489,6 @@ app.delete("/api/sparks/:id/llm-ports/:port", (req, res) => {
     }
 
     const currentPorts = spark.llmPorts || [];
-    // Primary (first) port cannot be removed — only additional ports
-    if (currentPorts[0] === port) {
-      return res.status(400).json({ error: "Cannot remove the primary LLM port" });
-    }
     const newPorts = currentPorts.filter((p) => p !== port);
     if (newPorts.length === 0) {
       return res.status(400).json({ error: "Cannot remove the last LLM port" });
