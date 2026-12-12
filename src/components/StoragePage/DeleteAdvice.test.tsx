@@ -2,8 +2,11 @@ import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adviseStorageDelete, ApiError, deleteStoragePath } from "../../api/client";
 import type { StorageAdvice, StorageBulkDeleteJob, StorageEntry, StorageStatus } from "../../api/types";
+// @ts-expect-error The storage advisor is plain JavaScript.
+import { adviseItem } from "../../../server/storage/advice.js";
 import { adviceOf, lowAdvice } from "../../testing/advice";
 import { cleanupRenders, flush, render } from "../../testing/render";
+import { setLocale } from "../../i18n";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
 import { ADVICE_TIMEOUT_MS, adviceConfirmMatches, adviceHeadline, adviceSatisfied, effectiveLevel, flaggedItems, frictionOf, levelCounts, ownUnchecked, sharedUnchecked, type AdviceState } from "./deleteAdviceRules";
 import { DeleteDialog, type DeleteTarget } from "./DeleteDialog";
@@ -78,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanupRenders();
   vi.useRealTimers();
+  return setLocale("en");
 });
 
 describe("delete check: what each answer asks", () => {
@@ -105,13 +109,13 @@ describe("delete check: what each answer asks", () => {
     expect(adviceSatisfied({ status: "skipped" }, true, "")).toBe(true);
   });
   it("headlines stay short and honest", () => {
-    expect(adviceHeadline({ status: "loading" })).toBe("Checking…");
-    expect(adviceHeadline(ready("low"))).toBe("Nothing found");
-    expect(adviceHeadline(ready("review"))).toBe("Worth a look");
-    expect(adviceHeadline(ready("review", false))).toBe("Not fully checked");
-    expect(adviceHeadline(ready("high"))).toBe("Look before deleting");
-    expect(adviceHeadline({ status: "failed", message: "x" })).toBe("Could not check");
-    expect(adviceHeadline({ status: "skipped" })).toBe("Not checked");
+    expect(adviceHeadline({ status: "loading" })).toBe("checking");
+    expect(adviceHeadline(ready("low"))).toBe("low");
+    expect(adviceHeadline(ready("review"))).toBe("review");
+    expect(adviceHeadline(ready("review", false))).toBe("incomplete");
+    expect(adviceHeadline(ready("high"))).toBe("high");
+    expect(adviceHeadline({ status: "failed", message: "x" })).toBe("failed");
+    expect(adviceHeadline({ status: "skipped" })).toBe("skipped");
   });
   it("counts and orders items for the bulk summary", () => {
     const items = adviceOf([
@@ -140,6 +144,34 @@ describe("delete check: what each answer asks", () => {
 });
 
 describe("delete check in the single delete dialog", () => {
+  it("switches delete-check warnings and preserves the required English phrase", async () => {
+    const d = deferred();
+    render(<Single target={FOLDER} />);
+    await flush();
+    const item = adviseItem(FOLDER.path, {
+      unit: { procs: "own", docker: "ok", git: "ok" },
+      evidence: {
+      type: "dir", reported: true, walk: "complete", useCount: 2,
+      uses: [{ how: "open", program: "python3", pid: 41 }, { how: "mapped", program: "demo-worker", pid: 7 }],
+      mounts: [], mountCount: 0, recent: null, partial: null, credentials: null, repos: [],
+      gitDirs: { found: 0, checked: 0 }, inRepo: null,
+    },
+    });
+    item.reasons.push({ rule: "in-use", level: "high", text: "Unknown raw format." });
+    await d.resolve(adviceOf([item]));
+    await act(() => setLocale("zh-CN"));
+    expect(block().textContent).toContain("python3（进程 41）已打开");
+    expect(block().textContent).toContain("demo-worker（进程 7）已将其加载到内存");
+    expect(block().textContent).toContain("未检查其他账户");
+    expect(block().textContent).toContain("Unknown raw format.");
+    expect(headline()).toContain("删除前请检查");
+    expect(slot("st-advice__typed").textContent).toContain("输入 delete anyway 以确认仍要删除此项目");
+    expect(document.querySelector(".danger-box")?.textContent).toContain("删除后不会进入回收站");
+    await act(() => setLocale("en"));
+    expect(block().textContent).toContain(item.reasons[0].text);
+    expect(slot("st-advice__typed").textContent).toContain("Type delete anyway to delete it all the same");
+  });
+
   it("is laid out at full size while it runs, deleting waits, then nothing found changes nothing", async () => {
     const d = deferred();
     render(<Single target={FILE} />);
@@ -352,6 +384,10 @@ describe("delete check in the bulk delete dialog", () => {
       ["c.bin", "Review"],
     ]);
     expect(body.textContent).toContain("2 other items: nothing else found.");
+    await act(() => setLocale("zh-CN"));
+    expect(body.textContent).toContain("其余 2 项未发现其他问题");
+    expect(slot("st-advice__typed").querySelector(".st-selectable")?.textContent).toBe("delete anyway");
+    await act(() => setLocale("en"));
     expect(body.textContent).toContain("This git repository has 2 changed files not committed.");
     // Both phrases: the bulk one and the check's.
     const go = button(/Delete 4 permanently/);

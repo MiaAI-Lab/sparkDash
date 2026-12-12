@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, deleteStoragePath, fetchStorageDeleteMany, fetchStorageScan, fetchStorageStatus, startStorageDeleteMany } from "../../api/client";
 import type { StorageBulkDeleteJob, StorageEntry, StorageScanSnapshot, StorageStatus } from "../../api/types";
 import { makeSpark } from "../../testing/fixtures";
+import { setLocale } from "../../i18n";
 import { flush, render } from "../../testing/render";
+import { BulkDeleteReport } from "./BulkDeleteDialog";
 import { StoragePage } from "./StoragePage";
 
 vi.mock("../../api/client", async (importOriginal) => {
@@ -113,6 +115,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  return setLocale("en");
 });
 
 describe("Files list: ticking rows", () => {
@@ -271,6 +274,29 @@ describe("Bulk delete", () => {
     for (const n of names) click(box(n));
     click(button(/Delete selected/));
   };
+
+  it("localizes the bulk administrator acknowledgement and partial report while retaining diagnostics", async () => {
+    await openBulk(["models", "cache"]);
+    await setLocale("zh-CN");
+    const d = dialog()!;
+    click(d.querySelector(".check-row:not(.st-advice__tick) input") as HTMLElement);
+    expect(d.textContent).toContain("此 Spark 尚未允许管理员删除文件夹");
+    expect(d.textContent).toContain("以 me 身份运行的进程会被视为具有 root 权限");
+
+    render(
+      <BulkDeleteReport
+        job={job({ state: "done", done: 2, deleted: ["/data/models"], failed: [{ path: "/data/cache", code: "failed", message: "Raw diagnostic", partial: true }], skipped: [{ path: "/data/a.bin", reason: "Not tried: Raw transport diagnostic." }] })}
+        freed={100 * MB}
+        shared={0}
+        onDismiss={() => {}}
+      />
+    );
+    const report = document.body.querySelector(".st-banner.is-warn")!;
+    expect(report.textContent).toContain("已删除 1 / 3 项");
+    expect(report.textContent).toContain("其中一部分可能已删除");
+    expect(report.textContent).toContain("未尝试：Raw transport diagnostic。");
+    expect(report.textContent).toContain("Raw diagnostic");
+  });
 
   it("lists the items, the total and what it frees, and needs the typed phrase before anything runs", async () => {
     await openBulk(["models", "cache", "notes.txt"]);

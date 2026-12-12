@@ -15,7 +15,7 @@ export const ADVICE_TIMEOUT_MS = 50_000;
 export type AdviceState =
   | { status: "loading" }
   | { status: "ready"; advice: StorageAdvice }
-  | { status: "failed"; message: string }
+  | { status: "failed"; message: string; fallback?: "timeout" | "failed" }
   | { status: "skipped" };
 
 /** What deleting asks for on top of the dialog's own confirmation. "wait": nothing yet, the check is running. */
@@ -50,14 +50,14 @@ export function adviceSatisfied(state: AdviceState, ticked: boolean, typed: stri
 }
 
 /** The short line at the top of the check: one line on a phone, whatever the state. */
-export function adviceHeadline(state: AdviceState): string {
-  if (state.status === "loading") return "Checking…";
-  if (state.status === "failed") return "Could not check";
-  if (state.status === "skipped") return "Not checked";
-  const { level, complete } = state.advice;
-  if (level === "high") return "Look before deleting";
-  if (level === "review") return complete || state.advice.items.some((i) => i.reasons.some((r) => r.level === "review")) ? "Worth a look" : "Not fully checked";
-  return "Nothing found";
+export function adviceHeadline(state: AdviceState) {
+  if (state.status === "loading") return "checking";
+  if (state.status === "failed") return "failed";
+  if (state.status === "skipped") return "skipped";
+  const { level, complete, items } = state.advice;
+  if (level === "high") return "high";
+  if (level === "review") return complete || items.some((i) => i.reasons.some((r) => r.level === "review")) ? "review" : "incomplete";
+  return "low";
 }
 
 /** How many items are at each level. */
