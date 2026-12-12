@@ -194,6 +194,12 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
   const { t, i18n } = useTranslation("showcase");
   const { promptType: promptTypeText, error: showcaseError, status: showcaseStatus } = useShowcaseText();
   const [spark, setSpark] = useState<SparkConfig | null>(null);
+  useEffect(() => {
+    if (embedded) return;
+    const previous = document.title;
+    document.title = t("text.showcaseTitle", { name: spark?.name ?? "sparkDash" });
+    return () => { document.title = previous; };
+  }, [embedded, spark?.name, t]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [promptType, setPromptType] = useState<ShowcasePromptType>(DEFAULT_PROMPT_TYPE);
   const [prompts, setPrompts] = useState<string[]>(() =>

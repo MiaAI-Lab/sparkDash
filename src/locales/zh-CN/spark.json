@@ -149,7 +149,7 @@
       "itlP95": "引擎请求历史中相邻输出 Token 间隔的第 95 百分位数。突增表示解码停顿或资源争用；越低表示流式输出越平稳。",
       "mtpAccept": "自启动以来推测解码 / MTP 的接受率（接受的草稿 Token 数 ÷ 草稿 Token 总数）。越高表示推测解码收益越大；未启用或尚未使用时显示 —。"
     },
-    "showcase": "演示",
+    "showcase": "展示",
     "openServerView": "服务器视图",
     "openServerViewHelp": "打开 LLM 服务器视图，查看队列、预填充、解码与缓存趋势",
     "remote": {
@@ -263,7 +263,7 @@
     "prefillNotMeasuredHelp": "暂无当前预填充测量值；零值不能说明没有正在处理的提示。",
     "notMeasuredLive": "未实时测量",
     "dashboardStream": "仪表板流",
-    "dashboardStreamHelp": "根据 sparkDash 基准测试或 Showcase 在此端口接收到的 token 测量，不包括其他客户端的流量。",
+    "dashboardStreamHelp": "根据 sparkDash 基准测试或展示页面在此端口收到的 token 计算，不包括其他客户端的流量。",
     "sampled": "采样值",
     "sampledHelp": "由面板每 15 秒发送的一次微型流式补全测得（设置 → 对流采样无指标引擎）。这是引擎的单流解码速度，不是其他客户端的流量。",
     "sampleOffHelp": "该引擎不发布任何实时计数器。在设置中开启“对流采样无指标引擎”，让面板自行测量解码 tok/s。",
