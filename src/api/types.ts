@@ -360,7 +360,7 @@ export interface GpuMetrics {
     available: number;
   };
   /** Top GPU processes by VRAM usage (sorted descending, max 5). */
-  processes?: Array<{ pid: number; name: string; vramMB: number }>;
+  processes?: Array<{ pid: number; name: string; vramMB: number; cmd?: string | null }>;
   /** NVIDIA clock throttle / thermal slowdown state from nvidia-smi. */
   throttle?: GpuThrottle | null;
   /**
@@ -404,7 +404,7 @@ export interface GpuDevice {
   vram: { used: number; total: number; percentage: number; available: number };
   throttle?: GpuThrottle | null;
   /** Processes holding memory on this card only. */
-  processes?: Array<{ pid: number; name: string; vramMB: number }>;
+  processes?: Array<{ pid: number; name: string; vramMB: number; cmd?: string | null }>;
   /** NVIDIA: fan speed in % of maximum (nvidia-smi fan.speed); null when the card reports none. */
   fanPct?: number | null;
   /** NVIDIA: PCIe link now and at its best (nvidia-smi pcie.link.*); null when unknown or not a PCIe-attached card. */
