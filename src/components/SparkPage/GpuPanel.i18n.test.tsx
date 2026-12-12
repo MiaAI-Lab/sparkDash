@@ -123,15 +123,30 @@ it("translates per-card states without changing physical identities or unavailab
   expect(rows[2].textContent).toContain("总计 32.0 GB");
   expect(rows[2].querySelector('[title="无法读取此显卡的显存用量"]')).not.toBeNull();
   expect(rows[2].querySelector(".metric-bar")).toBeNull();
-  expect(rows[3].textContent).toContain("无限频");
+  expect(rows[3].textContent).toContain("限频状态未知");
   expect(rows[0].getAttribute("title")).toBe("RAW throttle / SW Power Cap");
   await act(() => setLocale("en"));
   expect(container.textContent).toBe(original);
 });
 
+it("translates only known collector throttle details and leaves unknown diagnostics verbatim", async () => {
+  const gpu: GpuMetrics = {
+    ...makeSpark().metrics.gpu!,
+    throttle: { ...throttle("thermal"), detail: "HW thermal slowdown · SW thermal slowdown · SW power cap · HW slowdown · Clock locked ≤ 1400 MHz" },
+    gpus: [device(0, { throttle: { ...throttle("ok"), clockCapMHz: null, detail: "Clocks not limited" } })],
+  };
+  const { container, root } = render(<GpuPanel gpu={gpu} sparkId="gpu-known-detail" temperatureUnit="celsius" />);
+  await act(() => setLocale("zh-CN"));
+  expect(container.querySelector(".sp-stat[title]")?.getAttribute("title")).toBe("硬件热降频 · 软件热降频 · 软件功耗限制 · 硬件降频 · 频率锁定 ≤ 1400 MHz");
+  expect(container.querySelector('[data-testid="gpu-throttle-reasons"] [title]')?.getAttribute("title")).toBe("GPU 未限频");
+  act(() => root.render(<GpuPanel gpu={{ ...gpu, throttle: { ...gpu.throttle!, detail: "GPU thermal <raw>" } }} sparkId="gpu-known-detail" temperatureUnit="celsius" />));
+  expect(container.querySelector(".sp-stat[title]")?.getAttribute("title")).toBe("GPU thermal <raw>");
+});
+
 it("retains unknown GPU placeholders and localizes the used-only memory fallback", async () => {
   const gpu: GpuMetrics = {
     ...makeSpark().metrics.gpu!,
+    throttle: { ...throttle("ok"), smClockMHz: null, smClockMaxMHz: null, smClockPct: null, clockCapMHz: null, detail: "Clocks not limited" },
     metricAvailability: { usage: false, temperature: false, powerDraw: false, powerLimit: false, vramUsed: false, vramTotal: false },
   };
   const { container, root } = render(<GpuPanel gpu={gpu} sparkId="gpu-locale-missing" temperatureUnit="fahrenheit" />);
@@ -141,10 +156,16 @@ it("retains unknown GPU placeholders and localizes the used-only memory fallback
   expect(container.querySelector(".sp-gpu-top__ring")?.textContent).not.toContain("42%");
   expect(container.querySelectorAll(".sp-stat .big-num")[0].textContent).toBe("—");
   expect(container.querySelectorAll(".sp-stat .big-num")[1].textContent).toBe("—");
+  expect(container.querySelectorAll(".sp-stat .big-num")[0].getAttribute("title")).toBe("本次采样未获取到 GPU 温度");
+  expect(container.querySelector('[title="本次采样未获取到 GPU 利用率"]')).not.toBeNull();
+  expect(container.querySelector('[title="本次采样未获取到 GPU 功耗"]')).not.toBeNull();
+  expect(container.textContent).toContain("限频状态未知");
+  expect(container.querySelector('[title="GPU 未限频"]')).toBeNull();
   expect(container.querySelector(".sp-section")?.textContent).toBe("显存—");
   const usedOnly = { ...gpu, metricAvailability: undefined, vram: { used: 512, total: 0, available: 0, percentage: 0 } };
   act(() => root.render(<GpuPanel gpu={usedOnly} sparkId="gpu-locale-missing" temperatureUnit="celsius" />));
   expect(container.querySelector(".sp-section")?.textContent).toBe("显存已用 512 MB");
+  expect(container.querySelector('[title="GPU 未限频"]')?.textContent).toContain("未限频");
   await act(() => setLocale("en"));
   expect(container.querySelector(".sp-section")?.textContent).toBe("VRAM512 MB used");
 });

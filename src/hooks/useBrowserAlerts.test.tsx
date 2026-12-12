@@ -9,6 +9,11 @@ import { BrowserAlertsSettings } from "../components/BrowserAlertsSettings";
 import { makeSpark } from "../testing/fixtures";
 import { flush, render } from "../testing/render";
 import type { AlertInstance, SparkSnapshot } from "../api/types";
+import { setLocale } from "../i18n";
+// @ts-expect-error The server evaluator is plain JavaScript.
+import { HealthEvaluator } from "../../server/health/HealthEvaluator.js";
+// @ts-expect-error The server condition collector is plain JavaScript.
+import { collectConditions } from "../../server/alerts/conditions.js";
 
 const TITLE = "sparkDash — Multi-DGX Spark Monitoring Dashboard";
 const ICON = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M13 2L3 14h9'/></svg>";
@@ -24,6 +29,12 @@ const row = (key: string, severity: FleetAlert["severity"] = "warning"): FleetAl
 });
 
 function Harness({ rows, ready = true, source = "server" }: { rows: FleetAlert[]; ready?: boolean; source?: "server" | "browser" }) {
+  useBrowserAlerts(rows, ready, source);
+  return null;
+}
+
+function FleetHarness(props: Parameters<typeof useFleetAlerts>[0]) {
+  const { rows, ready, source } = useFleetAlerts(props);
   useBrowserAlerts(rows, ready, source);
   return null;
 }
@@ -130,6 +141,35 @@ describe("useBrowserAlerts", () => {
     expect(document.title).toBe(TITLE);
   });
 
+  it("preserves a custom title and replaces a stale badge on language changes", async () => {
+    document.title = "(8) Lab dashboard";
+    writeBrowserAlertPrefs({ tabBadge: true, desktop: false });
+    mount([row("a")]);
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(document.title).toBe("(1) Lab dashboard");
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
+  it("localizes the dashboard title without duplicating a count or sending another alert", async () => {
+    writeBrowserAlertPrefs({ tabBadge: true, desktop: true });
+    const update = mount([row("a"), row("b")]);
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(document.title).toBe("(2) sparkDash — 多台 DGX Spark 监控面板");
+      update([row("b")]);
+      expect(document.title).toBe("(1) sparkDash — 多台 DGX Spark 监控面板");
+      update([]);
+      expect(document.title).toBe("sparkDash — 多台 DGX Spark 监控面板");
+      expect(FakeNotification.shown).toHaveLength(0);
+    } finally {
+      await act(() => setLocale("en"));
+    }
+    expect(document.title).toBe(TITLE);
+  });
+
   it("draws a red dot for any critical, amber otherwise, and restores the icon", async () => {
     writeBrowserAlertPrefs({ tabBadge: true, desktop: false });
     const update = mount([row("a"), row("b", "critical")]);
@@ -158,6 +198,70 @@ describe("useBrowserAlerts", () => {
     writeBrowserAlertPrefs({ tabBadge: true, desktop: false });
     mount([row("a")], false);
     expect(document.title).toBe(TITLE);
+  });
+
+  it("localizes server notifications with the original readings and keeps unknown diagnoses intact", async () => {
+    writeBrowserAlertPrefs({ tabBadge: false, desktop: true });
+    await setLocale("zh-CN");
+    try {
+      const evaluator = new HealthEvaluator({ thresholds: () => ({ warnC: 85.5, criticalC: 90.5 }) });
+      const unit = makeSpark("alpha");
+      unit.health = evaluator.evaluate({ gpu: { temperature: 86 } }, "gpu");
+      const [condition] = collectConditions(unit).conditions;
+      const alert: AlertInstance = {
+        ...condition, unitId: unit.id, unitName: unit.name, key: `${unit.id}:${condition.ruleId}`,
+        state: "firing", startsAt: 1, firingAt: 2,
+      };
+      // The snapshot has moved on since the server sent the alert.
+      unit.health = evaluator.evaluate({ gpu: { temperature: 92 } }, "gpu");
+      const draw = (alerts: AlertInstance[]) =>
+        <FleetHarness sparks={[unit]} temperatureUnit="celsius" alertsEnabled serverAlerts={alerts} />;
+      const { root } = render(draw([]));
+      act(() => root.render(draw([alert])));
+      expect(FakeNotification.shown).toEqual([{
+        title: "警告 · Spark alpha", tag: "alpha:thermal",
+        body: "GPU 温度过高 — 当前 86°C（警告阈值 85.5°C，严重阈值 90.5°C）。",
+      }]);
+      await act(async () => setLocale("en"));
+      await act(async () => setLocale("zh-CN"));
+      expect(FakeNotification.shown).toHaveLength(1);
+      const other = { ...alert, key: "alpha:memory", ruleId: "memory", label: "Custom diagnostic", summary: "raw <2.8 GB>" };
+      act(() => root.render(draw([alert, other])));
+      expect(FakeNotification.shown[1]).toEqual({
+        title: "警告 · Spark alpha", body: "Custom diagnostic — raw <2.8 GB>", tag: "alpha:memory",
+      });
+    } finally {
+      await act(async () => setLocale("en"));
+    }
+  });
+
+  it("uses the current locale and temperature unit when a browser alert clears its hold time", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    writeBrowserAlertPrefs({ tabBadge: false, desktop: true });
+    const draw = (sparks: SparkSnapshot[]) =>
+      <FleetHarness sparks={sparks} temperatureUnit="fahrenheit" alertsEnabled={false} serverAlerts={null} />;
+    const { root } = render(draw([makeSpark("a"), makeSpark("b")]));
+    const hot = makeSpark("b");
+    hot.metrics.gpu!.temperature = 88;
+    hot.metrics.gpu!.throttle = {
+      active: true, reason: "thermal", thermal: true, hwSlowdown: false, powerCap: false,
+      detail: "HW thermal slowdown", smClockMHz: 1200, smClockMaxMHz: 3000, smClockPct: 40,
+    };
+    act(() => root.render(draw([makeSpark("a", false), hot])));
+    try {
+      act(() => vi.advanceTimersByTime(BROWSER_ALERT_HOLD_MS - 1));
+      await act(async () => setLocale("zh-CN"));
+      expect(FakeNotification.shown).toHaveLength(0);
+      act(() => vi.advanceTimersByTime(1));
+      expect(FakeNotification.shown).toEqual([
+        { title: "严重 · Spark a", body: "主机不可达", tag: "a:offline" },
+        { title: "严重 · Spark b", tag: "b:throttle",
+          body: "正在因温度过高而降频 — 硬件热降频 · GPU 温度为 190°F · SM 时钟 1.2 GHz（最大值的 40%）" },
+      ]);
+    } finally {
+      await act(async () => setLocale("en"));
+    }
+    expect(FakeNotification.shown).toHaveLength(2);
   });
 
   it("server alerts: notifies only for alerts that start firing after the page is ready", () => {

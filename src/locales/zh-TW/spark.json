@@ -65,7 +65,8 @@
       "power": "功耗上限",
       "hw": "硬體效能下降",
       "unknown": "已降頻",
-      "ok": "未降頻"
+      "ok": "未降頻",
+      "missing": "限頻狀態不明"
     },
     "heat": {
       "hot": "高溫",
@@ -112,7 +113,17 @@
     "throttleNone": "無",
     "clockLocked": "時脈已鎖定 ≤ {{mhz}} MHz",
     "thermalPressureLastRecorded": "溫度壓力（最近一次記錄）",
-    "thermalPressureUnknown": "未知"
+    "thermalPressureUnknown": "未知",
+    "metricUnavailableSample": "本次取樣無法取得{{metric}}",
+    "metricUnavailablePlatform": "此平台不提供{{metric}}資料",
+    "powermetricsNeedsRoot": "macOS 上的 powermetrics 需要 root 權限",
+    "throttleDetail": {
+      "clocksNotLimited": "時脈未受限",
+      "hardwareThermalSlowdown": "硬體過熱降頻",
+      "softwareThermalSlowdown": "軟體過熱降頻",
+      "softwarePowerCap": "軟體功耗限制",
+      "hardwareSlowdown": "硬體降頻"
+    }
   },
   "gpuChart": {
     "combined": "合併",

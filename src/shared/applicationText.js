@@ -38,3 +38,21 @@ const KNOWN = new Map([
   ["Model not found", { key: "server.error.modelNotFound" }],
   ["Job not found (it may have been replaced by a newer one)", { key: "server.error.jobNotFound" }],
 ]);
+
+/** Finite complete templates only; retain unmatched diagnostics verbatim. */
+export function healthDetail(finding) {
+  if (typeof finding.detail !== "string" || finding.detail.length > APPLICATION_TEXT_MAX_LENGTH) return undefined;
+  const patterns = {
+    thermal: [/^(-?\d+)°C \(warns at (\d+(?:\.\d+)?)°C, critical at (\d+(?:\.\d+)?)°C\)\.$/, ["temperature", "warn", "critical"]],
+    "low-power": [/^(\d+)% utilisation but only ([\d.]+) W for (\d+) samples in a row\.$/, ["util", "power", "samples"]],
+    memory: [/^([\d.]+) GB available of ([\d.]+) GB\.$/, ["available", "total"]],
+    xid: [/^A GPU or driver error was logged by the kernel within the last hour \((\d+) since boot\)\.(?: Latest: ([^\n]+)\.)?$/, ["count", "last"]],
+    oom: [/^The kernel's OOM killer ended a process within the last hour \((\d+) since boot\)\.$/, ["count"]],
+    concurrency: [/^(\d+) different models are serving while (\d+)% of memory is in use\.$/, ["count", "percent"]],
+    "link-speed": [/^([^\n]+) negotiated ([\d.]+) Mb\/s\.$/, ["device", "speed"]],
+  };
+  const entry = patterns[finding.id];
+  if (!entry) return undefined;
+  const matched = entry[0].exec(finding.detail);
+  return matched ? { key: `health.${finding.id}.detail`, params: Object.fromEntries(entry[1].map((name, i) => [name, matched[i + 1] ?? ""])) } : undefined;
+}

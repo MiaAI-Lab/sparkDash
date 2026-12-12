@@ -1,4 +1,4 @@
-import { PlatformBadge, gapFor, honestValue } from "../ui/platform";
+import { PlatformBadge, gapFor, honestValue, useThrottleDetail } from "../ui/platform";
 import { RuntimeChips } from "../ui/RuntimeChips";
 import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -176,6 +176,7 @@ function SparkCardImpl({
   const vramAvailable = gpu?.metricAvailability?.vramUsed !== false && gpu?.metricAvailability?.vramTotal !== false;
   const breakdown = gpu && vramAvailable && vramContext ? computeVramBreakdown(gpu.vram, gpu.processes, vramContext) : null;
   const throttle = gpu?.throttle;
+  const throttleDetail = useThrottleDetail(throttle?.detail);
   const slowed = !!(throttle?.thermal || throttle?.hwSlowdown);
   const hot = slowed || tempRaw >= 80;
 
@@ -446,7 +447,7 @@ function SparkCardImpl({
       {online && nasDrivesChip ? <Tag tone={nasDrivesChip.tone}>{nasDrivesChip.text}</Tag> : null}
       {online && nasUpsChip ? <Tag tone={nasUpsChip.tone}>{nasUpsChip.text}</Tag> : null}
       {online && throttle && slowed ? (
-        <Tag tone="warn" title={throttle.detail || t("card.gpuClockThrottled")}>
+        <Tag tone="warn" title={throttleDetail || t("card.gpuClockThrottled")}>
           {throttle.thermal ? t("card.thermalThrottle") : t("card.hardwareSlowdown")}
           {throttle.smClockMHz ? ` · SM ${(throttle.smClockMHz / 1000).toFixed(1)} GHz` : ""}
         </Tag>

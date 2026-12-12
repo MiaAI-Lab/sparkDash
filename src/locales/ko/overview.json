@@ -410,5 +410,6 @@
     "upsOffline": "UPS 출력 꺼짐",
     "upsBypass": "바이패스 중 — 배터리 보호 없음",
     "upsUnknown": "알 수 없음"
-  }
+  },
+  "dashboardTitle": "sparkDash — 다중 DGX Spark 모니터링 대시보드"
 }

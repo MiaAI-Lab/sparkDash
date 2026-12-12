@@ -4,7 +4,7 @@
 // and still renders (with a "offline" state from the app itself) when the
 // network to the server blips.
 const CACHE = "sparkdash-shell-v1";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest"];
+const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/manifest.zh-CN.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

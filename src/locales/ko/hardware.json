@@ -552,5 +552,26 @@
   "page.idlePortOffline": "포트 {{port}} — 오프라인",
   "page.idlePortProtected": "포트 {{port}} — 인증 필요",
   "page.idlePorts_one": "유휴 LLM 포트 {{count}}개",
-  "page.idlePorts_other": "유휴 LLM 포트 {{count}}개"
+  "page.idlePorts_other": "유휴 LLM 포트 {{count}}개",
+  "platform": {
+    "spark": {
+      "label": "DGX",
+      "title": "NVIDIA DGX Spark"
+    },
+    "mac": {
+      "label": "Mac",
+      "title": "Apple Silicon Mac(macOS)"
+    },
+    "host": {
+      "label": "호스트",
+      "title": "Linux GPU 호스트"
+    },
+    "nas": {
+      "label": "NAS",
+      "title": "NAS(Linux, 읽기 전용, GPU 없음)"
+    }
+  },
+  "header": {
+    "noRoute": "호스트에 연결할 수 없음"
+  }
 }
