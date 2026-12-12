@@ -21,7 +21,7 @@
     "comfyDisabled": "此 Spark 的 ComfyUI 监控已禁用",
     "categoryRequired": "至少选择一个类别",
     "benchmarkNotFound": "找不到基准测试",
-    "showcaseNotFound": "找不到 Showcase 会话",
+    "showcaseNotFound": "找不到展示会话",
     "modelNotFound": "找不到模型",
     "jobNotFound": "找不到作业（它可能已被较新的作业替换）",
     "cancelled": "已取消"

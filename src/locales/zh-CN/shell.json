@@ -151,7 +151,7 @@
     "offline": "离线",
     "benchmark": "{{name}}基准测试",
     "add": "添加 Spark 或 GPU 主机",
-    "showcase": "在新窗口打开 {{name}} 的演示",
+    "showcase": "在新窗口打开 {{name}} 的展示页面",
     "edit": "编辑 {{name}}",
     "theme": "切换主题",
     "themeHint": "白色 · 浅色 · 深色 · OLED",
