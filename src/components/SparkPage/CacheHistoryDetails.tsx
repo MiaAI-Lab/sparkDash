@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import type { MetricsHistoryCacheEndpoints, MetricsHistoryCacheEvent } from "../../api/types";
+import { cacheEventLabel } from "./cacheEventLabel";
 
 const seconds = (n: number) => `${(n / 1000).toFixed(1)} s`;
-const eventName = (kind: string) => kind.replaceAll("_", " ");
 
 /** Numeric aggregates only; legacy buckets never acquire invented duration or sample coverage. */
 export function CacheHistoryDetails({ endpoint, events, stepMs, formatTime, onCursor }: {
@@ -51,9 +51,9 @@ export function CacheHistoryDetails({ endpoint, events, stepMs, formatTime, onCu
       <ul aria-label={t("cacheHistory.eventBoundaries", { port: endpoint.port })}>
         {selectedEvents.length === 0 ? <li>{t("cacheHistory.noEvents")}</li> : selectedEvents.map((e, i) => (
           <li key={`${e.t}-${e.kind}-${i}`}>
-            <button type="button" onClick={() => onCursor(e.t)}>{formatTime(e.t)} · {eventName(e.kind)}</button>
+            <button type="button" onClick={() => onCursor(e.t)}>{formatTime(e.t)} · {cacheEventLabel(t, e.kind)}</button>
             {e.until != null && t("cacheHistory.through", { time: formatTime(e.until) })}
-            {e.detail && Object.entries(e.detail).filter(([, v]) => typeof v === "number").map(([k, v]) => ` · ${eventName(k)} ${v}`).join("")}
+            {e.detail && Object.entries(e.detail).filter(([, v]) => typeof v === "number").map(([k, v]) => ` · ${k.replaceAll("_", " ")} ${v}`).join("")}
           </li>
         ))}
       </ul>

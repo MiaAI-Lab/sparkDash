@@ -606,7 +606,22 @@
       "cachedTokens": "캐시된 프롬프트 토큰",
       "computedTokens": "계산된 프롬프트 토큰",
       "prefillShare": "프리필 비중",
-      "cacheHitRate": "캐시 적중률"
+      "cacheHitRate": "캐시 적중률",
+      "peak": "최댓값",
+      "stateAria": "시간대별 {{queue}}, {{prefill}}, {{decode}}, {{overhead}}",
+      "tokenAria": "시간대별 {{cached}} 및 {{computed}} 프롬프트 토큰",
+      "queueAria": "시간대별 {{queue}}, {{running}}, {{decode}}"
+    },
+    "cacheEvents": {
+      "engineRestart": "엔진 재시작",
+      "counterReset": "카운터 초기화",
+      "observationBackwards": "관측 시간 역행",
+      "telemetryLost": "원격 측정 데이터 손실",
+      "telemetryInvalid": "잘못된 원격 측정 데이터",
+      "histogramEdgesChanged": "히스토그램 구간 경계 변경",
+      "clockSkew": "클록 오차",
+      "collectionGap": "수집 공백",
+      "cachePressure": "캐시 압력"
     }
   },
   "llmInsights": {

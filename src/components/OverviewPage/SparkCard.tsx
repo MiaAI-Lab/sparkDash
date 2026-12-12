@@ -136,6 +136,7 @@ function SparkCardImpl({
   onSelect?: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation("overview");
+  const { t: hardwareT } = useTranslation("hardware");
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
   const memoryModel = memoryModelFor(spark.kind, spark.platform, um);
@@ -746,15 +747,15 @@ function SparkCardImpl({
               null means this transport has no inventory: show nothing rather than
               an empty row that reads as "nothing serving". */}
           {Array.isArray(spark.metrics.runtimes) ? (
-            <div className="ov-runtimes">
+            <div className="ov-runtimes" data-testid="spark-card-runtimes">
               <div className="eyebrow">
-                {spark.metrics.agentOnline === false ? "Runtimes (agent unreachable)" : "Runtimes"}
+                {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnreachable") : hardwareT("macRuntime.runtimes")}
               </div>
               {spark.metrics.runtimes.length > 0 ? (
                 <RuntimeChips runtimes={spark.metrics.runtimes} />
               ) : (
                 <span className="text-muted">
-                  {spark.metrics.agentOnline === false ? "Unknown — the Mac agent is not answering" : "Nothing serving"}
+                  {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnknown") : hardwareT("macRuntime.nothingServing")}
                 </span>
               )}
             </div>

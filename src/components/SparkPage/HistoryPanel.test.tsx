@@ -58,6 +58,9 @@ describe("complete cache history", () => {
       expect(chart(container, "cache-8888-store").textContent).toContain("快照存储 · :8888");
       expect(container.querySelector("[data-cache-pressure] summary")?.textContent).toContain("缓存事件与压力");
       expect(container.querySelectorAll("[data-cache-event]").length).toBe(2);
+      expect(container.textContent).toContain("引擎重启");
+      expect(container.textContent).toContain("计数器重置");
+      expect(container.querySelector('[data-cache-event="engine_restart"] title')?.textContent).toContain("引擎重启");
       expect(container.textContent).toContain("89.11%");
     } finally {
       await act(() => setLocale("en"));

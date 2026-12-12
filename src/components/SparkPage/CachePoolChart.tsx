@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { MetricsHistoryCachePoint, MetricsHistoryCacheEvent } from "../../api/types";
+import { cacheEventLabel } from "./cacheEventLabel";
 
 /**
  * The shared pool over time, as stacked categories in positions.
@@ -144,7 +145,7 @@ export function CachePoolChart({
           x1={timeX(event.t)} x2={timeX(event.t)} y1={0} y2={VIEW_H}
           stroke={event.kind === "cache_pressure" ? "var(--color-warning)" : "var(--color-danger)"}
           strokeDasharray="3 2" strokeWidth={1} vectorEffect="non-scaling-stroke">
-          <title>{formatTime(event.t)} · {event.kind.replaceAll("_", " ")}</title>
+          <title>{formatTime(event.t)} · {cacheEventLabel(t, event.kind)}</title>
         </line>)}
         {present
           .filter((p) => p.capacityChanged || p.budgetChanged)
