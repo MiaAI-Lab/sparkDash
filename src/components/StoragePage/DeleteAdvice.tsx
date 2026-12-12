@@ -26,6 +26,37 @@ function levelLabel(t: ReturnType<typeof useTranslation>["t"], level: "high" | "
   }
 }
 
+/** Keep unrecognized server diagnostics verbatim, including new process formats. */
+function adviceText(t: ReturnType<typeof useTranslation>["t"], { rule, text }: { rule: string; text: string }): string {
+  if (rule === "processes-others" && text === t("advice.otherAccounts", { lng: "en" })) return t("advice.otherAccounts");
+  if (rule !== "in-use" || !text.startsWith("In use right now: ")) return text;
+
+  const held = " Space held by open files comes back only after those programs let go of them, and they may fail.";
+  const working = " Programs working in it may fail.";
+  const suffix = text.endsWith(held) ? held : text.endsWith(working) ? working : null;
+  if (!suffix || !text.endsWith("." + suffix)) return text;
+  const entries = text.slice("In use right now: ".length, -suffix.length - 1).split("; ");
+  const programs: string[] = [];
+  for (const entry of entries) {
+    const more = /^and (\d+) more process(?:es)?$/.exec(entry);
+    if (more) {
+      programs.push(t("advice.moreProcesses", { count: Number(more[1]) }));
+      continue;
+    }
+    const match = /^(open in|loaded into memory by|the running program|the working folder of) (.+) \(process (\d+)\)$/.exec(entry);
+    if (!match) return text;
+    const info = { program: match[2] === "a program" ? t("advice.unknownProgram") : match[2], pid: match[3] };
+    switch (match[1]) {
+      case "open in": programs.push(t("advice.open", info)); break;
+      case "loaded into memory by": programs.push(t("advice.mapped", info)); break;
+      case "the running program": programs.push(t("advice.runningProgram", info)); break;
+      case "the working folder of": programs.push(t("advice.cwd", info)); break;
+    }
+  }
+  const list = programs.join(t("advice.processSeparator"));
+  return suffix === held ? t("advice.inUse", { list }) : t("advice.workingFolder", { list });
+}
+
 /** One item's findings: the serious ones first, then what was not checked (less what `shared` already said), then notes. */
 function ReasonList({ item, shared = [] }: { item: StorageAdviceItem; shared?: StorageAdviceItem["unchecked"] }) {
   const { t } = useTranslation("storage");
@@ -36,13 +67,13 @@ function ReasonList({ item, shared = [] }: { item: StorageAdviceItem; shared?: S
         .map((r, k) => (
           <li key={`r${k}`} className={`is-${r.level}`}>
             <span className="st-advice__mark">{levelLabel(t, r.level)}</span>
-            <span>{r.text}</span>
+            <span title={r.text}>{adviceText(t, r)}</span>
           </li>
         ))}
       {ownUnchecked(item, shared).map((u, k) => (
         <li key={`u${k}`} className="is-unchecked">
           <span className="st-advice__mark">{t("advice.notChecked")}</span>
-          <span>{u.text}</span>
+          <span title={u.text}>{adviceText(t, u)}</span>
         </li>
       ))}
       {item.reasons
@@ -50,7 +81,7 @@ function ReasonList({ item, shared = [] }: { item: StorageAdviceItem; shared?: S
         .map((r, k) => (
           <li key={`n${k}`} className="is-note">
             <span className="st-advice__mark">{t("advice.note")}</span>
-            <span>{r.text}</span>
+            <span title={r.text}>{adviceText(t, r)}</span>
           </li>
         ))}
     </ul>
@@ -70,7 +101,17 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
   const level = effectiveLevel(state);
   const tone = level ?? "wait";
   const badge = state.status === "loading" ? t("advice.checking") : state.status === "ready" ? levelLabel(t, state.advice.level) : t("advice.review");
-  const them = many ? "them" : "it";
+  const them = many ? t("advice.them") : t("advice.it");
+  const target = many ? t("advice.theseItems") : t("advice.thisItem");
+  const headline = {
+    checking: t("advice.checkingHeadline"),
+    failed: t("advice.couldNotCheck"),
+    skipped: t("advice.notChecked"),
+    high: t("advice.lookBeforeDeleting"),
+    review: t("advice.worthALook"),
+    incomplete: t("advice.notFullyChecked"),
+    low: t("advice.nothingFound"),
+  }[adviceHeadline(state)];
   const icon =
     state.status === "loading" ? (
       <RotateIcon className="st-advice__spin h-3 w-3" />
@@ -97,12 +138,16 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
       </>
     );
   } else if (state.status === "failed" || state.status === "skipped") {
+    const message = state.status === "skipped" ? t("advice.skip")
+      : state.fallback === "timeout" ? t("advice.timeout")
+      : state.fallback === "failed" ? t("advice.failed")
+      : t("advice.checkFailed", { message: state.message.replace(/\.$/, "") });
     body = (
       <ul className="st-advice__list">
         <li className="is-unchecked">
           <span className="st-advice__mark">{t("advice.notChecked")}</span>
           <span>
-            {state.status === "failed" ? t("advice.checkFailed", { message: state.message.replace(/\.$/, "") }) : t("advice.skip")} {t("advice.proceedCarefully", { target: many ? "these items" : "this item" })}
+            {message} {t("advice.proceedCarefully", { target })}
           </span>
         </li>
       </ul>
@@ -128,9 +173,9 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
           <p className="st-advice__sum">
             {(["high", "review", "low"] as const)
               .filter((l) => counts[l] > 0)
-              .map((l) => `${counts[l]} ${levelLabel(t, l)}`)
+              .map((l) => t("advice.levelCount", { count: counts[l], level: levelLabel(t, l) }))
               .join(" · ")}
-            {covered.length > 0 ? ` · ${covered.length} inside selected folders, checked with them` : ""}
+            {covered.length > 0 ? ` · ${t("advice.checkedCovered", { count: covered.length })}` : ""}
           </p>
           {state.advice.level === "low" && state.advice.complete ? <p className="st-advice__muted">{checked}</p> : null}
           {shared.length > 0 ? (
@@ -138,7 +183,7 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
               {shared.map((u, k) => (
                 <li key={k} className="is-unchecked">
                   <span className="st-advice__mark">{t("advice.notChecked")}</span>
-                  <span>{t("advice.forEvery", { text: u.text })}</span>
+                  <span>{t("advice.forEvery", { text: adviceText(t, u) })}</span>
                 </li>
               ))}
             </ul>
@@ -156,7 +201,7 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
           </ul>
           {quiet > 0 && (flagged.length > 0 || shared.length > 0) ? (
             <p className="st-advice__muted">
-              {t("advice.quiet", { count: quiet, other: flagged.length > 0 ? "other " : "", else: shared.length > 0 ? "else " : "" })}
+              {t("advice.quiet", { count: quiet, other: flagged.length > 0 ? t("advice.other") : "", else: shared.length > 0 ? t("advice.else") : "" })}
             </p>
           ) : null}
         </>
@@ -172,8 +217,7 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
           {badge}
         </span>
         <p id={`${id}-title`} className="st-advice__title" role="status" aria-live="polite">
-          <span className="sr-only">{t("advice.deleteCheck", { badge })} </span>
-          {adviceHeadline(state)}
+          <span className="sr-only">{t("advice.deleteCheck", { badge })} </span>{headline}
         </p>
       </div>
       <div className="st-advice__body" tabIndex={0} role="group" aria-label={t("advice.whatFound")}>
@@ -184,7 +228,7 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
         <div className={`st-advice__wait${friction === "wait" ? "" : " is-off"}`} inert={friction !== "wait"} aria-hidden={friction !== "wait"}>
           <span>{t("advice.wait")}</span>
           <button type="button" className="btn btn--sm btn--ghost" onClick={advice.skip} disabled={disabled || friction !== "wait"}>
-            Don&rsquo;t wait
+            {t("advice.dontWait")}
           </button>
         </div>
         <p className={`st-advice__none${friction === "none" ? "" : " is-off"}`} aria-hidden={friction !== "none"}>
@@ -197,7 +241,8 @@ export function DeleteAdviceBlock({ advice, sparkName, many, disabled, onSubmit 
         <div className={`field st-advice__typed${friction === "typed" ? "" : " is-off"}`} inert={friction !== "typed"} aria-hidden={friction !== "typed"}>
           {/* Not a <label for>: the phrase is meant to be selected and copied (see the name field). */}
           <div id={`${id}-typed`} className="st-field-label">
-            Type <b className="mono st-selectable">{ADVICE_CONFIRM_PHRASE}</b> to delete {them} all the same
+            {t("deletion.typePrefix")} <b className="mono st-selectable">{ADVICE_CONFIRM_PHRASE}</b>{" "}
+            {t("advice.typeSuffix", { target: them })}
           </div>
           <input
             aria-labelledby={`${id}-typed`}
