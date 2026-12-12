@@ -198,3 +198,23 @@ test("_topProcesses and _cachedApps carry cmd through", () => {
   assert.equal(top[0].cmd, "venv python3");
   assert.equal(top[1].cmd, null);
 });
+
+test("enrichment fires for a 'remote' spark whose lanIp is this machine (containerised on the monitored host)", async () => {
+  // 127.0.0.1 is always one of the host's own addresses, on any platform.
+  const c = new SystemCollector({ id: "same-host", name: "Same Host", isLocal: false, lanIp: "127.0.0.1" });
+  assert.equal(c._canEnrichProcessNames(), process.platform === "linux");
+  if (!c._canEnrichProcessNames()) return; // skip the identity run on non-Linux dev machines
+  c._readHostFile = async (p) => {
+    if (p === "/proc/500/cmdline") return cmdline("python3", "-m", "foo.bar");
+    const err = new Error("ENOENT");
+    err.code = "ENOENT";
+    throw err;
+  };
+  const identity = await c._resolveProcessIdentity(500, "python3");
+  assert.equal(identity?.name, "foo.bar");
+});
+
+test("enrichment stays off for a genuinely remote spark", () => {
+  const c = new SystemCollector({ id: "far-spark", name: "Far Spark", isLocal: false, lanIp: "10.99.99.99" });
+  assert.equal(c._canEnrichProcessNames(), false);
+});

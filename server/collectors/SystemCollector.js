@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import childProcess from "child_process";
 import {
@@ -1477,9 +1478,32 @@ export class SystemCollector {
       .slice(0, limit);
   }
 
-  /** Whether /proc-derived process names are meaningful here: local Linux host only. */
+  /**
+   * Whether /proc-derived process names are meaningful here: the spark's /proc
+   * must be this machine's proc. True for local sparks, and also for a spark
+   * that is "remote" on paper but actually the same machine — sparkDash
+   * containerised on the monitored host (`pid: host` + host networking) with
+   * the spark registered by an IP of its own NICs (Tailscale included). For a
+   * genuinely remote spark its PIDs mean nothing to our /proc, so names stay
+   * as nvidia-smi reports them.
+   */
   _canEnrichProcessNames() {
-    return this.spark.isLocal && process.platform === "linux";
+    return process.platform === "linux" && (this.spark.isLocal || this._sparkIpIsOurs());
+  }
+
+  /** True when the spark's lanIp is one of this machine's own addresses (cached 5 min). */
+  _sparkIpIsOurs() {
+    if (this._sparkIpOursAt == null || Date.now() - this._sparkIpOursAt > 300000) {
+      const lanIp = String(this.spark.lanIp ?? "").trim();
+      const ours =
+        lanIp &&
+        Object.values(os.networkInterfaces())
+          .flat()
+          .some((addr) => addr?.address === lanIp);
+      this._sparkIpOurs = ours === true;
+      this._sparkIpOursAt = Date.now();
+    }
+    return this._sparkIpOurs;
   }
 
   /**
@@ -2375,6 +2399,9 @@ export class SystemCollector {
         computeSum += app.vramMB;
       }
       if ((cliUsed == null || cliUsed === 0) && computeSum > 0) cliUsed = computeSum;
+      // Same as the local path: bare interpreter names get a readable identity
+      // when the spark's /proc is this machine's proc (guarded, best effort).
+      await this._enrichProcessIdentities();
 
       const otherVram = this._sumDeviceVram(otherDevices);
       const cliVram = { used: cliUsed || 0, total: cliTotal || 0, available: Math.max(0, (cliTotal || 0) - (cliUsed || 0)) };
