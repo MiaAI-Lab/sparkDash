@@ -71,6 +71,34 @@
     "roceLoss": {
       "title": "RoCE 正在丟棄封包",
       "hint": "out_of_buffer、sequence 或 ack-timeout 錯誤持續上升，指向壅塞或無損網路（PFC/ECN）設定錯誤。請比對每台 Spark 與交換器上的 PFC 與 trust 設定。"
+    },
+    "nasArray": {
+      "titleWarn": "儲存陣列需要關注",
+      "titleCritical": "儲存陣列已降級",
+      "hint": "更換或重新插好故障的硬碟（或失效的熱備援），讓陣列完成重建；在陣列恢復完整備援之前，請保持備份為最新。"
+    },
+    "nasDriveHealth": {
+      "titleWarn": "硬碟出現早期故障跡象",
+      "titleCritical": "硬碟即將故障",
+      "hint": "請在 NAS 的儲存管理介面中檢查這顆硬碟，並執行延伸 SMART 測試。備份它所在陣列的資料並規劃更換；待處理或無法修正的扇區通常會持續增加。"
+    },
+    "nasDriveTemp": {
+      "titleWarn": "硬碟溫度偏高",
+      "titleCritical": "硬碟溫度過高",
+      "hint": "檢查 NAS 的風扇與防塵濾網、室溫，以及通風口是否被遮擋。長期高溫會縮短硬碟壽命。"
+    },
+    "nasSsdLife": {
+      "titleWarn": "SSD 接近額定壽命",
+      "hint": "請規劃更換。磨損的快取 SSD 可能變成唯讀或故障；請在發生之前將它從快取中移除。"
+    },
+    "nasUps": {
+      "titleWarn": "NAS 正在使用 UPS 電池供電",
+      "titleCritical": "UPS 電池電量偏低",
+      "hint": "如果市電中斷，電池電量不足時 NAS 會關機。接上市電時電量仍偏低，表示還在充電或電池已經老化；請檢查 UPS 的狀態旗標。"
+    },
+    "nasUpsBattery": {
+      "titleWarn": "UPS 需要處理",
+      "hint": "重新開啟 UPS 輸出或解除旁路，更換老化的電池，或降低負載，讓它在停電時能撐住 NAS。"
     }
   },
   "event": {

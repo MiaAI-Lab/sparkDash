@@ -166,5 +166,17 @@
     "emptyTitle": "尚未註冊任何 Spark",
     "emptyDescription": "新增 DGX Spark 或 GPU 主機即可開始監控。",
     "addSpark": "新增 Spark"
+  },
+  "update": {
+    "available": "有可用更新",
+    "badge": "有可用更新：v{{version}}",
+    "close": "關閉",
+    "summary": "sparkDash {{latest}} 已發布。這台伺服器目前執行 {{current}}。",
+    "notesFallback": "發行說明請見更新紀錄。",
+    "commandIntro": "在主機上，於 sparkDash 的工作目錄中執行：",
+    "keepsData": "設定與歷史紀錄都放在主機上並會保留。sparkDash 不會自行更新。",
+    "fullChangelog": "完整更新紀錄",
+    "notNow": "稍後再說",
+    "unknown": "未知"
   }
 }

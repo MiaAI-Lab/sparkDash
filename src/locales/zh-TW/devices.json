@@ -285,7 +285,9 @@
   "unitTypes": {
     "spark": "NVIDIA DGX Spark",
     "host": "專用 GPU 主機（Linux、nvidia-smi，不是 Spark）",
-    "windows": "Windows PC（NVIDIA GPU 或 AMD Strix Halo）"
+    "windows": "Windows PC（NVIDIA GPU 或 AMD Strix Halo）",
+    "mac": "Apple Silicon Mac（透過 SSH 連線 macOS，或經由 Mac 節點代理程式）",
+    "nas": "NAS（Linux — Synology DSM、UGOS Pro 或通用發行版；唯讀，無 GPU）"
   },
   "deviceLabels": {
     "addSpark": "新增 Spark",
@@ -293,7 +295,10 @@
     "editSpark": "編輯 Spark",
     "editHost": "編輯 GPU 主機",
     "sparkNoun": "Spark",
-    "hostNoun": "GPU 主機"
+    "hostNoun": "GPU 主機",
+    "addNas": "新增 NAS",
+    "editNas": "編輯 NAS",
+    "nasNoun": "NAS"
   },
   "gpu": {
     "cap": "GPU 時脈上限",
@@ -352,5 +357,29 @@
     "copied": "已複製",
     "copy": "複製",
     "refreshError": "無法重新整理"
+  },
+  "nasOptions": {
+    "title": "NAS 監控",
+    "drivePollSeconds": "巡檢間隔（秒）",
+    "drivePollHint": "15–3600 秒（預設 60）。間隔拉長可讓閒置的硬碟進入休眠。",
+    "smartctl": "smartctl 備援",
+    "smartctlHint": "一般 Linux 平台沒有自己的判定結果時，改用 smartctl。",
+    "upsMonitoring": "UPS 監控",
+    "upsMonitoringHint": "透過 upsc 讀取 NUT UPS。",
+    "upsName": "UPS 名稱（選填）",
+    "upsNamePlaceholder": "ups 或 ups@host",
+    "hddWarnC": "HDD 警告溫度（°C）",
+    "hddCriticalC": "HDD 嚴重溫度（°C）",
+    "ssdWarnC": "SSD 警告溫度（°C）",
+    "ssdCriticalC": "SSD 嚴重溫度（°C）",
+    "ssdLifeWarnPct": "SSD 壽命警告（%）",
+    "errors": {
+      "drivePollRange": "請輸入 {{min}} 到 {{max}} 之間的整數，或留空使用伺服器預設值。",
+      "upsNameFormat": "只能使用字母、數字、_、. 或 -（不能以 - 開頭），之後可接 @host。",
+      "tempRange": "請輸入 {{min}} 到 {{max}}°C 之間的整數。",
+      "hddOrder": "HDD 警告溫度必須低於 HDD 嚴重溫度。",
+      "ssdOrder": "SSD 警告溫度必須低於 SSD 嚴重溫度。",
+      "ssdLifeRange": "請輸入 {{min}} 到 {{max}}% 之間的整數。"
+    }
   }
 }
