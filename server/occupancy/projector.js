@@ -308,7 +308,9 @@ function toConversation(helper, row, payload, target) {
   const adapter = payload.adapters?.[row.harness];
   const stale = Boolean(payload.stale || adapter?.stale);
   const lastUsedAt = timestamp(row);
-  const handle = row.title || row.sessionId.slice(0, 8);
+  // A harness that publishes no title (Prime, OpenCode) is named by its folder:
+  // the session id prefix says nothing an operator can act on.
+  const handle = row.title || row.cwd || row.sessionId.slice(0, 8);
   const projected = {
     id: `${helper.id}:${row.harness}:${row.sessionId}`,
     source: row.harness,
@@ -331,6 +333,9 @@ function badgeFor(row) {
   if (row.activityProvenance !== "native") return "unknown";
   if (row.activity === "generating") return "generating";
   if (row.activity === "stalled") return "stalled";
+  // A harness that reports a live session which is not generating says so
+  // itself (Prime's `isStreaming`): that is idle, not an unknown claim.
+  if (row.activity === "idle") return "idle";
   return "unknown";
 }
 

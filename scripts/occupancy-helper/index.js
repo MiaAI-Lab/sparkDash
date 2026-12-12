@@ -17,6 +17,7 @@ import { argvFromEnv, createAcpBridge, defaultOpenProcess } from "./acpBridge.js
 import { loadDsh } from "./dshAdapter.js";
 import { loadHermes } from "./hermesAdapter.js";
 import { loadPi } from "./piAdapter.js";
+import { loadOpenCode, OPENCODE_POLL_MS } from "./opencodeAdapter.js";
 
 const SCHEMA_VERSION = 1;
 const REFRESH_MS = 10_000;
@@ -30,11 +31,12 @@ export function createOccupancyHelper(opts = {}) {
   const refreshMs = Number(opts.refreshMs ?? env.OCCUPANCY_REFRESH_MS ?? REFRESH_MS);
   const slots = new Map();
   const piSeen = new Map();
+  const openCodeState = {};
   let timer = null;
   let server = null;
 
   for (const id of adapters) {
-    slots.set(id, createSlot(id, opts, env, piSeen));
+    slots.set(id, createSlot(id, opts, env, piSeen, openCodeState));
   }
 
   function payload(now = Date.now()) {
@@ -125,7 +127,7 @@ export function createOccupancyHelper(opts = {}) {
   };
 }
 
-function createSlot(id, opts, env, piSeen) {
+function createSlot(id, opts, env, piSeen, openCodeState) {
   const spec = HARNESSES.find((item) => item.id === id);
   if (spec?.transport === "acp") {
     const command = opts.commands?.[id] ?? env[spec.commandEnv] ?? spec.defaultCommand;
@@ -150,10 +152,17 @@ function createSlot(id, opts, env, piSeen) {
   let generation = 0;
   let inflight = null;
   let controller = null;
+  // Opening a store is cheap but not free, so OpenCode keeps its own slower
+  // cadence even when the helper refreshes faster for the metadata adapters.
+  const minIntervalMs = id === "opencode" ? Number(opts.openCodePollMs ?? OPENCODE_POLL_MS) || 0 : 0;
+  let lastStart = 0;
   return {
     current: () => cache,
     refresh() {
       if (inflight) return inflight;
+      const now = Date.now();
+      if (minIntervalMs > 0 && lastStart > 0 && now - lastStart < minIntervalMs) return Promise.resolve(cache);
+      lastStart = now;
       controller = new AbortController();
       inflight = run(controller.signal).finally(() => { inflight = null; });
       return inflight;
@@ -174,6 +183,17 @@ function createSlot(id, opts, env, piSeen) {
           filesystem: opts.filesystem,
           seen: piSeen,
         })
+      : id === "opencode"
+      ? await loadOpenCode({
+          store: opts.openCodeStore ?? env.OCCUPANCY_OPENCODE_STORE,
+          configPath: opts.openCodeConfig ?? env.OCCUPANCY_OPENCODE_CONFIG,
+          state: openCodeState,
+          stat: opts.openCodeStat,
+          statConfig: opts.openCodeStatConfig,
+          readConfig: opts.openCodeReadConfig,
+          read: opts.openCodeRead,
+          now: opts.now,
+        })
       : id === "hermes"
       ? await loadHermes({ signal, stateDir: opts.hermesStateDir ?? env.HERMES_STATE_DIR, readFile: opts.readFile, readDb: opts.readDb })
       : await loadDsh({
@@ -186,7 +206,7 @@ function createSlot(id, opts, env, piSeen) {
           timeoutMs: opts.dshTimeoutMs,
         });
     if (gen !== generation) return;
-    if (result.coverage === "unavailable" && cache.rows.length > 0) {
+    if (result.coverage === "unavailable" && cache.rows.length > 0 && result.idle !== true) {
       cache = { ...cache, stale: true, coverage: "partial", error: result.error };
       return;
     }
