@@ -9,6 +9,7 @@ const SOURCE_LABEL: Record<string, string> = {
   omp: "oh-my-pi",
   dsh: "DeepSeek Harness",
   pi: "Pi",
+  prime: "Prime",
 };
 
 interface ConversationListProps {
@@ -33,6 +34,7 @@ function formatSessionAge(lastUsedAt: number | undefined, now: number, language:
 function occupancyTone(row: ConversationRow, now: number): "generating" | "stalled" | "recent" | "warm" | "idle" {
   if (row.badge === "generating") return "generating";
   if (row.badge === "stalled") return "stalled";
+  if (row.badge === "idle") return "idle";
   if (row.lastUsedAt == null || !Number.isFinite(row.lastUsedAt)) return "idle";
   const age = now - row.lastUsedAt;
   if (age < 5 * 60_000) return "recent";
@@ -66,6 +68,8 @@ function contextTitle(row: ConversationRow, language: string, t: (key: string, o
 function stateLabel(row: ConversationRow, now: number, language: string, t: (key: string, options?: Record<string, unknown>) => string): string {
   if (row.badge === "generating") return t("sessions.generating");
   if (row.badge === "stalled") return t("sessions.stalled");
+  // Prime reports its own live-but-not-generating state.
+  if (row.badge === "idle") return t("sessions.idle");
   return formatSessionAge(row.lastUsedAt, now, language, t);
 }
 

@@ -42,6 +42,14 @@ export const HARNESSES = Object.freeze([
     commandEnv: null,
     defaultCommand: null,
   },
+  {
+    // Prime Agent's own CLI is the listing source; it speaks no ACP session list.
+    id: "prime",
+    label: "Prime",
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
+  },
 ]);
 
 export const HARNESS_IDS = Object.freeze(HARNESSES.map((item) => item.id));
