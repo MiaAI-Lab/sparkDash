@@ -276,7 +276,8 @@
     "resolved": "해결됨",
     "critical": "심각",
     "warning": "경고",
-    "ago": "전"
+    "ago": "전",
+    "ntfyPlaceholder": "https://ntfy.sh/your-topic 또는 http://192.168.1.10/topic"
   },
   "addSteps": {
     "connect": "연결",
@@ -382,5 +383,10 @@
     "copied": "복사됨",
     "copy": "복사",
     "refreshError": "새로고침할 수 없습니다"
+  },
+  "macAgent": {
+    "port": "Mac 노드 에이전트 포트(선택 사항)",
+    "url": "Mac 노드 에이전트 URL 재정의(선택 사항, 호스트와 포트보다 우선)",
+    "help": "두 필드를 모두 비워 두면 SSH로만 Mac의 데이터를 읽습니다. 에이전트는 모델 런타임 정보를 제공합니다. 일부 macOS 지표에는 root 권한이 필요합니다. 읽을 수 없는 값은 0 대신 ‘사용할 수 없음’으로 표시됩니다."
   }
 }
