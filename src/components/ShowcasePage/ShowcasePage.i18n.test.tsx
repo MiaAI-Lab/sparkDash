@@ -23,6 +23,17 @@ afterEach(async () => {
   await act(() => setLocale("en"));
 });
 
+it("switches the standalone window title with the locale", async () => {
+  vi.mocked(fetchSparks).mockResolvedValue({ sparks: [makeSpark() as unknown as SparkConfig] });
+  vi.mocked(fetchSparkMetrics).mockResolvedValue({ metrics: { llm: [] } } as never);
+  vi.mocked(listShowcase).mockResolvedValue({ active: null, history: [] });
+  render(<ShowcasePage sparkId="spark-1" />);
+  await flush();
+  expect(document.title).toBe("Spark spark-1 | prompt showcase");
+  await act(() => setLocale("zh-CN"));
+  expect(document.title).toBe("Spark spark-1 | 提示词展示");
+});
+
 it("localizes the clear-history confirmation after a locale switch", async () => {
   vi.mocked(fetchSparks).mockResolvedValue({
     sparks: [makeSpark() as unknown as SparkConfig],
@@ -36,12 +47,14 @@ it("localizes the clear-history confirmation after a locale switch", async () =>
     }],
   });
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const title = document.title;
   const { container } = render(<ShowcasePage sparkId="spark-1" embedded />);
   await flush();
   await flush();
   await act(() => setLocale("zh-CN"));
   await flush();
 
+  expect(document.title).toBe(title);
   expect(container.textContent).toContain("历史");
   const historyButton = [...container.querySelectorAll("button")]
     .find((button) => button.textContent?.startsWith("历史"))!;
@@ -51,5 +64,5 @@ it("localizes the clear-history confirmation after a locale switch", async () =>
     .find((button) => button.textContent === "清空")!;
   act(() => clearButton.click());
 
-  expect(confirm).toHaveBeenCalledWith("清空此 Spark 的全部已保存演示历史？");
+  expect(confirm).toHaveBeenCalledWith("清空此 Spark 的所有展示记录？");
 });
