@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { healthDetail } from "../shared/applicationText";
 
 export type ServerMessageDescriptor = { key: string; params?: Record<string, string | number> };
 
@@ -91,6 +92,33 @@ export function renderServerMessage(t: (key: string, options?: Record<string, un
     case "event.wakeSent": return t("event.wakeSent", { name: meta.params?.name });
     default: return fallback;
   }
+}
+
+const FINDINGS = new Map<string, { warn?: string; critical?: string }>([
+  ["health.thermal", { warn: "GPU is running hot", critical: "GPU is close to its shutdown temperature" }],
+  ["health.memory", { warn: "Unified memory is running low", critical: "Unified memory is almost exhausted" }],
+  ["health.oom", { critical: "Kernel killed a process (out of memory)" }],
+  ["health.xid", { critical: "NVIDIA Xid error" }],
+  ["health.low-power", { warn: "GPU has high utilisation with low power draw" }],
+  ["health.concurrency", { warn: "Several models are loaded on this node" }],
+  ["health.link-speed", { warn: "Network link is slower than 1 Gb/s" }],
+]);
+
+/** Persisted events and firing alerts may outlive the snapshot that produced them.
+ * Translate only complete, known title/detail pairs, preserving custom diagnostics. */
+export function knownHealthText(
+  type: string, rawTitle: string, rawDetail: string,
+  serverT: TFunction<"serverMessages">, overviewT: TFunction<"overview">
+) {
+  const titles = FINDINGS.get(type);
+  if (!titles) return null;
+  const severity = rawTitle === titles.warn ? "warn" : rawTitle === titles.critical ? "critical" : null;
+  if (!severity) return null;
+  const descriptor = healthDetail({ id: type.slice("health.".length), detail: rawDetail });
+  if (!descriptor) return null;
+  const title = renderServerMessage(serverT, { key: `${type}.title.${severity}` }, "", overviewT);
+  const detail = renderServerMessage(serverT, descriptor, "", overviewT);
+  return title && detail ? { title, detail } : null;
 }
 
 export function useServerMessage(overviewT?: TFunction<"overview">) {

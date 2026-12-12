@@ -1,4 +1,5 @@
 {
+  "dashboardTitle": "sparkDash — Multi-DGX Spark Monitoring Dashboard",
   "activity": {
     "title": "Recent activity",
     "live": "live",

@@ -558,5 +558,26 @@
   "page.idlePortOffline": "連接埠 {{port}} — 離線",
   "page.idlePortProtected": "連接埠 {{port}} — 需要驗證",
   "page.idlePorts_one": "{{count}} 個閒置 LLM 連接埠",
-  "page.idlePorts_other": "{{count}} 個閒置 LLM 連接埠"
+  "page.idlePorts_other": "{{count}} 個閒置 LLM 連接埠",
+  "platform": {
+    "spark": {
+      "label": "DGX",
+      "title": "NVIDIA DGX Spark"
+    },
+    "mac": {
+      "label": "Mac",
+      "title": "Apple 晶片 Mac（macOS）"
+    },
+    "host": {
+      "label": "主機",
+      "title": "Linux GPU 主機"
+    },
+    "nas": {
+      "label": "NAS",
+      "title": "NAS（Linux，唯讀，無 GPU）"
+    }
+  },
+  "header": {
+    "noRoute": "無法連線至主機"
+  }
 }
