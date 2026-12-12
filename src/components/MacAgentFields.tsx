@@ -1,3 +1,5 @@
+import { useId } from "react";
+import { useTranslation } from "react-i18next";
 import type { MacAgentConfig } from "../api/types";
 
 /**
@@ -20,6 +22,8 @@ export function MacAgentFields({
   onChange: (next: MacAgentConfig | null) => void;
   className?: string;
 }) {
+  const { t } = useTranslation("devices");
+  const id = useId();
   const port = agent?.port != null ? String(agent.port) : "";
   const url = agent?.url ?? "";
   const setPort = (value: string) => {
@@ -38,10 +42,12 @@ export function MacAgentFields({
   return (
     <div className={`space-y-2 ${className}`} data-testid="mac-agent-fields">
       <div>
-        <label className="mb-1 block text-xs text-muted">
-          Mac node agent port (optional — empty reads the Mac over SSH only)
+        <label htmlFor={`${id}-port`} className="mb-1 block text-xs text-muted">
+          {t("macAgent.port")}
         </label>
         <input
+          id={`${id}-port`}
+          aria-describedby={`${id}-help`}
           type="text"
           inputMode="numeric"
           value={port}
@@ -52,10 +58,12 @@ export function MacAgentFields({
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs text-muted">
-          Mac node agent URL override (optional — wins over host + port)
+        <label htmlFor={`${id}-url`} className="mb-1 block text-xs text-muted">
+          {t("macAgent.url")}
         </label>
         <input
+          id={`${id}-url`}
+          aria-describedby={`${id}-help`}
           type="text"
           value={url}
           disabled={disabled}
@@ -64,9 +72,8 @@ export function MacAgentFields({
           placeholder="http://mac.tail24e2e0.ts.net:8790"
         />
       </div>
-      <p className="text-[10px] leading-snug text-muted">
-        With an agent, the unit reports its model runtimes and the metrics macOS
-        only hands to root, so those tiles read &quot;unavailable&quot; instead of 0.
+      <p id={`${id}-help`} className="text-[10px] leading-snug text-muted">
+        {t("macAgent.help")}
       </p>
     </div>
   );
