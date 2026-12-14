@@ -4743,6 +4743,16 @@ export class LlmProbe {
           this._setPrefillTps(totalPrefill, totalGen > 0);
           if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
 
+          // /slots says which slots are busy but never how many requests the
+          // engine has queued. Running follows the busy slots (each busy slot
+          // is one in-flight request) and the queue stays unknown rather than
+          // freezing at a stale value from an earlier /metrics poll. The
+          // /metrics path below overwrites these when slots carry no counters.
+          this.requestsRunning = this.slotsActive;
+          this.decodeActive = this.slotsActive > 0;
+          this.prefillActive = totalPrefill > 0;
+          this.requestsWaiting = null;
+
           // halogen-flash-server (and some llama.cpp builds) return only
           // id/n_ctx from /slots; their counters live on /metrics.
           if (!sawCounters) {
