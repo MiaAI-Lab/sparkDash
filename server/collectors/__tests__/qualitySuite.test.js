@@ -302,6 +302,16 @@ test("reason scoring: last 'Answer: J, B', markdown tolerated, content only", ()
   assert.deepEqual(parseReasonAnswer("**Answer:** **3**, **77**"), { first: 3, second: 77 });
   assert.deepEqual(parseReasonAnswer("Answer: 1, 2\n...recheck...\nanswer: 3, 77"), { first: 3, second: 77 });
   assert.equal(parseReasonAnswer("jar 3, box 77"), null);
+  // scoring v5: a unit on either number, as single-number answers take it
+  assert.deepEqual(parseReasonAnswer("Answer: 109 dollars, 31 dollars"), { first: 109, second: 31 });
+  assert.deepEqual(parseReasonAnswer("Answer: 35 dollars, 25 dollars."), { first: 35, second: 25 });
+  assert.deepEqual(parseReasonAnswer("**Answer:** $109, $31 dollars"), { first: 109, second: 31 });
+  assert.deepEqual(parseReasonAnswer("Answer: 40 minutes, 1,250 square feet"), { first: 40, second: 1250 });
+  assert.deepEqual(parseReasonAnswer("Answer: 36 beads, 54"), { first: 36, second: 54 });
+  assert.equal(parseReasonAnswer("Answer: 36 or 37, 24"), null);
+  assert.equal(parseReasonAnswer("Answer: 36, 24 and 25"), null);
+  assert.equal(parseReasonAnswer("Answer: 36 dollars and 24 dollars"), null);
+  assert.equal(parseReasonAnswer("Answer: 36, 24, 25"), null);
   const item = { category: "reason", expected: { first: 3, second: 77 } };
   assert.equal(scoreItem(item, "Answer: 3, 77").ok, true);
   // suite v1 items named the pair jar/box

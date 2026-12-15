@@ -41,8 +41,10 @@ export const SUITE_VERSION = 2;
  *   4: graded scorers (suite v2): arithmetic counts the correct 'Step n: <value>' lines, tracking
  *      reads every person's total from 'Answer: Ana=<n>, …'; reasoning answers are any two numbers;
  *      a restated instruction ('Answer: <final number>') is not read as an answer line
+ *   5: reasoning's two-number answer line takes a unit on either number, as single numbers already
+ *      did ("Answer: 109 dollars, 31 dollars" is 109, 31; a hedge such as "36 or 37, 24" still fails)
  */
-export const SCORING_VERSION = 4;
+export const SCORING_VERSION = 5;
 /** Fixed `seed` field sent with every request (servers that honour it stay reproducible). */
 export const REQUEST_SEED = 1234;
 
@@ -1135,7 +1137,15 @@ const SINGLE_FULL = new RegExp(
   String.raw`^${WRAP}(${SINGLE_NUM})${WRAP}(?:%|\s*${SUFFIX_WORD}(?:[ /-]${SUFFIX_WORD}){0,2})?${WRAP}\.?${WRAP}$`,
   "i"
 );
-const PAIR_FULL = new RegExp(String.raw`^${WRAP}(${NUM_TOKEN})${WRAP},${WRAP}(${NUM_TOKEN})${WRAP}\.?${WRAP}$`);
+// A unit after a number, as single-number answers take it ("18 dollars", "25%", "12 square feet"): never a
+// hedge or a second value, so "36 or 37, 24" and "36, 24 and 25" still fail.
+const UNIT_SUFFIX = String.raw`(?:%|\s*${SUFFIX_WORD}(?:[ /-]${SUFFIX_WORD}){0,2})?`;
+// Two-number answers ('Answer: <spent>, <change>') take the same unit on either number:
+// "Answer: 109 dollars, 31 dollars" is 109, 31 (scoring v5).
+const PAIR_FULL = new RegExp(
+  String.raw`^${WRAP}(${NUM_TOKEN})${UNIT_SUFFIX}${WRAP},${WRAP}(${NUM_TOKEN})${UNIT_SUFFIX}${WRAP}\.?${WRAP}$`,
+  "i"
+);
 
 /**
  * Make an answer remainder readable by the strict matchers without loosening them: LaTeX
