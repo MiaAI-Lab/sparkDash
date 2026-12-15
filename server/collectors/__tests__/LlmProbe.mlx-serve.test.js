@@ -153,3 +153,44 @@ test("exactly mlx-serve is classified from its own card, before any compatibilit
     `probed compatibility paths: ${requested.join(", ")}`
   );
 });
+
+test("mlx-serve publishes live prefill and generation progress tokens and suppresses HealthEvaluator low-power warnings", async (t) => {
+  const { HealthEvaluator, LOW_POWER_STREAK } = await import("../../health/HealthEvaluator.js");
+  const poll = mlxServeProbe(t);
+  const base = { prompt: 8280, gen: 100, prefillDone: 8280, running: 1 };
+
+  // First sample seeds (unmeasured): progress stays null.
+  const first = await poll({ ...base, prefillLive: 50000, genLive: 100 });
+  assert.equal(first.measurementValid, false);
+  assert.equal(first.prefillProgressTokens, null);
+  assert.equal(first.generationProgressTokens, null);
+
+  // Mid-request prefill and decode move live counters while vllm:*_tokens_total stay frozen.
+  const s1 = await poll({ ...base, prefillLive: 52000, genLive: 100 });
+  assert.equal(s1.prefillProgressTokens, 8280 + 52000);
+  assert.equal(s1.generationProgressTokens, 100);
+
+  const s2 = await poll({ ...base, prefillLive: 52000, genLive: 180 });
+  assert.equal(s2.prefillProgressTokens, 8280 + 52000);
+  assert.equal(s2.generationProgressTokens, 180);
+
+  // HealthEvaluator sees advancing generationProgressTokens and suppresses low-power.
+  let now = 100_000;
+  const health = new HealthEvaluator({ now: () => now });
+  const lowPowerGpu = { temperature: 66, usage: 100, power: { draw: 2.6 } };
+  health.evaluate({ gpu: lowPowerGpu, llm: [s1] }, "llm");
+  now += 2_000;
+  health.evaluate({ gpu: lowPowerGpu, llm: [s2] }, "llm");
+  assert.equal(health.lowPowerProgressing, true);
+  let findings = [];
+  for (let i = 0; i < LOW_POWER_STREAK + 2; i++) {
+    findings = health.evaluate({ gpu: lowPowerGpu, llm: [s2] }, "gpu");
+  }
+  assert.deepEqual(findings.map((f) => f.id), []);
+
+  // Restart drops counters: unmeasured clears progress tokens.
+  const restarted = await poll({ prompt: 0, gen: 0, prefillDone: 0, prefillLive: 0, genLive: 0, running: 0 });
+  assert.equal(restarted.measurementValid, false);
+  assert.equal(restarted.prefillProgressTokens, null);
+  assert.equal(restarted.generationProgressTokens, null);
+});

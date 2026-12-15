@@ -16,7 +16,7 @@
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
-import { MacSystemCollector, macGpuAvailability } from "./MacSystemCollector.js";
+import { MacSystemCollector, macGpuAvailability, macThermalThrottling } from "./MacSystemCollector.js";
 import { tagCollectionResult } from "./SystemCollector.js";
 import { isAllowedTargetHost, assertAllowedTarget, pinnedLookup } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
@@ -260,7 +260,9 @@ export class MacAgentCollector extends MacSystemCollector {
     const gpu = snapshot.gpu || {};
     const read = gpu.powermetrics === "ok";
     const base = this._defaultGpu();
-    const thermal = gpu.thermalPressure && gpu.thermalPressure !== "Nominal";
+    const thermal =
+      macThermalThrottling(gpu.thermalPressure) ||
+      macThermalThrottling(snapshot.thermal?.pressureState);
     // Unread privileged fields stay null; a zero here is indistinguishable
     // from a measured 0 W / 0% and drags fleet energy down as if measured.
     const usage = read && Number.isFinite(gpu.activePercent) ? Math.round(gpu.activePercent) : null;

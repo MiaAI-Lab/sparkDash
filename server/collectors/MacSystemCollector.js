@@ -274,6 +274,21 @@ export function parsePowermetrics(text) {
   };
 }
 
+const MAC_THROTTLING_PRESSURES = new Set(["heavy", "trapping", "sleeping", "serious", "critical", "slow"]);
+
+/**
+ * True when macOS reports thermal pressure that actually throttles clocks.
+ *
+ * `powermetrics` prints Nominal, Moderate, Heavy, Trapping, and Sleeping.
+ * Moderate means active cooling has ramped up under sustained load while
+ * holding full boost clocks (`pmset -g therm` still reports no thermal or
+ * performance warning); Heavy and above (plus pmset's slow/critical states)
+ * indicate actual throttling.
+ */
+export function macThermalThrottling(pressure) {
+  return typeof pressure === "string" && MAC_THROTTLING_PRESSURES.has(pressure.trim().toLowerCase());
+}
+
 /**
  * What a Mac GPU reading actually measured. The base collector's default marks
  * every field unavailable (no GPU found), which the UI renders as "—"; a Mac
@@ -481,7 +496,7 @@ export class MacSystemCollector extends SystemCollector {
           metricAvailability: macGpuAvailability({ powermetrics: false, temperature: gpuTemperature }),
         }, mem.total > 0);
       }
-      const thermal = power.thermalPressure && power.thermalPressure !== "Nominal";
+      const thermal = macThermalThrottling(power.thermalPressure);
       return tagCollectionResult({
         ...base,
         unavailable: gpuUnavailable,

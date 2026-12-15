@@ -1573,6 +1573,8 @@ export class LlmProbe {
       this.backendType === "infernix" ||
       this.backendType === "sglang";
     if (wantsPrometheus) {
+      this.prefillProgressTokens = null;
+      this.generationProgressTokens = null;
       try {
         const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
         if (metricsRes.ok) {
@@ -2102,6 +2104,8 @@ export class LlmProbe {
    */
   _markUnmeasured(reason, { reseed = true } = {}) {
     this._mlxServeLive = null;
+    this.prefillProgressTokens = null;
+    this.generationProgressTokens = null;
     this.measurementValid = false;
     this.measurementError = reason;
     this.generationTps = 0;
@@ -3780,6 +3784,8 @@ export class LlmProbe {
     const prefillLive = this._getPromMetric(txt, "mlx_serve:prefill_tokens_live");
     if (gen == null || prefillDone == null || prefillLive == null) {
       this._mlxServeLive = null;
+      this.prefillProgressTokens = null;
+      this.generationProgressTokens = null;
       return;
     }
     const prev = this._mlxServeLive;
@@ -3803,6 +3809,10 @@ export class LlmProbe {
       return;
     }
     this._mlxServeLive = cur;
+    // Publish the cumulative live positions so HealthEvaluator sees active mid-request
+    // prefill/decode progress while vllm:*_tokens_total stay frozen until completion.
+    this.prefillProgressTokens = cur.prefill >= 0 ? cur.prefill : null;
+    this.generationProgressTokens = cur.gen >= 0 ? cur.gen : null;
     const rate = (d) => Math.max(0, Math.round((d / dtSec) * 100) / 100);
     this.generationTps = rate(cur.gen - prev.gen);
     this.prefillTps = rate(cur.prefill - prev.prefill);
@@ -3811,6 +3821,8 @@ export class LlmProbe {
   _applyVllmMetrics(txt, dtSec) {
     // Optional counters are absent on some builds: clear first so a missing
     // series is unknown this poll, not the previous poll's value.
+    this.prefillProgressTokens = null;
+    this.generationProgressTokens = null;
     this._clearCumulativeCounters();
     const promptTokens = this._getVllmMetric(txt, "prompt_tokens_total");
     const genTokens = this._getVllmMetric(txt, "generation_tokens_total");
@@ -5201,8 +5213,14 @@ export class LlmProbe {
       totalPromptTokens: this.totalPromptTokens ?? null,
       totalCachedTokens: this.totalCachedTokens ?? null,
       totalCachedTokensSource: this.totalCachedTokensSource ?? null,
-      prefillProgressTokens: this.backendType === "tensorfold" ? this.prefillProgressTokens ?? null : null,
-      generationProgressTokens: this.backendType === "tensorfold" ? this.generationProgressTokens ?? null : null,
+      prefillProgressTokens:
+        this.backendType === "tensorfold" || this.backendType === "vllm"
+          ? this.prefillProgressTokens ?? null
+          : null,
+      generationProgressTokens:
+        this.backendType === "tensorfold" || this.backendType === "vllm"
+          ? this.generationProgressTokens ?? null
+          : null,
       kvCacheUsage: this.kvCacheUsage,
       kvPoolUsage: this.backendType === "tensorfold" ? this.kvPoolUsage : null,
       kvCacheUsageBasis: this.kvCacheUsageBasis,
