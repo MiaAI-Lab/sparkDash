@@ -18,6 +18,7 @@ import {
   splitSections,
   unifiedMemoryFromVmStat,
   macGpuAvailability,
+  macThermalThrottling,
 } from "../MacSystemCollector.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -384,4 +385,33 @@ test("successful SSH readings carry collection provenance and a failed power rea
   const next = await collector.collectGpu();
   assert.equal(next.powermetricsAvailable, false);
   assert.equal(next.metricAvailability.powerDraw, false);
+});
+
+test("macThermalThrottling ignores Nominal and Moderate pressure and flags Heavy or worse", () => {
+  for (const ok of [null, undefined, "", "Nominal", "nominal", "Moderate", "moderate"]) {
+    assert.equal(macThermalThrottling(ok), false, `expected ${String(ok)} not to flag throttling`);
+  }
+  for (const hot of ["Heavy", "heavy", "Trapping", "Sleeping", "serious", "critical", "slow"]) {
+    assert.equal(macThermalThrottling(hot), true, `expected ${hot} to flag throttling`);
+  }
+});
+
+test("MacSystemCollector does not flag Moderate powermetrics thermal pressure as throttling", async () => {
+  const withPressure = (level) => fx("powermetrics-busy.txt").replace(/Current pressure level:\s*\w+/, `Current pressure level: ${level}`);
+  const run = async (level) => {
+    const collector = new MacSystemCollector(spark, {
+      exec: async (_spark, cmd) => (cmd.includes("powermetrics") ? withPressure(level) : snapshotOutput()),
+    });
+    return collector.collectGpu();
+  };
+
+  const moderate = await run("Moderate");
+  assert.equal(moderate.thermalPressure, "Moderate");
+  assert.equal(moderate.throttle.active, false);
+  assert.equal(moderate.throttle.thermal, false);
+
+  const heavy = await run("Heavy");
+  assert.equal(heavy.thermalPressure, "Heavy");
+  assert.equal(heavy.throttle.active, true);
+  assert.equal(heavy.throttle.reason, "thermal");
 });
