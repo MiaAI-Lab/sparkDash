@@ -129,6 +129,12 @@ const DEFAULTS = Object.freeze({
   healthTempWarnC: 85,
   healthTempCriticalC: 90,
   /**
+   * Available unified memory (GB) below which the Health "memory" finding warns.
+   * Alerts reuse that finding, so this also decides when a notification goes
+   * out. The critical threshold stays at 1.5 GB, so the warning must stay above it.
+   */
+  healthMemWarnGb: 3.0,
+  /**
    * Stream-sample engines without gauges (Settings → LLM). Off by default: while on, the
    * probe of a gauge-less engine (Pico) sends one tiny streamed completion every 15 s and
    * measures its own decode tok/s from the token window. Sampling pauses while a bench,
@@ -144,6 +150,10 @@ export const OCCUPANCY_AGE_MAX_MS = 14 * 24 * 60 * 60 * 1000;
 export const OCCUPANCY_AGE_DEFAULT_MS = 12 * 60 * 60 * 1000;
 export const HEALTH_TEMP_MIN_C = 40;
 export const HEALTH_TEMP_MAX_C = 110;
+export const HEALTH_MEM_MIN_GB = 1.5;
+export const HEALTH_MEM_MAX_GB = 64;
+/** Matches HealthEvaluator's fixed MEM_AVAIL_CRITICAL_MB (1536 MB). */
+export const HEALTH_MEM_CRITICAL_GB = 1.5;
 
 /** A finite temperature inside the accepted range, otherwise null. */
 function healthTemp(value) {
@@ -166,6 +176,30 @@ function assertHealthTemps(current, patch) {
   if (warn == null) throw new Error(`healthTempWarnC must be a number ${range}`);
   if (critical == null) throw new Error(`healthTempCriticalC must be a number ${range}`);
   if (warn >= critical) throw new Error("healthTempWarnC must be lower than healthTempCriticalC");
+}
+
+/** A finite unified-memory warning threshold in GB inside the accepted range, otherwise null. */
+function healthMem(value) {
+  if (value == null || value === "" || typeof value === "boolean") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= HEALTH_MEM_MIN_GB && n <= HEALTH_MEM_MAX_GB ? n : null;
+}
+
+/**
+ * Reject a unified-memory warning threshold that is not a number in range or
+ * that would sit at or below the fixed critical threshold. Only checked when
+ * the patch touches the setting.
+ */
+function assertHealthMem(current, patch) {
+  if (!("healthMemWarnGb" in patch)) return;
+  const merged = { ...current, ...patch };
+  const warnGb = healthMem(merged.healthMemWarnGb);
+  if (warnGb == null) {
+    throw new Error(`healthMemWarnGb must be a number between ${HEALTH_MEM_MIN_GB} and ${HEALTH_MEM_MAX_GB} GB`);
+  }
+  if (warnGb <= HEALTH_MEM_CRITICAL_GB) {
+    throw new Error(`healthMemWarnGb must be higher than the ${HEALTH_MEM_CRITICAL_GB} GB critical threshold`);
+  }
 }
 
 /** Reject a write whose time-of-use periods are unusable (bad hours or price, or two periods sharing an hour). */
@@ -322,6 +356,9 @@ function _clampSettings(settings) {
     s.healthTempWarnC = DEFAULTS.healthTempWarnC;
     s.healthTempCriticalC = DEFAULTS.healthTempCriticalC;
   }
+  const memWarnGb = healthMem(s.healthMemWarnGb);
+  s.healthMemWarnGb =
+    memWarnGb != null && memWarnGb > HEALTH_MEM_CRITICAL_GB ? memWarnGb : DEFAULTS.healthMemWarnGb;
   // Ensure the stream-sample switch is boolean
   s.llmStreamSample = Boolean(s.llmStreamSample);
   // Ensure temperatureUnit is valid
@@ -385,6 +422,7 @@ export function getSettings() {
 export function updateSettings(patch) {
   const settingsPatch = _whitelist(patch);
   assertHealthTemps(_settings, settingsPatch);
+  assertHealthMem(_settings, settingsPatch);
   const price = settingsPatch.energyPricePerKwh;
   if (price != null && price !== "" && energyPriceValue(price) == null) {
     throw new Error("Electricity price must be a number of 0 or more.");

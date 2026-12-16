@@ -1769,6 +1769,12 @@ export interface Settings {
    */
   healthTempWarnC: number;
   healthTempCriticalC: number;
+  /**
+   * Available unified memory (GB) below which the Health finding warns.
+   * Default 3.0; must be higher than the fixed 1.5 GB critical threshold.
+   * Alerts reuse the finding.
+   */
+  healthMemWarnGb: number;
   /** Stream-sample engines without gauges (Pico): measured from one tiny streamed completion every 15 s. Off by default. */
   llmStreamSample?: boolean;
 }
