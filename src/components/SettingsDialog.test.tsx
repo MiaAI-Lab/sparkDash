@@ -49,6 +49,7 @@ const SETTINGS: Settings = {
   occupancyMaxAgeMs: 12 * 60 * 60 * 1000,
   healthTempWarnC: 85,
   healthTempCriticalC: 90,
+  healthMemWarnGb: 3,
 };
 
 const READY: GpuClockStatus = {

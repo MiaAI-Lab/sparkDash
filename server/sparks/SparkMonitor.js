@@ -163,8 +163,12 @@ export class SparkMonitor {
     /** Health rules + their sample-streak state; findings go out in snapshot().health. */
     this._healthEval = new HealthEvaluator({
       thresholds: () => {
-        const { healthTempWarnC, healthTempCriticalC } = getSettings();
-        return { warnC: healthTempWarnC, criticalC: healthTempCriticalC };
+        const { healthTempWarnC, healthTempCriticalC, healthMemWarnGb } = getSettings();
+        return {
+          warnC: healthTempWarnC,
+          criticalC: healthTempCriticalC,
+          memWarnMb: Math.round(healthMemWarnGb * 1024),
+        };
       },
     });
     this._health = [];
