@@ -10,6 +10,8 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Fleet temperature.** The Temps page adds a Fleet average line (minute-aligned mean of the units with a reading), and the Overview a Fleet temp tile in the configured temperature unit, hideable in Settings.
+- **LLM request counts.** The LLM panel shows Req/s, 24h OK and 24h fail (warning above 5% failed) for engines that publish a finished-request counter on /metrics (vLLM `request_success_total`). llama.cpp publishes none, so the tiles stay hidden there.
 - **Live Spark-cluster LLM observability and insights.** Added the LLM Servers view, per-endpoint history tracking on dedicated 5m/1h tiers, and request-time derived insights. Thanks @d3vnate (#441).
 - **Live TensorFold per-stream KV pool ratios** in the History KV tooltip. Thanks @markyu0401 (#440).
 - **Apple Silicon CPU and GPU temperatures over SSH** via an unprivileged AppleSMC probe. Thanks @songyaru (#479).

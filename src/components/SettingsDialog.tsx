@@ -705,6 +705,12 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                 onChange={(v) => update({ showKpiMemory: v })}
               />
               <ToggleRow
+                title={t("toggles.fleetTemp.title")}
+                help={t("toggles.fleetTemp.help")}
+                checked={settings.showKpiTemp ?? true}
+                onChange={(v) => update({ showKpiTemp: v })}
+              />
+              <ToggleRow
                 title={t("toggles.tokens24Hours.title")}
                 help={t("toggles.tokens24Hours.help")}
                 checked={settings.showKpiTokens ?? true}

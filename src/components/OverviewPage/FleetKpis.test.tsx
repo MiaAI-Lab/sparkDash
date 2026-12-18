@@ -36,3 +36,29 @@ describe("FleetKpis power", () => {
     expect(container.querySelector(".big-num")!.textContent).toBe("—W");
   });
 });
+
+describe("FleetKpis temperature", () => {
+  beforeEach(() => _resetFleetKpiTrends());
+  const only = { decode: false, power: false, memory: false, tokens: false };
+
+  it("shows the online units' mean GPU temperature in the selected unit", () => {
+    const sparks = [makeSpark("a"), makeSpark("b"), makeSpark("c")];
+    sparks[2].online = false;
+    sparks[0].metrics.gpu!.temperature = 60;
+    sparks[1].metrics.gpu!.temperature = 51;
+    sparks[2].metrics.gpu!.temperature = 99;
+    const c = render(<FleetKpis sparks={sparks} snapshotKey={sparks} show={only} />).container;
+    expect(c.querySelector(".big-num")!.textContent).toBe("56°C");
+    const f = render(<FleetKpis sparks={sparks} snapshotKey={sparks} show={only} temperatureUnit="fahrenheit" />).container;
+    expect(f.querySelector(".big-num")!.textContent).toBe("132°F");
+  });
+
+  it("reads a dash when no online unit reports a temperature, and can be hidden", () => {
+    const sparks = [makeSpark("a")];
+    sparks[0].metrics.gpu!.temperature = null;
+    const c = render(<FleetKpis sparks={sparks} snapshotKey={sparks} show={only} />).container;
+    expect(c.querySelector(".big-num")!.textContent).toBe("—°C");
+    const hidden = render(<FleetKpis sparks={sparks} snapshotKey={sparks} show={{ ...only, temp: false }} />).container;
+    expect(hidden.querySelector(".ov-kpis")).toBeNull();
+  });
+});

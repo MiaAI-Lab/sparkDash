@@ -168,6 +168,7 @@
     "now": "当前 {{temperature}}°C",
     "offline": "离线",
     "noSamples": "此范围内没有温度样本。",
+    "fleetAverage": "Fleet average",
     "chartAria": "GPU 温度历史",
     "nowAxis": "当前"
   },

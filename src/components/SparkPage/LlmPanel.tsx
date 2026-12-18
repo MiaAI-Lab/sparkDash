@@ -370,6 +370,9 @@ export function LlmPanel({
     e2eP95: t("llm.metricHelp.e2eP95"),
     itlP95: t("llm.metricHelp.itlP95"),
     mtpAccept: t("llm.metricHelp.mtpAccept"),
+    reqPerSec: t("llm.metricHelp.reqPerSec"),
+    ok24h: t("llm.metricHelp.ok24h"),
+    fail24h: t("llm.metricHelp.fail24h"),
   };
   // Tail keyed by port so multi-port LLM sparklines stay distinct (8b).
   const genHistory = useMetricsHistoryTail(sparkId, `llm:${llmPort}.tps`);
@@ -526,6 +529,8 @@ export function LlmPanel({
         : llm.kvCacheUsage >= 0.5
           ? "text-warning"
           : "text-success";
+  const finished24h = (llm?.requestsOk24h ?? 0) + (llm?.requestsFailed24h ?? 0);
+  const failRate = llm?.requestsFailed24h != null && finished24h > 0 ? llm.requestsFailed24h / finished24h : null;
   const contextLabel = llm?.contextLength
     ? llm.contextLength >= 1000
       ? t("llm.contextShort", { size: `${Math.round(llm.contextLength / 1024)}k` })
@@ -947,6 +952,14 @@ export function LlmPanel({
                 `${Math.round(llm.requestsRunning)} / ${llm.requestsWaiting != null ? Math.round(llm.requestsWaiting) : "—"}`,
                 { align: "right" }
               )}
+            {llm?.requestsPerSec != null && tile("reqPerSec", t("llm.tiles.reqPerSec"), llm.requestsPerSec.toFixed(2))}
+            {llm?.requestsOk24h != null && tile("ok24h", t("llm.tiles.ok24h"), llm.requestsOk24h.toLocaleString())}
+            {llm?.requestsFailed24h != null &&
+              tile("fail24h", t("llm.tiles.fail24h"), llm.requestsFailed24h.toLocaleString(), {
+                tone: failRate != null && failRate > 0.05 ? "text-warning" : "",
+                sub: failRate != null ? `${(failRate * 100).toFixed(1)}%` : undefined,
+                align: "right",
+              })}
             {isFreeToken && llm?.ttftSeconds != null && tile("ttftMean", t("llm.tiles.ttftMean"), `${Math.round(llm.ttftSeconds * 1000)} ms`)}
             {showEngineTiles && llm?.ttftP95Seconds != null && tile("ttftP95", t("llm.tiles.ttftP95"), `${Math.round(llm.ttftP95Seconds * 1000)} ms`)}
             {showEngineTiles &&

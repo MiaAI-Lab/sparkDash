@@ -171,6 +171,9 @@
 .ov .ov-kpis[data-count="3"] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.ov .ov-kpis[data-count="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .ov .ov-kpi {
   display: flex;
   flex-direction: column;

@@ -288,6 +288,7 @@
     "fleetDecode": "Fleet decode",
     "fleetPower": "Fleet power",
     "memoryInUse": "Memory in use",
+    "fleetTemp": "Fleet temp",
     "tokensLast24Hours": "Tokens in last 24 hours",
     "generatedPrefill": "generated · {{prompt}} prefill",
     "online": "Online",
