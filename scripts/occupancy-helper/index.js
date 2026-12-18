@@ -1,6 +1,6 @@
 /**
  * One occupancy helper per host. It keeps one ACP bridge per enabled ACP
- * harness and one private adapter each for Hermes, DSH and Pi. HTTP handlers
+ * harness and one private adapter each for Hermes, DSH, Pi and oh-my-pi. HTTP handlers
  * only read the cache: concurrent dashboard polls cannot spawn another bridge.
  *
  *   OCCUPANCY_BIND=127.0.0.1 OCCUPANCY_TOKEN="$(openssl rand -hex 32)" \
@@ -16,6 +16,7 @@ import { HARNESSES } from "../../server/occupancy/catalog.js";
 import { argvFromEnv, createAcpBridge, defaultOpenProcess } from "./acpBridge.js";
 import { loadDsh } from "./dshAdapter.js";
 import { loadHermes } from "./hermesAdapter.js";
+import { loadOmp } from "./ompAdapter.js";
 import { loadPi } from "./piAdapter.js";
 
 const SCHEMA_VERSION = 1;
@@ -30,11 +31,12 @@ export function createOccupancyHelper(opts = {}) {
   const refreshMs = Number(opts.refreshMs ?? env.OCCUPANCY_REFRESH_MS ?? REFRESH_MS);
   const slots = new Map();
   const piSeen = new Map();
+  const ompSeen = new Map();
   let timer = null;
   let server = null;
 
   for (const id of adapters) {
-    slots.set(id, createSlot(id, opts, env, piSeen));
+    slots.set(id, createSlot(id, opts, env, piSeen, ompSeen));
   }
 
   function payload(now = Date.now()) {
@@ -125,7 +127,7 @@ export function createOccupancyHelper(opts = {}) {
   };
 }
 
-function createSlot(id, opts, env, piSeen) {
+function createSlot(id, opts, env, piSeen, ompSeen) {
   const spec = HARNESSES.find((item) => item.id === id);
   if (spec?.transport === "acp") {
     const command = opts.commands?.[id] ?? env[spec.commandEnv] ?? spec.defaultCommand;
@@ -173,6 +175,13 @@ function createSlot(id, opts, env, piSeen) {
           now: opts.now,
           filesystem: opts.filesystem,
           seen: piSeen,
+        })
+      : id === "omp"
+      ? await loadOmp({
+          stateDir: opts.ompStateDir ?? env.OCCUPANCY_OMP_STATE_DIR,
+          now: opts.now,
+          filesystem: opts.filesystem,
+          seen: ompSeen,
         })
       : id === "hermes"
       ? await loadHermes({ signal, stateDir: opts.hermesStateDir ?? env.HERMES_STATE_DIR, readFile: opts.readFile, readDb: opts.readDb })

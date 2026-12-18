@@ -79,9 +79,9 @@ test("a wrong bearer is denied and the body is not served", async () => {
     host: "127.0.0.1",
     port: 0,
     token: "expected",
-    adapters: "omp",
+    adapters: "openclaw",
     refreshMs: 60_000,
-    commands: { omp: "omp acp" },
+    commands: { openclaw: "openclaw acp" },
     openProcess: () => acpProcess(),
   });
   const server = await helper.start();

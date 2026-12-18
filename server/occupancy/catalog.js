@@ -17,9 +17,11 @@ export const HARNESSES = Object.freeze([
   {
     id: "omp",
     label: "oh-my-pi",
-    transport: "acp",
-    commandEnv: "OMP_ACP_COMMAND",
-    defaultCommand: "omp acp",
+    // ACP (`omp acp`) carries no native activity or endpoint placement;
+    // the native extension publishes content-free destination metadata.
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
   },
   {
     id: "hermes",
