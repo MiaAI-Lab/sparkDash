@@ -36,13 +36,15 @@ async function call(helper, urlPath, authorization) {
   return { status: res.statusCode, body: JSON.parse(res.body || '{}') };
 }
 
-test('catalog exposes Pi as a native harness distinct from oh-my-pi', () => {
+test('catalog exposes Pi and oh-my-pi as native harnesses', () => {
   const pi = harnessById('pi');
   assert.equal(pi.transport, 'native'); assert.equal(pi.label, 'Pi');
   assert.equal(pi.commandEnv, null); assert.equal(pi.defaultCommand, null);
-  assert.equal(harnessById('omp').label, 'oh-my-pi');
+  const omp = harnessById('omp');
+  assert.equal(omp.transport, 'native'); assert.equal(omp.label, 'oh-my-pi');
+  assert.equal(omp.commandEnv, null); assert.equal(omp.defaultCommand, null);
   assert.equal(HARNESSES.length, 6);
-  assert.deepEqual(HARNESSES.filter(h => h.transport === 'acp').map(h => h.id), ['openclaw', 'opencode', 'omp']);
+  assert.deepEqual(HARNESSES.filter(h => h.transport === 'acp').map(h => h.id), ['openclaw', 'opencode']);
 });
 
 test('a Pi-only helper starts no ACP bridge, agent, Hermes or DSH reader', async t => {

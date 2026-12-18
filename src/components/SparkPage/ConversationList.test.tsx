@@ -45,4 +45,19 @@ describe("ConversationList", () => {
     expect(mapped?.textContent).not.toContain("Generating");
     expect(mapped?.querySelector(".occupancy-ctx")?.textContent).toBe("");
   });
+
+  it("renders oh-my-pi sessions under the oh-my-pi lane", () => {
+    render(
+      <ConversationList
+        now={now}
+        conversations={[
+          row({ id: "omp-1", source: "omp", handle: "whitefish", badge: "generating", lastUsedAt: now }),
+        ]}
+      />
+    );
+    const text = document.body.textContent || "";
+    expect(text).toContain("oh-my-pi");
+    expect(text).toContain("whitefish");
+    expect(text).toContain("Generating");
+  });
 });
