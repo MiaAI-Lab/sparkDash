@@ -735,3 +735,10 @@ test("active throughput counts positive polls across buckets and survives a rest
   rec(old, T0 + MINUTE + 45_000, { [decode]: 30 }, { llmPorts: [8888] });
   assert.deepEqual(old.query("a", "24h", now).llm[0].points[0].genTps, { avg: 16.67, max: 60 });
 });
+
+test("unit history includes completed prefill when the live poll missed it", () => {
+  const snap = gb10Snapshot();
+  snap.metrics.llm = [{ available: true, generationTps: 0, completedDecodeTps: 400, prefillTps: 0, completedPrefillTps: 40000 }];
+  assert.equal(extractSample(snap)[llmKey(8888, "prefillTps")], 40000);
+  assert.equal(extractSample(snap)[llmKey(8888, "genTps")], 400);
+});

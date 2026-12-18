@@ -264,8 +264,10 @@ export class LlmProbe {
     this._ninferPrevPrompt = null;
     this._ninferPrevCached = null;
     this._ninferPrevComputed = null;
-    /** Previous basalt `basalt_generation_tokens_total`, the baseline for the windowed rate. */
-    this._basaltPrevGen = null;
+    /** Per-model completion counters and phases already sampled live. */
+    this._basaltWindows = new Map();
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     /**
      * Average decode tok/s of ONE stream (TensorFold): 1 / mean seconds per
      * output token over the last poll window, from the server's own TPOT
@@ -353,7 +355,7 @@ export class LlmProbe {
     this.kvPoolUsage = null;
     /**
      * What `kvCacheUsage` is a share of, for the backends that also report `kvCacheTokens`:
-     * "pool" when it is the used fraction of that pool (vLLM, FreeToken), so ratio × pool is
+     * "pool" when it is the used fraction of that pool (vLLM, FreeToken, Basalt), so ratio × pool is
      * the pool's used tokens; "stream" for TensorFold, whose ratio is one stream's cache over
      * that stream's own context window (#348). null for every other backend.
      */
@@ -548,6 +550,8 @@ export class LlmProbe {
   }
 
   async _probeOnce() {
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     this.measurementValid = true;
     this.measurementError = null;
     this.decodeActive = false;
@@ -581,6 +585,7 @@ export class LlmProbe {
         return this._defaultLlm();
       }
     } catch (err) {
+      this._basaltWindows.clear();
       this._noteFailure(err.message);
       return this._defaultLlm();
     }
@@ -797,7 +802,9 @@ export class LlmProbe {
     this._ninferPrevPrompt = null;
     this._ninferPrevCached = null;
     this._ninferPrevComputed = null;
-    this._basaltPrevGen = null;
+    this._basaltWindows = new Map();
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     this.perStreamTps = null;
     this._tensorfoldTpotCount = null;
     this._tensorfoldTpotSum = null;
@@ -1326,6 +1333,7 @@ export class LlmProbe {
       const modelsRes = await this._fetch(`${this.baseUrl}/v1/models`);
       const auth = this._noteAuthStatus(modelsRes.status);
       if (auth === "auth") {
+        this._basaltWindows.clear();
         return this._getSnapshot();
       }
       if (auth === "ok") {
@@ -1421,8 +1429,7 @@ export class LlmProbe {
       return this._getSnapshot();
     }
 
-    // Engine pool sizes: only SGLang and vLLM report them, and they re-read
-    // them every poll below, so a size never outlives the payload it came from.
+    // Re-read engine pool sizes every poll so a size never outlives its payload.
     this._clearEngineMemory();
 
     // ninfer: Prometheus-only engine. /metrics carries cumulative generation tokens,
@@ -2138,7 +2145,11 @@ export class LlmProbe {
    */
   _markUnmeasured(reason, { reseed = true } = {}) {
     if (this.backendType === "basalt") {
-      this._basaltPrevGen = null;
+      this._basaltWindows.clear();
+      this.completedDecodeTps = null;
+      this.completedPrefillTps = null;
+      this.kvCacheUsage = null;
+      this._clearKvPool();
       this.gpuMemoryUtilization = null;
       this.ttftSeconds = null;
       this.lastTtftSum = null;
@@ -2932,20 +2943,112 @@ export class LlmProbe {
     const gen = this._getPromMetric(txt, "basalt_generation_tokens_total");
     const prompt = this._getPromMetric(txt, "basalt_prompt_tokens_total");
     const liveDecode = this._getPromMetric(txt, "basalt_decode_tokens_per_second");
-    const livePrefill = this._getPromMetric(txt, "basalt_prefill_tokens_per_second");
+    // Basalt 0.8 retains the prefill mean throughout generation. Match each
+    // gauge to its own model before adding rates across a shared endpoint.
+    const models = new Map();
+    for (const line of txt.split("\n")) {
+      if (!/^basalt_(?:model_state|(?:prefill|decode)_tokens_per_second|generation_tokens_total|decode_seconds_total|prompt_(?:tokens|seconds)_total|prefix_cache_hit_tokens_total|kv_cache_(?:used|capacity)_tokens)[{ \t]/.test(line)) continue;
+      const model = line.match(/[{,]model_name="((?:\\.|[^"\\])*)"/)?.[1] ?? "";
+      if (!models.has(model)) models.set(model, []);
+      models.get(model).push(line);
+    }
+    let livePrefill = null;
+    let used = 0;
+    let capacity = 0;
+    let completePool = true;
+    const windows = new Map();
+    let outputTokens = 0;
+    let decodeSeconds = 0;
+    let readTokens = 0;
+    let readSeconds = 0;
+    for (const [model, lines] of models) {
+      const body = lines.join("\n");
+      const previous = this._basaltWindows.get(model);
+      const window = {};
+      windows.set(model, window);
+
+      // Basalt sums request decode times. Across several completions this
+      // gives a time-weighted stream rate, never a live aggregate throughput.
+      const written = this._getPromMetric(body, "basalt_generation_tokens_total");
+      const duration = this._getPromMetric(body, "basalt_decode_seconds_total");
+      const decode = this._getPromMetric(body, "basalt_decode_tokens_per_second");
+      if (written != null && written >= 0 && duration != null && duration >= 0 && decode != null && decode >= 0) {
+        const prev = previous?.decode;
+        let seen = decode > 0;
+        if (prev && dtSec > 0) {
+          const delta = written - prev.written;
+          const elapsed = duration - prev.duration;
+          if (delta === 0 && elapsed === 0) seen ||= prev.seen;
+          if (!prev.seen && delta > 0 && elapsed > 0) {
+            outputTokens += delta;
+            decodeSeconds += elapsed;
+          }
+        }
+        window.decode = { written, duration, seen };
+      }
+
+      const rate = this._getPromMetric(body, "basalt_prefill_tokens_per_second");
+      let observed = false;
+      if (rate != null && rate >= 0) {
+        const reading = this._getPromMetricLabeled(body, "basalt_model_state", "state", "reading");
+        const hasState = this._getPromMetric(body, "basalt_model_state") > 0;
+        observed = rate > 0 && (!hasState || reading > 0);
+        livePrefill = (livePrefill ?? 0) + (observed ? rate : 0);
+      }
+
+      // Basalt accounts for a prompt at completion, possibly many decode polls
+      // after reading it. Keep the live observation until those counters move.
+      const tokens = this._getPromMetric(body, "basalt_prompt_tokens_total");
+      const hits = this._getPromMetric(body, "basalt_prefix_cache_hit_tokens_total");
+      const seconds = this._getPromMetric(body, "basalt_prompt_seconds_total");
+      if (tokens != null && hits != null && hits >= 0 && tokens >= hits && seconds != null && seconds >= 0) {
+        const prev = previous?.prompt;
+        if (prev && dtSec > 0) {
+          const elapsed = seconds - prev.seconds;
+          const cached = hits - prev.hits;
+          const read = tokens - prev.tokens - cached;
+          if (!elapsed && tokens === prev.tokens && cached === 0) observed ||= prev.observed;
+          // Match Basalt's BEST_MAX_READ_TOK_S guard against mismatched multi-run timings.
+          if (!prev.observed && cached >= 0 && read > 0 && elapsed > 0 && read / elapsed <= 200_000) {
+            readTokens += read;
+            readSeconds += elapsed;
+          }
+        }
+        window.prompt = { tokens, hits, seconds, observed };
+      }
+
+      // Elastic KV capacity can change between polls. Only combine matched pairs.
+      const held = this._getPromMetric(body, "basalt_kv_cache_used_tokens");
+      const limit = this._getPromMetric(body, "basalt_kv_cache_capacity_tokens");
+      if (held == null || held < 0 || !(limit > 0) || held > limit) completePool = false;
+      else {
+        used += held;
+        capacity += limit;
+      }
+    }
+    this.kvCacheUsage = null;
+    this._clearKvPool();
     if (![gen, prompt, liveDecode, livePrefill].every(v => Number.isFinite(v) && v >= 0)) {
       this._markUnmeasured("metrics missing Basalt token counters or rates");
       return;
     }
 
-    // Written tokens land on completion. Count short requests between polls,
-    // but avoid replaying a whole observed stream as a spike on its final poll.
-    const prev = this._basaltPrevGen;
+    this._basaltWindows = windows;
+    // History only. A finished request must not turn either live gauge on.
+    this.completedDecodeTps = liveDecode === 0 && decodeSeconds > 0
+      ? Math.round((outputTokens / decodeSeconds) * 100) / 100 : null;
+    this.completedPrefillTps = livePrefill === 0 && readSeconds > 0
+      ? Math.round((readTokens / readSeconds) * 100) / 100 : null;
+
+    if (completePool && capacity > 0) {
+      this.kvCacheTokens = capacity;
+      this.kvCacheTokensAvailable = capacity - used;
+      this.kvCacheUsage = used / capacity;
+      this.kvCacheUsageBasis = "pool";
+    }
+
     const liveDecoding = liveDecode > 0;
-    const rate = !liveDecoding && prev != null && gen >= prev && dtSec > 0
-      ? (gen - prev) / dtSec : liveDecode;
-    this.generationTps = Math.round(rate * 100) / 100;
-    this._basaltPrevGen = liveDecoding ? null : gen;
+    this.generationTps = Math.round(liveDecode * 100) / 100;
     this.totalOutputTokens = gen;
     this.lastTokenCounts.output = gen;
     this.totalPromptTokens = prompt;
@@ -5379,6 +5482,8 @@ export class LlmProbe {
       perStreamPrefillTps: this.perStreamPrefillTps,
       prefillTpsSource: this.prefillTpsSource,
       prefillTps: this.prefillTps,
+      ...(this.completedDecodeTps != null ? { completedDecodeTps: this.completedDecodeTps } : {}),
+      ...(this.completedPrefillTps != null ? { completedPrefillTps: this.completedPrefillTps } : {}),
       decodeActive: this.decodeActive === true,
       generationTpsSource: this.generationTpsSource,
       prefillActive: this.prefillActive === true,

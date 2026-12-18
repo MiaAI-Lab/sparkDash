@@ -115,12 +115,13 @@ test("_applyBasaltMetrics: the first sample seeds the baseline, lifetime totals 
   assert.equal(probe.generationTps ?? 0, 0);
 });
 
-test("_applyBasaltMetrics: idle decode tok/s is the counter delta over the interval, idle reads 0", () => {
+test("_applyBasaltMetrics: missing decode time cannot turn completed tokens into a live rate", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
   probe._applyBasaltMetrics(BASALT_IDLE, 1_700_000_000);
 
   probe._applyBasaltMetrics(advance(BASALT_IDLE, { basalt_generation_tokens_total: 900 }), 2);
-  assert.equal(probe.generationTps, 200); // (900-500)/2
+  assert.equal(probe.generationTps, 0);
+  assert.equal(probe.completedDecodeTps, null);
   assert.equal(probe.totalOutputTokens, 900);
 
   probe._applyBasaltMetrics(advance(BASALT_IDLE, { basalt_generation_tokens_total: 900 }), 2);
@@ -223,7 +224,8 @@ test("probe(): the engine version is read from Basalt's JSON /metrics card", asy
 
 test("Basalt clears prefill on idle and avoids a completion spike after live decode", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
-  probe._applyBasaltMetrics(advance(BASALT_METRICS, {
+  const reading = BASALT_METRICS.replace('state="generating"', 'state="reading"');
+  probe._applyBasaltMetrics(advance(reading, {
     basalt_decode_tokens_per_second: 0,
     basalt_prefill_tokens_per_second: 1200,
   }), 1);
@@ -256,4 +258,137 @@ basalt_model_state{model_name="other",state="unloaded"} 1
 `, 1);
   assert.equal(probe.contextLength, 1048576);
   assert.equal(probe.gpuMemoryUtilization, 1);
+});
+
+test("Basalt 0.8 clears the retained prefill mean even before decode has a rate", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  const stale = advance(BASALT_METRICS, { basalt_prefill_tokens_per_second: 7684.3 });
+  for (const rate of [0, 105.4]) {
+    probe._applyBasaltMetrics(advance(stale, { basalt_decode_tokens_per_second: rate }), 1);
+    assert.equal(probe.prefillActive, false);
+    assert.equal(probe.prefillTps, 0);
+    assert.equal(probe.prefillTpsSource, null);
+    assert.equal(probe.generationTps, rate);
+  }
+  probe._applyBasaltMetrics(stale.replace(/^basalt_model_state.*$/gm, ""), 1);
+  assert.equal(probe.prefillTps, 7684.3);
+});
+
+test("Basalt only includes prefill from the model still reading", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  const stale = advance(BASALT_METRICS, { basalt_prefill_tokens_per_second: 7684.3 });
+  probe._applyBasaltMetrics(stale + `basalt_model_state{model_name="other",state="reading"} 1
+basalt_prefill_tokens_per_second{model_name="other"} 900
+`, 1);
+  assert.equal(probe.prefillTps, 900);
+  assert.equal(probe.prefillActive, true);
+  assert.equal(probe.decodeActive, true);
+});
+
+test("Basalt KV pool uses paired measurements and clears incomplete or invalid data", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  const used = 'basalt_kv_cache_used_tokens{model_name="m"} 1572864\n';
+  const capacity = 'basalt_kv_cache_capacity_tokens{model_name="m"} 6291456\n';
+  probe._applyBasaltMetrics(BASALT_IDLE + used + capacity, 1);
+  assert.equal(probe.kvCacheUsage, 0.25);
+  assert.equal(probe.kvCacheTokens, 6291456);
+  assert.equal(probe.kvCacheTokensAvailable, 4718592);
+  assert.equal(probe.kvCacheUsageBasis, "pool");
+  for (const extra of ["", used, capacity, used + capacity.replace("6291456", "0"),
+    used + capacity.replace('"m"', '"other"')]) {
+    probe._applyBasaltMetrics(BASALT_IDLE + extra, 1);
+    assert.equal(probe.kvCacheUsage, null);
+    assert.equal(probe.kvCacheTokens, null);
+    assert.equal(probe.kvCacheTokensAvailable, null);
+  }
+});
+
+function promptSample(tokens, hits, seconds, body = BASALT_IDLE) {
+  return advance(body, {
+    basalt_prompt_tokens_total: tokens,
+    basalt_prefix_cache_hit_tokens_total: hits,
+  }) + `basalt_prompt_seconds_total{model_name="m"} ${seconds}\n`;
+}
+
+test("Basalt recovers missed prompt work once, excluding cache hits and leaving live rates idle", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  probe._applyBasaltMetrics(promptSample(1000, 400, 10), 1);
+  assert.equal(probe.completedPrefillTps, null);
+  const completed = promptSample(6000, 1400, 10.1);
+  probe._applyBasaltMetrics(completed, 1);
+  const snap = probe._getSnapshot();
+  assert.equal(snap.completedPrefillTps, 40000);
+  assert.equal(snap.prefillTps, 0);
+  assert.equal(snap.prefillActive, false);
+  assert.equal(snap.prefillTpsSource, null);
+  probe._applyBasaltMetrics(completed, 1);
+  assert.equal(probe._getSnapshot().completedPrefillTps, undefined);
+});
+
+test("Basalt never repeats live prefill at completion after several decode polls", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  const reading = advance(BASALT_IDLE.replace('state="idle"', 'state="reading"'), {
+    basalt_prefill_tokens_per_second: 32000,
+  });
+  for (const body of [reading, BASALT_METRICS, BASALT_METRICS]) {
+    probe._applyBasaltMetrics(promptSample(1000, 400, 10, body), 1);
+  }
+  probe._applyBasaltMetrics(promptSample(5000, 400, 10.125), 1);
+  assert.equal(probe.completedPrefillTps, null);
+  probe._applyBasaltMetrics(promptSample(8000, 400, 10.25), 1);
+  assert.equal(probe.completedPrefillTps, 24000);
+});
+
+test("Basalt skips counter resets, missing timings, cached-only and implausible rates", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  for (const body of [
+    promptSample(1000, 400, 10), promptSample(100, 0, 1),
+    promptSample(200, 100, 2), promptSample(300, 100, 2),
+    promptSample(5000, 100, 2.001), BASALT_IDLE, promptSample(6000, 100, 3),
+  ]) {
+    probe._applyBasaltMetrics(body, 1);
+    assert.equal(probe.completedPrefillTps, null);
+  }
+});
+
+function decodeSample(tokens, seconds, body = BASALT_IDLE) {
+  return advance(body, { basalt_generation_tokens_total: tokens }) +
+    `basalt_decode_seconds_total{model_name="m"} ${seconds}\n`;
+}
+
+test("Basalt recovers missed decode once using engine seconds regardless of polling interval", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  probe._applyBasaltMetrics(decodeSample(500, 10), 1);
+  assert.equal(probe.completedDecodeTps, null);
+  probe._applyBasaltMetrics(decodeSample(600, 10.25), 2);
+  const snap = probe._getSnapshot();
+  assert.equal(snap.completedDecodeTps, 400);
+  assert.equal(snap.generationTps, 0);
+  assert.equal(snap.decodeActive, false);
+  probe._applyBasaltMetrics(decodeSample(600, 10.25), 1);
+  assert.equal(probe._getSnapshot().completedDecodeTps, undefined);
+});
+
+test("Basalt skips observed streams even across a pause, resets and timing gaps", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  probe.backendType = "basalt";
+  for (const body of [
+    decodeSample(500, 10, BASALT_METRICS), decodeSample(500, 10),
+    decodeSample(600, 10.25), decodeSample(10, 1), decodeSample(20, 1),
+    BASALT_IDLE, decodeSample(700, 11), "invalid", decodeSample(800, 12),
+  ]) {
+    probe._applyBasaltMetrics(body, 1);
+    assert.equal(probe.completedDecodeTps, null);
+  }
+});
+
+test("Basalt weights missed model rates by decode time and prioritizes live throughput", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  const other = (tokens, seconds) => decodeSample(tokens, seconds).replaceAll('model_name="m"', 'model_name="b"');
+  probe._applyBasaltMetrics(decodeSample(100, 1) + other(200, 2), 1);
+  probe._applyBasaltMetrics(decodeSample(200, 1.25) + other(350, 2.75), 1);
+  assert.equal(probe.completedDecodeTps, 250);
+  probe._applyBasaltMetrics(decodeSample(200, 1.25, BASALT_METRICS) + other(450, 3), 1);
+  assert.equal(probe.generationTps, 591.6);
+  assert.equal(probe.completedDecodeTps, null);
 });
