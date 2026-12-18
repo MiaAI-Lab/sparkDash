@@ -25,6 +25,7 @@
     "fleetDecode": { "title": "显示集群解码磁贴", "help": "Overview 磁贴显示集群总生成 tok/s。" },
     "fleetPower": { "title": "显示集群功耗磁贴", "help": "Overview 磁贴显示集群总功耗。" },
     "memoryInUse": { "title": "显示已用内存磁贴", "help": "Overview 磁贴显示集群已用内存总量。" },
+    "fleetTemp": { "title": "Show Fleet temp tile", "help": "Overview tile with the average GPU temperature of the online units." },
     "tokens24Hours": { "title": "显示最近 24 小时 Token 磁贴", "help": "Overview 磁贴显示最近 24 小时生成的 Token（尚未跟踪 Token 时显示在线节点数）。" },
     "fleetExceptions": { "title": "显示活跃集群异常", "help": "Overview 条带显示离线主机、GPU 降频、磁盘、LLM 和 Tailnet 告警。默认关闭。" },
     "benchDebugTraces": { "title": "保存基准测试调试追踪", "help": "在基准测试历史中存储 prompts、HTTP/completion ID、内容预览和 GPU 样本。默认关闭；会产生更大的历史文件。" },

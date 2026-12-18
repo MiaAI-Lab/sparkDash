@@ -11,11 +11,15 @@ export interface FleetTotals {
   memUsedMb: number;
   /** Unified memory / VRAM capacity (MB) across all units that report it. */
   memTotalMb: number;
+  /** Mean GPU temperature (°C) across online units that report one; null when none does. */
+  gpuTempC: number | null;
 }
 
 /** Aggregate live fleet numbers from one snapshot list (pure). */
 export function computeFleetTotals(sparks: readonly SparkSnapshot[]): FleetTotals {
-  const t: FleetTotals = { total: sparks.length, online: 0, decodeTps: 0, powerW: null, memUsedMb: 0, memTotalMb: 0 };
+  const t: FleetTotals = { total: sparks.length, online: 0, decodeTps: 0, powerW: null, memUsedMb: 0, memTotalMb: 0, gpuTempC: null };
+  let tempSum = 0;
+  let tempCount = 0;
   for (const s of sparks) {
     const total = s.metrics?.gpu?.vram?.total || s.metrics?.unifiedMemory?.total || 0;
     t.memTotalMb += total;
@@ -27,11 +31,17 @@ export function computeFleetTotals(sparks: readonly SparkSnapshot[]): FleetTotal
     if (gpu?.metricAvailability?.powerDraw !== false && typeof draw === "number" && Number.isFinite(draw)) {
       t.powerW = (t.powerW ?? 0) + draw;
     }
+    const temp = gpu?.temperature;
+    if (gpu?.metricAvailability?.temperature !== false && typeof temp === "number" && Number.isFinite(temp)) {
+      tempSum += temp;
+      tempCount += 1;
+    }
     t.memUsedMb += s.metrics?.gpu?.vram?.used ?? s.metrics?.unifiedMemory?.used ?? 0;
     if (Array.isArray(s.metrics?.llm)) {
       for (const llm of s.metrics.llm) if (llm.available && llm.measurementValid !== false) t.decodeTps += llm.generationTps || 0;
     }
   }
+  if (tempCount > 0) t.gpuTempC = tempSum / tempCount;
   return t;
 }
 

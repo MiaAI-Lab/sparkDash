@@ -1713,6 +1713,7 @@ export interface Settings {
   showKpiPower?: boolean;
   showKpiMemory?: boolean;
   showKpiTokens?: boolean;
+  showKpiTemp?: boolean;
   showActivityFeed?: boolean;
   /** Benchmark dialogs offer "Copy image" — a PNG share card of the results. */
   benchShareImage: boolean;
