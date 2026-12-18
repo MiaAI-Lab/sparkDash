@@ -517,7 +517,10 @@ export function LlmPanel({
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
   // other tile stays null-gated, so a build without counters shows only what it measured.
   const isPicoCounters = isPico && llm?.requestsRunning != null;
-  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters;
+  // Basalt's openmetrics carries TTFT/e2e/TPOT histograms, cache-hit and MTP counters
+  // and the request gauges; KV occupancy and preemptions stay null-gated.
+  const isBasalt = llm?.backend === "basalt";
+  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters || isBasalt;
   const kvTone =
     llm?.kvCacheUsage == null
       ? ""

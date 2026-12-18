@@ -682,7 +682,7 @@ export interface LlmMetrics {
   measurementValid?: boolean;
   /** Why the last poll's stats could not be read; null while they can. */
   measurementError?: string | null;
-  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "llama-swap" | null;
+  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "llama-swap" | null;
   /** How the monitor reaches the engine: its own address, or an SSH forward when only SSH gets there. */
   via?: "direct" | "ssh-tunnel";
   modelId: string | null;
@@ -699,6 +699,8 @@ export interface LlmMetrics {
   slotsTotal: number;
   slots?: LlmSlots | null;
   generationTps: number;
+  /** History-only output tokens per second of completed request decode time. */
+  completedDecodeTps?: number;
   /** How generationTps was measured when a backend exposes a fallback. */
   generationTpsSource?: "window" | "slot-mean" | "probe-sample" | "dashboard-stream" | null;
   /**
@@ -716,6 +718,8 @@ export interface LlmMetrics {
   /** TensorFold: live throughput or a held, cache-inclusive completed-request window. */
   prefillTpsSource?: "live" | "completed-effective" | "completed-split" | null;
   prefillTps: number;
+  /** History-only rate for prompt work missed between live samples, excluding cache hits. */
+  completedPrefillTps?: number;
   /** A prompt is being processed right now. With no live rate available (TensorFold reports totals only for finished requests) the UI says "prefilling" instead of 0. */
   prefillActive?: boolean;
   /** A request is generating right now, even when the backend has no live rate. */

@@ -72,7 +72,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "llama-swap"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -207,7 +207,7 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -264,6 +264,10 @@ export class LlmProbe {
     this._ninferPrevPrompt = null;
     this._ninferPrevCached = null;
     this._ninferPrevComputed = null;
+    /** Per-model completion counters and phases already sampled live. */
+    this._basaltWindows = new Map();
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     /**
      * Average decode tok/s of ONE stream (TensorFold): 1 / mean seconds per
      * output token over the last poll window, from the server's own TPOT
@@ -351,7 +355,7 @@ export class LlmProbe {
     this.kvPoolUsage = null;
     /**
      * What `kvCacheUsage` is a share of, for the backends that also report `kvCacheTokens`:
-     * "pool" when it is the used fraction of that pool (vLLM, FreeToken), so ratio × pool is
+     * "pool" when it is the used fraction of that pool (vLLM, FreeToken, Basalt), so ratio × pool is
      * the pool's used tokens; "stream" for TensorFold, whose ratio is one stream's cache over
      * that stream's own context window (#348). null for every other backend.
      */
@@ -546,6 +550,8 @@ export class LlmProbe {
   }
 
   async _probeOnce() {
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     this.measurementValid = true;
     this.measurementError = null;
     this.decodeActive = false;
@@ -579,6 +585,7 @@ export class LlmProbe {
         return this._defaultLlm();
       }
     } catch (err) {
+      this._basaltWindows.clear();
       this._noteFailure(err.message);
       return this._defaultLlm();
     }
@@ -795,6 +802,9 @@ export class LlmProbe {
     this._ninferPrevPrompt = null;
     this._ninferPrevCached = null;
     this._ninferPrevComputed = null;
+    this._basaltWindows = new Map();
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
     this.perStreamTps = null;
     this._tensorfoldTpotCount = null;
     this._tensorfoldTpotSum = null;
@@ -869,6 +879,14 @@ export class LlmProbe {
                 : null;
             return;
           }
+          // Basalt (serve.server) names itself on its /health card, which stays open
+          // while /v1/models and /slots are key-protected: the fingerprint is the
+          // only detection signal when no API key is configured for the port.
+          if (health?.service === "basalt") {
+            this.serverIsOpenAI = true;
+            this.backendType = "basalt";
+            return;
+          }
           otherServer = isPlain(health) &&
             !(mayaShape && !fingerprintRead && health.service === undefined);
         }
@@ -903,6 +921,7 @@ export class LlmProbe {
       this.backendType !== "pico" &&
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
+      this.backendType !== "basalt" &&
       this.backendType !== "llama-swap"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
@@ -965,7 +984,7 @@ export class LlmProbe {
    * @param {unknown} ownedBy
    * @param {boolean} [flareCard] `/v1/models` carried Flare's `flare` object (its
    *   `owned_by` is the generic "local", so the card shape is the signal)
-   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "flare" | "pico" | "vllm">}
+   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "flare" | "pico" | "basalt" | "vllm">}
    */
   async _classifyOpenAIBackend(ownedBy, flareCard = false) {
     // An owned_by that is exactly an engine's own name is classified from the card alone: detection
@@ -1010,6 +1029,8 @@ export class LlmProbe {
       if (/^ignis$/i.test(ownedBy)) return "ignis";
       // infernix reports owned_by: "infernix" and serves its own infernix_* series on /metrics.
       if (/^infernix$/i.test(ownedBy)) return "infernix";
+      // basalt (serve.server) reports owned_by: "basalt" on every model card.
+      if (/^basalt$/i.test(ownedBy)) return "basalt";
       // FreeToken reports owned_by: "FreeToken".
       if (/freetoken/i.test(ownedBy)) return "freetoken";
       // Radiance (native RDNA engine) reports owned_by: "radiance" and serves vLLM-format /metrics.
@@ -1312,6 +1333,7 @@ export class LlmProbe {
       const modelsRes = await this._fetch(`${this.baseUrl}/v1/models`);
       const auth = this._noteAuthStatus(modelsRes.status);
       if (auth === "auth") {
+        this._basaltWindows.clear();
         return this._getSnapshot();
       }
       if (auth === "ok") {
@@ -1333,6 +1355,9 @@ export class LlmProbe {
         this.contextLength =
           model?.max_model_len ?? model?.context_length ?? null;
         owned = model?.owned_by;
+        if (owned === "basalt" || this.backendType === "basalt") {
+          this.slotsTotal = LlmProbe._positiveNumber(model?.basalt?.slots) ?? 0;
+        }
         // ignis: concurrent decode lanes of the loaded model (its request slots).
         decodeLanes = LlmProbe._positiveNumber(model?.decode_lanes);
         flareCard = LlmProbe._modelsLookLikeFlare(validModels);
@@ -1363,6 +1388,8 @@ export class LlmProbe {
         this.backendType = "ignis";
       } else if (/^infernix$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "infernix";
+      } else if (/^basalt$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "basalt";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1402,14 +1429,30 @@ export class LlmProbe {
       return this._getSnapshot();
     }
 
-    // Engine pool sizes: only SGLang and vLLM report them, and they re-read
-    // them every poll below, so a size never outlives the payload it came from.
+    // Re-read engine pool sizes every poll so a size never outlives its payload.
     this._clearEngineMemory();
 
     // ninfer: Prometheus-only engine. /metrics carries cumulative generation tokens,
     // per-pool KV-cache ratios and spec-decode draft/accepted counters per position.
     if (this.backendType === "ninfer") {
       await this._applyNinferMetrics(dtSec);
+      return this._getSnapshot();
+    }
+
+    // basalt: /metrics answers JSON by default; asked for the openmetrics-text
+    // format it serves Prometheus text of its basalt_* series (serve/prometheus.py).
+    if (this.backendType === "basalt") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`, LLM_PROBE_TIMEOUT_MS, {
+          headers: { Accept: "application/openmetrics-text" },
+        });
+        this._noteAuthStatus(res.status);
+        if (res.ok) this._applyBasaltMetrics(await res.text(), dtSec);
+        else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+      } catch {
+        this._markUnmeasured("metrics request failed");
+      }
+      if (this.measurementValid) await this._refreshBasaltVersion();
       return this._getSnapshot();
     }
 
@@ -2101,6 +2144,18 @@ export class LlmProbe {
    * @param {string} reason
    */
   _markUnmeasured(reason, { reseed = true } = {}) {
+    if (this.backendType === "basalt") {
+      this._basaltWindows.clear();
+      this.completedDecodeTps = null;
+      this.completedPrefillTps = null;
+      this.kvCacheUsage = null;
+      this._clearKvPool();
+      this.gpuMemoryUtilization = null;
+      this.ttftSeconds = null;
+      this.lastTtftSum = null;
+      this.lastTtftCount = null;
+      this.prefillTpsSource = null;
+    }
     this._mlxServeLive = null;
     this.measurementValid = false;
     this.measurementError = reason;
@@ -2874,6 +2929,241 @@ export class LlmProbe {
     // connection reads the same way: it shows as a prompt pass until the connection closes.
     if (data.streams == null && Number.isFinite(conns) && conns > 0 && decode === 0) {
       this.prefillActive = true;
+    }
+  }
+
+  /**
+   * Apply Basalt's openmetrics-text /metrics body (basalt_* series, serve/prometheus.py).
+   * Cumulative counters are differenced per poll window; the live gauges name the
+   * phase (0 when idle), so a zero decode rate between two polls is a measured zero.
+   * @param {string} txt
+   * @param {number} dtSec
+   */
+  _applyBasaltMetrics(txt, dtSec) {
+    const gen = this._getPromMetric(txt, "basalt_generation_tokens_total");
+    const prompt = this._getPromMetric(txt, "basalt_prompt_tokens_total");
+    const liveDecode = this._getPromMetric(txt, "basalt_decode_tokens_per_second");
+    // Basalt 0.8 retains the prefill mean throughout generation. Match each
+    // gauge to its own model before adding rates across a shared endpoint.
+    const models = new Map();
+    for (const line of txt.split("\n")) {
+      if (!/^basalt_(?:model_state|(?:prefill|decode)_tokens_per_second|generation_tokens_total|decode_seconds_total|prompt_(?:tokens|seconds)_total|prefix_cache_hit_tokens_total|kv_cache_(?:used|capacity)_tokens)[{ \t]/.test(line)) continue;
+      const model = line.match(/[{,]model_name="((?:\\.|[^"\\])*)"/)?.[1] ?? "";
+      if (!models.has(model)) models.set(model, []);
+      models.get(model).push(line);
+    }
+    let livePrefill = null;
+    let used = 0;
+    let capacity = 0;
+    let completePool = true;
+    const windows = new Map();
+    let outputTokens = 0;
+    let decodeSeconds = 0;
+    let readTokens = 0;
+    let readSeconds = 0;
+    for (const [model, lines] of models) {
+      const body = lines.join("\n");
+      const previous = this._basaltWindows.get(model);
+      const window = {};
+      windows.set(model, window);
+
+      // Basalt sums request decode times. Across several completions this
+      // gives a time-weighted stream rate, never a live aggregate throughput.
+      const written = this._getPromMetric(body, "basalt_generation_tokens_total");
+      const duration = this._getPromMetric(body, "basalt_decode_seconds_total");
+      const decode = this._getPromMetric(body, "basalt_decode_tokens_per_second");
+      if (written != null && written >= 0 && duration != null && duration >= 0 && decode != null && decode >= 0) {
+        const prev = previous?.decode;
+        let seen = decode > 0;
+        if (prev && dtSec > 0) {
+          const delta = written - prev.written;
+          const elapsed = duration - prev.duration;
+          if (delta === 0 && elapsed === 0) seen ||= prev.seen;
+          if (!prev.seen && delta > 0 && elapsed > 0) {
+            outputTokens += delta;
+            decodeSeconds += elapsed;
+          }
+        }
+        window.decode = { written, duration, seen };
+      }
+
+      const rate = this._getPromMetric(body, "basalt_prefill_tokens_per_second");
+      let observed = false;
+      if (rate != null && rate >= 0) {
+        const reading = this._getPromMetricLabeled(body, "basalt_model_state", "state", "reading");
+        const hasState = this._getPromMetric(body, "basalt_model_state") > 0;
+        observed = rate > 0 && (!hasState || reading > 0);
+        livePrefill = (livePrefill ?? 0) + (observed ? rate : 0);
+      }
+
+      // Basalt accounts for a prompt at completion, possibly many decode polls
+      // after reading it. Keep the live observation until those counters move.
+      const tokens = this._getPromMetric(body, "basalt_prompt_tokens_total");
+      const hits = this._getPromMetric(body, "basalt_prefix_cache_hit_tokens_total");
+      const seconds = this._getPromMetric(body, "basalt_prompt_seconds_total");
+      if (tokens != null && hits != null && hits >= 0 && tokens >= hits && seconds != null && seconds >= 0) {
+        const prev = previous?.prompt;
+        if (prev && dtSec > 0) {
+          const elapsed = seconds - prev.seconds;
+          const cached = hits - prev.hits;
+          const read = tokens - prev.tokens - cached;
+          if (!elapsed && tokens === prev.tokens && cached === 0) observed ||= prev.observed;
+          // Match Basalt's BEST_MAX_READ_TOK_S guard against mismatched multi-run timings.
+          if (!prev.observed && cached >= 0 && read > 0 && elapsed > 0 && read / elapsed <= 200_000) {
+            readTokens += read;
+            readSeconds += elapsed;
+          }
+        }
+        window.prompt = { tokens, hits, seconds, observed };
+      }
+
+      // Elastic KV capacity can change between polls. Only combine matched pairs.
+      const held = this._getPromMetric(body, "basalt_kv_cache_used_tokens");
+      const limit = this._getPromMetric(body, "basalt_kv_cache_capacity_tokens");
+      if (held == null || held < 0 || !(limit > 0) || held > limit) completePool = false;
+      else {
+        used += held;
+        capacity += limit;
+      }
+    }
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    if (![gen, prompt, liveDecode, livePrefill].every(v => Number.isFinite(v) && v >= 0)) {
+      this._markUnmeasured("metrics missing Basalt token counters or rates");
+      return;
+    }
+
+    this._basaltWindows = windows;
+    // History only. A finished request must not turn either live gauge on.
+    this.completedDecodeTps = liveDecode === 0 && decodeSeconds > 0
+      ? Math.round((outputTokens / decodeSeconds) * 100) / 100 : null;
+    this.completedPrefillTps = livePrefill === 0 && readSeconds > 0
+      ? Math.round((readTokens / readSeconds) * 100) / 100 : null;
+
+    if (completePool && capacity > 0) {
+      this.kvCacheTokens = capacity;
+      this.kvCacheTokensAvailable = capacity - used;
+      this.kvCacheUsage = used / capacity;
+      this.kvCacheUsageBasis = "pool";
+    }
+
+    const liveDecoding = liveDecode > 0;
+    this.generationTps = Math.round(liveDecode * 100) / 100;
+    this.totalOutputTokens = gen;
+    this.lastTokenCounts.output = gen;
+    this.totalPromptTokens = prompt;
+    this.lastTokenCounts.input = prompt;
+
+    const cached = this._getPromMetric(txt, "basalt_prefix_cache_hit_tokens_total");
+    const queries = this._getPromMetric(txt, "basalt_prefix_cache_query_tokens_total");
+    this.totalCachedTokens = cached != null && cached >= 0 ? Math.min(cached, prompt) : null;
+    this.prefixCacheQueriesTotal = queries;
+    this.prefixCacheHitRate =
+      Number.isFinite(queries) && queries > 0 && Number.isFinite(cached)
+        ? Math.round((cached / queries) * 10000) / 10000
+        : null;
+
+    // Spec decode acceptance: accepted over drafted.
+    const drafted = this._getPromMetric(txt, "basalt_draft_tokens_total");
+    const accepted = this._getPromMetric(txt, "basalt_draft_tokens_accepted_total");
+    this.mtpDraftedTotal = drafted;
+    this.mtpAcceptedTotal = accepted;
+    this.mtpAcceptanceRate =
+      Number.isFinite(drafted) && drafted > 0 && Number.isFinite(accepted)
+        ? Math.round((accepted / drafted) * 10000) / 10000
+        : null;
+
+    // Queue gauges: running requests are the engine's active decode slots.
+    const running = this._getPromMetric(txt, "basalt_requests_running");
+    const waiting = this._getPromMetric(txt, "basalt_requests_waiting");
+    this.requestsRunning = running;
+    this.slotsActive = running;
+    this.requestsWaiting = waiting;
+    this.decodeActive = liveDecoding;
+    this.prefillActive = livePrefill > 0;
+    this.prefillTps = Math.round(livePrefill * 100) / 100;
+    this.prefillTpsSource = this.prefillActive ? "live" : null;
+
+    // Engine state for the panel's Engine tile: basalt_model_state names the
+    // active state (idle/reading/generating/loading/asleep/unloaded); the sleep
+    // pair reads as Sleeping, a working state as Active, none of them unknown.
+    const asleep = this._getPromMetricLabeled(txt, "basalt_model_state", "state", "asleep");
+    const unloaded = this._getPromMetricLabeled(txt, "basalt_model_state", "state", "unloaded");
+    const working = ["idle", "reading", "generating", "loading"].some((state) => {
+      const v = this._getPromMetricLabeled(txt, "basalt_model_state", "state", state);
+      return Number.isFinite(v) && v > 0;
+    });
+    // A parked model can share the endpoint with a loaded one.
+    if (working) this.gpuMemoryUtilization = 1;
+    else if (asleep > 0 || unloaded > 0) this.gpuMemoryUtilization = 0;
+    else this.gpuMemoryUtilization = null;
+
+    // TTFT histogram: live mean over the window, plus the cumulative totals.
+    const ttftSum = this._getPromMetric(txt, "basalt_time_to_first_token_seconds_sum");
+    const ttftCount = this._getPromMetric(txt, "basalt_time_to_first_token_seconds_count");
+    this.ttftSeconds = null;
+    if (dtSec > 0 && Number.isFinite(ttftSum) && this.lastTtftSum != null && this.lastTtftCount != null) {
+      const dSum = ttftSum - this.lastTtftSum;
+      const dCount = Number.isFinite(ttftCount) ? ttftCount - (this.lastTtftCount ?? 0) : null;
+      if (dCount != null && dCount > 0 && dSum >= 0) {
+        this.ttftSeconds = Math.round((dSum / dCount) * 1000) / 1000;
+      }
+    }
+    if (Number.isFinite(ttftSum)) this.ttftSecondsTotal = ttftSum;
+    if (Number.isFinite(ttftCount)) this.ttftCountTotal = ttftCount;
+    this.lastTtftSum = Number.isFinite(ttftSum) ? ttftSum : null;
+    this.lastTtftCount = Number.isFinite(ttftCount) ? ttftCount : null;
+
+    // Inter-token latency p95 from the TPOT histogram.
+    const itlHist = this._parseHistogram(
+      txt,
+      "basalt_time_per_output_token_seconds",
+      "basalt_time_per_output_token_seconds_count"
+    );
+    const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
+    this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
+
+    // TTFT and end-to-end latency p95 from their histograms.
+    const ttftHist = this._parseHistogram(
+      txt,
+      "basalt_time_to_first_token_seconds",
+      "basalt_time_to_first_token_seconds_count"
+    );
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+    const e2eHist = this._parseHistogram(
+      txt,
+      "basalt_request_duration_seconds",
+      "basalt_request_duration_seconds_count"
+    );
+    const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
+    this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 100) / 100;
+
+    // Basalt exports device-wide usage once per GPU, including other processes.
+    const memUsed = this._getPromMetric(txt, "basalt_gpu_memory_used_bytes");
+    if (Number.isFinite(memUsed) && memUsed >= 0) this.deviceMemoryBytes = memUsed;
+
+    // A multi-model endpoint has one context limit per model. Never sum them.
+    const ctx = this._getPromMetricMax(txt, "basalt_max_context_tokens");
+    if (Number.isFinite(ctx) && ctx > 0) this.contextLength = ctx;
+  }
+
+  /**
+   * Basalt serves no open /version card: the engine's release lives on its JSON
+   * /metrics (engine.version). Read it on the same TTL vLLM's /version uses; a
+   * missed read is not a failure — the rates are what the poll is for.
+   */
+  async _refreshBasaltVersion() {
+    if (this._engineVersionAt !== 0 && Date.now() - this._engineVersionAt < ENGINE_VERSION_TTL_MS) return;
+    try {
+      const res = await this._fetch(`${this.baseUrl}/metrics`, LLM_PROBE_TIMEOUT_MS);
+      this._engineVersionAt = Date.now();
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      const version = typeof data?.engine?.version === "string" ? data.engine.version.trim() : "";
+      if (version) this.engineVersion = version;
+    } catch {
+      this._engineVersionAt = Date.now();
     }
   }
 
@@ -5161,14 +5451,14 @@ export class LlmProbe {
       modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold and ignis report a version we read today; other backends stay null.
+       * Only vLLM, TensorFold, ignis and basalt report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
        */
       engineVersion:
         metricsLive &&
-        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis")
+        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis" || this.backendType === "basalt")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],
@@ -5192,6 +5482,8 @@ export class LlmProbe {
       perStreamPrefillTps: this.perStreamPrefillTps,
       prefillTpsSource: this.prefillTpsSource,
       prefillTps: this.prefillTps,
+      ...(this.completedDecodeTps != null ? { completedDecodeTps: this.completedDecodeTps } : {}),
+      ...(this.completedPrefillTps != null ? { completedPrefillTps: this.completedPrefillTps } : {}),
       decodeActive: this.decodeActive === true,
       generationTpsSource: this.generationTpsSource,
       prefillActive: this.prefillActive === true,
