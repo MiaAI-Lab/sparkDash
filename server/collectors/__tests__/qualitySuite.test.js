@@ -918,3 +918,52 @@ test("datasets (WP6): Platinum labels, MMLU-Pro letters to J, MATH-500 canonical
   assert.equal(scoreMath({ expected: "5" }, "The answer is 5").labeled, false);
   assert.equal(normalizeMathAnswer("\\boxed{(1, 2)}"), "(1,2)");
 });
+
+test("math500 and Answer-line normalization strips LaTeX \\(...\\) and \\[...\\] delimiters", () => {
+  for (const [got, want] of [
+    ["\\(2\\sqrt{5}\\)", "2\\sqrt{5}"],
+    ["\\((-\\sqrt{3},\\sqrt{3})\\)", "(-\\sqrt{3}, \\sqrt{3})"],
+    ["\\[ \\frac{9a+11}{20} \\]", "\\frac{9a+11}{20}"],
+    ["\\(x=-2\\)", "-2"],
+    ["\\boxed{\\(42\\)}", "42"],
+    ["\\( \\boxed{42} \\)", "42"],
+    ["\\(6+9i\\)", "6+9i"],
+    ["\\([-2, 7]\\)", "[-2,7]"],
+    ["\\(x=10\\)", "10"],
+    ["$$2\\sqrt{5}$$", "2\\sqrt{5}"],
+    ["$2\\sqrt{5}$", "2\\sqrt{5}"],
+    ["2\\sqrt{5}", "2\\sqrt{5}"],
+  ]) {
+    const res = scoreMath({ expected: want }, `Working…\nAnswer: ${got}`);
+    assert.equal(res.ok, true, `${got} vs ${want} (parsed: ${res.parsed})`);
+  }
+
+  // Exact parsed values for cases that previously left delimiters or returned bare "\\".
+  assert.deepEqual(scoreMath({ expected: "2\\sqrt{5}" }, "Answer: \\(2\\sqrt{5}\\)"), {
+    ok: true,
+    parsed: "2\\sqrt{5}",
+    labeled: true,
+  });
+  assert.deepEqual(scoreMath({ expected: "(-\\sqrt{3}, \\sqrt{3})" }, "Answer: \\((-\\sqrt{3},\\sqrt{3})\\)"), {
+    ok: true,
+    parsed: "(-\\sqrt{3},\\sqrt{3})",
+    labeled: true,
+  });
+  assert.deepEqual(scoreMath({ expected: "6+9i" }, "Answer: \\(6+9i\\)"), {
+    ok: true,
+    parsed: "6+9i",
+    labeled: true,
+  });
+
+  // Wrong answers inside LaTeX delimiters must still fail.
+  assert.equal(scoreMath({ expected: "2\\sqrt{5}" }, "Answer: \\(3\\sqrt{5}\\)").ok, false);
+  assert.equal(scoreMath({ expected: "[-2, 7]" }, "Answer: \\((-2, 7)\\)").ok, false);
+  assert.equal(scoreMath({ expected: "42" }, "Answer: \\[ 43 \\]").ok, false);
+
+  // Direct normalizeMathAnswer and single-number Answer: lines also handle \(...\) / \[...\].
+  assert.equal(normalizeMathAnswer("\\(2\\sqrt{5}\\)"), "2\\sqrt{5}");
+  assert.equal(normalizeMathAnswer("\\[ \\frac{9a+11}{20} \\]"), "\\frac{9a+11}{20}");
+  assert.equal(scoreItem({ category: "gsm8k", expected: 42 }, "Answer: \\(42\\)").ok, true);
+  assert.equal(scoreItem({ category: "gsm8k", expected: 42 }, "Answer: \\[ 42 \\]").ok, true);
+  assert.equal(scoreItem({ category: "gsm8k", expected: 42 }, "Answer: \\(43\\)").ok, false);
+});
