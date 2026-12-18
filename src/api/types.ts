@@ -807,6 +807,11 @@ export interface LlmMetrics {
   /** Cumulative end-to-end latency seconds / count. */
   latencySecondsTotal?: number | null;
   latencyCountTotal?: number | null;
+  /** Finished requests per second over the last poll; null when the engine publishes no request counter. */
+  requestsPerSec?: number | null;
+  /** Requests finished ok / failed (aborted or errored) in the last 24 h this server watched. */
+  requestsOk24h?: number | null;
+  requestsFailed24h?: number | null;
   /** Cumulative inter-token latency seconds / count. */
   tpotSecondsTotal?: number | null;
   tpotCountTotal?: number | null;

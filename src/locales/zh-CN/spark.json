@@ -147,7 +147,10 @@
       "prefixCache": "自启动以来前缀缓存查询的命中比例（命中次数 ÷ 查询次数）。越高表示提示词复用越多、预填充工作越少；没有指标或尚未使用时显示 —。",
       "e2eP95": "引擎请求历史中的端到端延迟第 95 百分位数：从请求到达到请求结束的时间。包含排队、预填充和解码，并非仅统计 Token 生成速度。",
       "itlP95": "引擎请求历史中相邻输出 Token 间隔的第 95 百分位数。突增表示解码停顿或资源争用；越低表示流式输出越平稳。",
-      "mtpAccept": "自启动以来推测解码 / MTP 的接受率（接受的草稿 Token 数 ÷ 草稿 Token 总数）。越高表示推测解码收益越大；未启用或尚未使用时显示 —。"
+      "mtpAccept": "自启动以来推测解码 / MTP 的接受率（接受的草稿 Token 数 ÷ 草稿 Token 总数）。越高表示推测解码收益越大；未启用或尚未使用时显示 —。",
+      "reqPerSec": "Requests the engine finished per second over the last poll (ok and failed together), from its request counter on /metrics. Shown only for engines that publish one.",
+      "ok24h": "Requests that finished normally in the last 24 hours this dashboard watched. The count restarts with the dashboard server.",
+      "fail24h": "Requests that finished aborted or with an error in the last 24 hours this dashboard watched, with their share of all finished requests. Highlighted above 5%."
     },
     "showcase": "演示",
     "openServerView": "服务器视图",
@@ -233,7 +236,10 @@
       "prefixCache": "前缀命中率",
       "e2eP95": "E2E p95",
       "itlP95": "Token 间隔 p95",
-      "mtpAccept": "MTP 接受率"
+      "mtpAccept": "MTP 接受率",
+      "reqPerSec": "Req/s",
+      "ok24h": "24h OK",
+      "fail24h": "24h fail"
     },
     "metricInfo": "{{label}}说明",
     "idleLastServed": "空闲 · 上次服务于 {{age}} 前",
