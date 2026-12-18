@@ -72,7 +72,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "llama-swap"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "llama-swap", "strata"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -838,7 +838,9 @@ export class LlmProbe {
   async _detectServerType() {
     // Strata deliberately provides llama.cpp-shaped /slots, but those slots
     // omit its live decode counters. Check the explicit fingerprint first.
-    if (this.backendType == null || this.backendType === "llama.cpp" || this.backendType === "strata") {
+    // Include "vllm" so a transient /health failure cannot strand a Strata or
+    // Maya server behind a stale vLLM label.
+    if (this.backendType == null || this.backendType === "llama.cpp" || this.backendType === "strata" || this.backendType === "vllm") {
       let otherServer = false;
       try {
         const healthRes = await this._fetch(`${this.baseUrl}/health`);
