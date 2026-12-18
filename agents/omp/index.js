@@ -132,6 +132,18 @@ export function createOmpObserver({ now = Date.now, publish, publisherId = rando
       revoke();
     }
   }
+  function verifyDispatchedDestination(meta) {
+    if (!row.requestOpen) return;
+    const selected = model(meta.selection);
+    const dispatched = { provider: id(meta.provider), model: id(meta.model), api: id(meta.api) };
+    if (blocked || !same(candidate, selected) || dispatched.provider !== candidate?.provider || dispatched.model !== candidate?.model || !dispatched.api || dispatched.api !== candidate?.api) {
+      blocked = true; revoke(); phase = 'unknown';
+    } else {
+      row.requestDestination = publicModel(candidate);
+      row.destinationEvidence = 'provider-matched'; phase = 'receiving';
+    }
+    current = selected; row.selection = publicModel(current); notify();
+  }
   function observe(kind, meta = {}) {
     try {
       if (kind === 'session_start' || kind === 'session_switch' || kind === 'session_branch') {
@@ -171,16 +183,8 @@ export function createOmpObserver({ now = Date.now, publish, publisherId = rando
         notify(); return;
       }
       if (kind === 'provider_stream_event') {
-        if (!row.requestOpen) return;
-        const selected = model(meta.selection);
-        const dispatched = { provider: id(meta.provider), model: id(meta.model), api: id(meta.api) };
-        if (blocked || !same(candidate, selected) || dispatched.provider !== candidate?.provider || dispatched.model !== candidate?.model || !dispatched.api || dispatched.api !== candidate?.api) {
-          blocked = true; revoke(); phase = 'unknown';
-        } else {
-          row.requestDestination = publicModel(candidate);
-          row.destinationEvidence = 'provider-matched'; phase = 'receiving';
-        }
-        current = selected; row.selection = publicModel(current); notify(); return;
+        verifyDispatchedDestination(meta);
+        return;
       }
       if (kind === 'after_provider_response') {
         if (typeof meta.status === 'number' && meta.status >= 400) {
@@ -201,7 +205,13 @@ export function createOmpObserver({ now = Date.now, publish, publisherId = rando
       }
       if (kind === 'message_start') {
         if (meta.messageRole && meta.messageRole !== 'assistant') return;
-        if (providerHooked || blocked) return;
+        if (providerHooked) {
+          if (meta.messageRole === 'assistant' && row.destinationEvidence !== 'provider-matched') {
+            verifyDispatchedDestination(meta);
+          }
+          return;
+        }
+        if (blocked) return;
         requestSource ??= 'agent';
         current = model(meta.selection) ?? current;
         row.selection = publicModel(current);
@@ -386,7 +396,7 @@ export function registerOmpObserver(omp, opts = {}) {
   omp.on('before_provider_request', (_event, ctx) => { record('before_provider_request', ctx, () => ({ selection: modelMetadata(ctx) })); });
   omp.on('provider_stream_event', (event, ctx) => { record('provider_stream_event', ctx, () => ({ selection: modelMetadata(ctx), provider: event?.provider, model: event?.model, api: event?.api })); });
   omp.on('after_provider_response', (event, ctx) => { record('after_provider_response', ctx, () => ({ status: event?.status })); });
-  omp.on('message_start', (event, ctx) => { record('message_start', ctx, () => ({ messageRole: event?.message?.role, selection: modelMetadata(ctx) })); });
+  omp.on('message_start', (event, ctx) => { record('message_start', ctx, () => ({ messageRole: event?.message?.role, provider: event?.message?.provider, model: event?.message?.model, api: event?.message?.api, selection: modelMetadata(ctx) })); });
   omp.on('message_update', (event, ctx) => { record('message_update', ctx, () => ({ tag: event?.assistantMessageEvent?.type })); });
   omp.on('message_end', (event, ctx) => { record('message_end', ctx, () => ({ messageRole: event?.message?.role })); });
   omp.on('tool_execution_start', (event, ctx) => { record('tool_execution_start', ctx, () => ({ toolCallId: event?.toolCallId })); });

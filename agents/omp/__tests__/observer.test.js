@@ -220,6 +220,76 @@ test('hybrid turn_start followed by before_provider_request transitions cleanly 
   await f.controller.stop();
 });
 
+test('omp 19.7.1 sequence without provider_stream_event verifies destination on message_start when matched', async () => {
+  const f = fixture();
+  f.emit('session_start');
+  f.emit('before_agent_start');
+  f.emit('agent_start');
+  f.emit('turn_start');
+  f.emit('before_provider_request', {});
+  assert.equal(f.controller.snapshot().phase, 'requesting');
+  assert.equal(f.controller.snapshot().destinationEvidence, 'none');
+
+  f.emit('after_provider_response', { status: 200 });
+  f.emit('message_start', {
+    message: {
+      role: 'assistant',
+      provider: SPARK.provider,
+      model: SPARK.id,
+      api: SPARK.api,
+      content: [{ type: 'text', text: 'FORBIDDEN-CONTENT' }],
+    },
+  });
+  assert.equal(f.controller.snapshot().destinationEvidence, 'provider-matched');
+  assert.equal(f.controller.snapshot().requestDestination.baseUrl, SPARK.baseUrl);
+  assert.equal(f.controller.snapshot().phase, 'receiving');
+  assert.equal(JSON.stringify(f.controller.snapshot()).includes('FORBIDDEN-CONTENT'), false);
+
+  f.tick(20);
+  f.emit('message_update', { assistantMessageEvent: { type: 'text_delta' } });
+  assert.equal(f.controller.snapshot().lastDeltaAt, 1_800_000_000_020);
+
+  f.emit('message_end', { message: { role: 'assistant' } });
+  assert.equal(f.controller.snapshot().requestOpen, false);
+  assert.equal(f.controller.snapshot().lastDeltaAt, null);
+
+  f.emit('agent_end', { willContinue: false });
+  assert.equal(f.controller.snapshot().phase, 'idle');
+  assert.equal(f.controller.snapshot().destinationEvidence, 'provider-matched');
+  await f.controller.stop();
+});
+
+test('omp 19.7.1 sequence blocks and revokes destination on message_start when dispatched tuple mismatches', async () => {
+  const f = fixture();
+  f.emit('session_start');
+  f.emit('before_agent_start');
+  f.emit('agent_start');
+  f.emit('turn_start');
+  f.emit('before_provider_request', {});
+  f.emit('after_provider_response', { status: 200 });
+  f.emit('message_start', {
+    message: {
+      role: 'assistant',
+      provider: CLOUD.provider,
+      model: CLOUD.id,
+      api: CLOUD.api,
+    },
+  });
+  assert.equal(f.controller.snapshot().destinationEvidence, 'none');
+  assert.equal(f.controller.snapshot().requestDestination, null);
+  assert.equal(f.controller.snapshot().phase, 'unknown');
+
+  f.tick(20);
+  f.emit('message_update', { assistantMessageEvent: { type: 'text_delta' } });
+  assert.equal(f.controller.snapshot().lastDeltaAt, null);
+
+  f.emit('message_end', { message: { role: 'assistant' } });
+  f.emit('agent_end', { willContinue: false });
+  assert.equal(f.controller.snapshot().phase, 'idle');
+  assert.equal(f.controller.snapshot().destinationEvidence, 'none');
+  await f.controller.stop();
+});
+
 test('a model switch revokes the destination, and a heartbeat never renews recency', async () => {
   const f = fixture(); f.beginProvider();
   f.emit('message_update', { assistantMessageEvent: { type: 'text_delta' } });
