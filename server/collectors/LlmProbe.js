@@ -3045,6 +3045,17 @@ export class LlmProbe {
   _applyRexl3Metrics(txt, dtSec) {
     if (typeof txt !== "string" || !txt.includes("rexl3_")) return;
 
+    // Engine identity and state. The version rides on rexl3_build_info's labels
+    // (the ignis_build_info shape); the one-hot rexl3_engine_state marks the
+    // current state, and only "ok" — resident and serving — reads as Active on
+    // the Engine tile. loading/draining/degraded/failed clear a previous Active
+    // rather than keep it; a build without the series leaves the tile unreported.
+    const version = /^rexl3_build_info\{[^}]*\bversion="([^"]+)"[^}]*\}/m.exec(txt);
+    if (version) this.engineVersion = version[1].trim() || this.engineVersion;
+    const engineState = this._getPromMetricLabeled(txt, "rexl3_engine_state", "state", "ok");
+    if (engineState === 1) this.gpuMemoryUtilization = 1;
+    else if (engineState === 0) this.gpuMemoryUtilization = null;
+
     // Occupancy this poll: active sequences fill slots, the queue waits, and the
     // engine's own prefilling gauge splits a busy engine between prefill and decode.
     const active = this._getPromMetric(txt, "rexl3_active_sequences");
@@ -5307,14 +5318,14 @@ export class LlmProbe {
       modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold and ignis report a version we read today; other backends stay null.
+       * Only vLLM, TensorFold, ignis and rexl3 report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
        */
       engineVersion:
         metricsLive &&
-        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis")
+        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis" || this.backendType === "rexl3")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],

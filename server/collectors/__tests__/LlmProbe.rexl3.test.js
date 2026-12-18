@@ -14,7 +14,12 @@ import { LlmProbe } from "../LlmProbe.js";
 // The TTFT and ITL ladders are the engine's full exponential bucket set; every
 // _count matches its +Inf bucket, as the Prometheus invariant requires.
 const REXL3_METRICS = `rexl3_ready 1
-rexl3_engine_state 2
+rexl3_build_info{version="0.1.4",commit="5dc1d10c4cee1364e7a5d69066777a7d1f6afd0e",nvcc="13.0.88",cuda_arch="sm_121"} 1
+rexl3_engine_state{state="loading"} 0
+rexl3_engine_state{state="ok"} 1
+rexl3_engine_state{state="draining"} 0
+rexl3_engine_state{state="degraded"} 0
+rexl3_engine_state{state="failed"} 0
 rexl3_slots_total 16
 rexl3_active_sequences 3
 rexl3_prefilling_sequences 1
@@ -203,6 +208,44 @@ test("_applyRexl3Metrics: slots, KV pool, prefix cache, MTP acceptance and laten
   assert.ok(probe.itlP95Seconds > 0.032 && probe.itlP95Seconds <= 0.064, `itl p95 ${probe.itlP95Seconds}`);
   // 95% of 424 settled requests falls in the (4.096, 8.192] s e2e bucket.
   assert.ok(probe.e2eP95Seconds > 4.096 && probe.e2eP95Seconds <= 8.192, `e2e p95 ${probe.e2eP95Seconds}`);
+});
+
+test("_applyRexl3Metrics: build info gives the version, and the ok state reads as Active", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  probe._applyRexl3Metrics(REXL3_METRICS, 1_700_000_000);
+  assert.equal(probe.engineVersion, "0.1.4");
+  assert.equal(probe.gpuMemoryUtilization, 1); // rexl3_engine_state{state="ok"} → Active
+});
+
+test("_applyRexl3Metrics: a non-ok engine state clears Active instead of keeping it", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  probe._applyRexl3Metrics(REXL3_METRICS, 1_700_000_000);
+  assert.equal(probe.gpuMemoryUtilization, 1);
+  const loading = REXL3_METRICS
+    .replace('rexl3_engine_state{state="ok"} 1', 'rexl3_engine_state{state="ok"} 0')
+    .replace('rexl3_engine_state{state="loading"} 0', 'rexl3_engine_state{state="loading"} 1');
+  probe._applyRexl3Metrics(loading, 2);
+  assert.equal(probe.gpuMemoryUtilization, null);
+});
+
+test("_getSnapshot: rexl3 is on the version allowlist, so the read version reaches the card", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  probe.backendType = "rexl3";
+  probe.serverIsOpenAI = true;
+  probe._applyRexl3Metrics(REXL3_METRICS, 1_700_000_000);
+  const snap = probe._getSnapshot();
+  assert.equal(snap.engineVersion, "0.1.4");
+  assert.equal(snap.gpuMemoryUtilization, 1);
+});
+
+test("_applyRexl3Metrics: a build without build_info or state series leaves both unreported", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  const trimmed = REXL3_METRICS.split("\n")
+    .filter((l) => !l.startsWith("rexl3_build_info") && !l.startsWith("rexl3_engine_state"))
+    .join("\n");
+  probe._applyRexl3Metrics(trimmed, 1_700_000_000);
+  assert.equal(probe.engineVersion, null);
+  assert.equal(probe.gpuMemoryUtilization, null);
 });
 
 test("_applyRexl3Metrics: a fully prefilling batch reads as prefilling, not decoding", () => {
