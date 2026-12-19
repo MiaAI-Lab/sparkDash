@@ -1161,7 +1161,7 @@ export function normalizeAnswerRemainder(rest, { paren: dropParen = true } = {})
     if (next === r) break;
     r = next;
   }
-  r = r.replace(/\$+/g, " ").replace(/[\u2212\u2013]/g, "-");
+  r = r.replace(/\$+/g, " ").replace(/\\([()\[\]])/g, " ").replace(/[\u2212\u2013]/g, "-");
   r = r.replace(/^[\s*_`]*(?:the\s+)?(?:final\s+)?(?:number|answer|result|total|value)\s+(?:is|=)\s*/i, "");
   const paren = dropParen ? r.match(/\s*\(([^()]*)\)[\s*_`.]*$/) : null;
   if (
@@ -1407,7 +1407,7 @@ export function normalizeMathAnswer(s) {
     if (depth !== 0) break;
     r = r.slice(0, m.index) + r.slice(open, j - 1) + r.slice(j);
   }
-  r = r.replace(/\$/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "").replace(/\\[,;!: ]/g, "");
+  r = r.replace(/\$/g, "").replace(/\\([()\[\]])/g, "").replace(/\\[dt]frac/g, "\\frac").replace(/\\left|\\right/g, "").replace(/\\[,;!: ]/g, "");
   r = r.replace(/\^\{?\\circ\}?/g, "").replace(/\\%|%/g, "").replace(/\\(?:cdot|times)/g, "*");
   for (let i = 0; i < 3; i++) r = r.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (m, a, b) => (/^[\w.\\]+$/.test(a) && /^[\w.\\]+$/.test(b) ? `${a}/${b}` : m));
   r = r.replace(/\\frac(\d)(\d)/g, "$1/$2");
