@@ -387,3 +387,36 @@ test("a probe mislabeled as vllm self-heals back to strata on redetect (#527)", 
   assert.equal(snap.backend, "strata");
   assert.equal(snap.available, true);
 });
+
+test("Maya serve uses live.active for slotsActive and requestsRunning when live.slots is omitted (#511)", async () => {
+  const { probe, state } = setupMaya();
+  state.v1Status = () => response({ service: "maya", concurrency: { serving: 4, requested: 4 } });
+  const baseFetch = probe._fetch;
+  const mayaMetrics = (live) => ({
+    engine: { model: "maya-model", max_context: 262144 },
+    live,
+    totals: { prompt_tokens: 1000, output_tokens: 200, reused: 0 },
+  });
+  let metricBody = mayaMetrics({ state: "generating", queued: 1, active: 3, writing: 3, tok_s: 80.0 });
+  probe._fetch = async (url) => (new URL(url).pathname === "/metrics" ? response(metricBody) : baseFetch(url));
+
+  let snap = await probe.probe();
+  assert.equal(snap.slotsTotal, 4);
+  assert.equal(snap.slotsActive, 3);
+  assert.equal(snap.requestsRunning, 3);
+  assert.equal(snap.requestsWaiting, 1);
+
+  // Idle stays 0 even if a stale live.active were present
+  metricBody = mayaMetrics({ state: "idle", queued: 0, active: 3, tok_s: 0 });
+  snap = await probe.probe();
+  assert.equal(snap.slotsActive, 0);
+  assert.equal(snap.requestsRunning, 0);
+
+  // Missing or invalid live.active falls back to 1 during reading/generating
+  for (const bad of [0, -2, 1.5, "3", null, undefined]) {
+    metricBody = mayaMetrics({ state: "reading", queued: 0, active: bad, tok_s: 0 });
+    snap = await probe.probe();
+    assert.equal(snap.slotsActive, 1);
+    assert.equal(snap.requestsRunning, 1);
+  }
+});
