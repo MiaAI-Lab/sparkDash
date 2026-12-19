@@ -201,7 +201,44 @@ export function buildStatusProgram({ platform } = {}) {
   return encodeToolEvalProgram(`
 ${PATH_LINE}
 BIN=$(command -v tool-eval-bench); echo "BIN=\${BIN:-}"
-if [ -n "$BIN" ]; then echo "VERSION=$(timeout 20 "$BIN" --version 2>&1 | head -n 1)"; fi
+if [ -n "$BIN" ]; then
+  echo "VERSION=$(timeout 20 "$BIN" --version 2>&1 | head -n 1)"
+  TOOL_PY=""
+  REAL_BIN=$(realpath "$BIN" 2>/dev/null || readlink -f "$BIN" 2>/dev/null || printf '%s' "$BIN")
+  BIN_DIR=$(dirname "$REAL_BIN")
+  for cand in "$BIN_DIR/python3" "$BIN_DIR/python" "$BIN_DIR/python.exe"; do
+    if [ -x "$cand" ]; then TOOL_PY="$cand"; break; fi
+  done
+  if [ -z "$TOOL_PY" ]; then
+    SHEBANG=$(head -n 1 "$BIN" 2>/dev/null || true)
+    case "$SHEBANG" in '#!'*)
+      CAND=\${SHEBANG#\\#!}
+      CAND=\${CAND# }
+      CAND=\${CAND%% *}
+      case "$CAND" in */python*|*python*.exe) [ -x "$CAND" ] && TOOL_PY="$CAND" ;; esac
+    ;; esac
+  fi
+  if [ -n "$TOOL_PY" ]; then
+    "$TOOL_PY" - <<'PY' 2>/dev/null || true
+import importlib.metadata, json, subprocess, urllib.parse
+try:
+    d = importlib.metadata.distribution("tool-eval-bench")
+    raw = d.read_text("direct_url.json")
+    if raw:
+        info = json.loads(raw)
+        cid = (info.get("vcs_info") or {}).get("commit_id")
+        if cid:
+            print("COMMIT=" + str(cid))
+        elif isinstance(info.get("url"), str) and info["url"].startswith("file://"):
+            p = urllib.parse.unquote(urllib.parse.urlparse(info["url"]).path)
+            out = subprocess.check_output(["git", "-C", p, "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+            if out:
+                print("COMMIT=" + out)
+except Exception:
+    pass
+PY
+  fi
+fi
 echo "UV=$(command -v uv || true)"
 echo "PYTHON=$(command -v python3 || true)"
 if command -v python3 >/dev/null 2>&1; then echo "PYTHON_VERSION=$(python3 --version 2>&1)"; fi
