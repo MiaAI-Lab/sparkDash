@@ -4773,23 +4773,16 @@ export class LlmProbe {
           this.generationTps = Math.max(0, Math.round(totalGen * 100) / 100);
           this._setPrefillTps(totalPrefill, totalGen > 0);
           if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
-          // Builds that report no per-slot counters get these from /metrics below instead.
-          if (sawCounters) {
-            this.perStreamTps = streamRateN > 0 ? Math.round((streamRateSum / streamRateN) * 100) / 100 : null;
-            this.decodeActive = decodingSlots > 0 || this.generationTps > 0;
-            this.prefillActive = prefillingSlots > 0;
-            this.generationTpsSource = this.decodeActive ? "slots" : null;
-            this.requestsRunning = busySlots;
-          }
-
           // /slots says which slots are busy but never how many requests the
           // engine has queued. Running follows the busy slots (each busy slot
           // is one in-flight request) and the queue stays unknown rather than
           // freezing at a stale value from an earlier /metrics poll. The
           // /metrics path below overwrites these when slots carry no counters.
-          this.requestsRunning = this.slotsActive;
-          this.decodeActive = this.slotsActive > 0;
-          this.prefillActive = totalPrefill > 0;
+          this.requestsRunning = sawCounters ? busySlots : this.slotsActive;
+          this.perStreamTps = streamRateN > 0 ? Math.round((streamRateSum / streamRateN) * 100) / 100 : null;
+          this.decodeActive = sawCounters ? (decodingSlots > 0 || this.generationTps > 0) : this.slotsActive > 0;
+          this.prefillActive = prefillingSlots > 0 || totalPrefill > 0;
+          this.generationTpsSource = sawCounters && this.decodeActive ? "slots" : null;
           this.requestsWaiting = null;
 
           // halogen-flash-server (and some llama.cpp builds) return only

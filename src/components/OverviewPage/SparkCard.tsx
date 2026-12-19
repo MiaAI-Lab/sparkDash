@@ -8,6 +8,7 @@ import { resolveSparkRole } from "../../api/sparkRole";
 import { usableHead } from "../../shared/sparkHead";
 import { wakeSpark } from "../../api/client";
 import { backendLabel } from "../../shared/llmBackends";
+import { measuredGenerationTps } from "../../shared/llmRate";
 import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { shortProcessName } from "../../shared/processName";
 import { shortGpuName } from "../../shared/gpuName";
@@ -145,13 +146,15 @@ function SparkCardImpl({
   const llmList = Array.isArray(spark.metrics.llm) ? spark.metrics.llm : [];
   // Several independent LLM ports can be live on one host: show the busiest available one, else the first.
   let llmIdx = llmList.findIndex((l) => l.available);
-  if (llmList.some((l) => l.available && l.generationTps > 0)) {
-    let best = -1;
-    llmList.forEach((l, i) => {
-      if (l.available && l.generationTps > 0 && (best < 0 || l.generationTps > llmList[best].generationTps)) best = i;
-    });
-    llmIdx = best;
-  }
+  let bestTps = 0;
+  llmList.forEach((l, i) => {
+    if (!l.available) return;
+    const tps = measuredGenerationTps(l) ?? 0;
+    if (tps > bestTps) {
+      bestTps = tps;
+      llmIdx = i;
+    }
+  });
   const llm = llmIdx >= 0 ? llmList[llmIdx] : null;
   const [wakeMsg, setWakeMsg] = useState<WakeMessage>(null);
   const [waking, setWaking] = useState(false);

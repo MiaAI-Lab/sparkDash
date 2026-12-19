@@ -42,7 +42,8 @@ export const SUITE_VERSION = 2;
  *      reads every person's total from 'Answer: Ana=<n>, …'; reasoning answers are any two numbers;
  *      a restated instruction ('Answer: <final number>') is not read as an answer line
  *   5: reasoning's two-number answer line takes a unit on either number, as single numbers already
- *      did ("Answer: 109 dollars, 31 dollars" is 109, 31; a hedge such as "36 or 37, 24" still fails)
+ *      did ("Answer: 109 dollars, 31 dollars" is 109, 31; a hedge such as "36 or 37, 24" still fails);
+ *      LaTeX \(...\) and \[...\] delimiters are stripped alongside $ in MATH-500 and Answer-line parsing
  */
 export const SCORING_VERSION = 5;
 /** Fixed `seed` field sent with every request (servers that honour it stay reproducible). */
