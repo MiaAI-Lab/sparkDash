@@ -680,3 +680,21 @@ test("MacAgentCollector ignores Moderate GPU pressure and flags Heavy or pmset s
   assert.equal(pmsetSlow.throttle.active, true);
   assert.equal(pmsetSlow.throttle.reason, "thermal");
 });
+
+test("MacAgentCollector forwards temperatureSource and CPU temperatureLabel from the agent (#383)", async () => {
+  const data = {
+    schema: "sparkdash.mac-agent/1",
+    cpu: { usagePercent: 12, temperature: 41.5, temperatureSource: "smc" },
+    gpu: { powermetrics: "ok", activePercent: 20, powerW: 15, cpuW: 4, combinedPowerW: 19, temperature: 39.2, temperatureSource: "smc" },
+    memory: { total: 65536, used: 30000, available: 35536, percentage: 46 },
+  };
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => data }),
+  });
+  const [cpu, gpu] = await Promise.all([collector.collectCpu(), collector.collectGpu()]);
+  assert.equal(cpu.temperature, 41.5);
+  assert.equal(cpu.temperatureLabel, "CPU");
+  assert.equal(cpu.temperatureSource, "smc");
+  assert.equal(gpu.temperature, 39.2);
+  assert.equal(gpu.temperatureSource, "smc");
+});

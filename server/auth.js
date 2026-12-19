@@ -159,7 +159,7 @@ export function createAuthMiddleware() {
     const remote = requireRemoteAuth(process.env.BIND_HOST || "127.0.0.1");
     if (!mutating && !remote && !configuredToken()) return next();
     if (!mutating && !remote) return next();
-    if (!mutating && remote && !configuredToken()) {
+    if (remote && !configuredToken()) {
       if (allowOpenRemote()) return next();
       return res.status(403).json({ error: "Remote access requires SPARKDASH_TOKEN" });
     }
@@ -197,5 +197,6 @@ export function authorizeUpgrade(req) {
   }
   const remote = requireRemoteAuth(process.env.BIND_HOST || "127.0.0.1");
   if (!remote && !configuredToken()) return true;
+  if (remote && !configuredToken()) return allowOpenRemote();
   return authenticate(req).ok;
 }
