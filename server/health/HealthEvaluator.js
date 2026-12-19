@@ -28,8 +28,8 @@ export const LOW_POWER_PROGRESS_MS = 60 * 1000;
 export const KERNEL_FINDING_TTL_MS = 60 * 60 * 1000;
 
 const DEFAULT_TEMP_THRESHOLDS = Object.freeze({ warnC: 85, criticalC: 90 });
-const MEM_AVAIL_WARN_MB = 3072;
-const MEM_AVAIL_CRITICAL_MB = 1536;
+export const MEM_AVAIL_WARN_MB = 3072;
+export const MEM_AVAIL_CRITICAL_MB = 1536;
 const LOW_POWER_UTIL = 90;
 /**
  * The draw below which "busy" is not credible. Anchored to idle draw rather
@@ -133,9 +133,10 @@ function nvidiaView(gpu) {
 
 export class HealthEvaluator {
   /**
-   * @param {{ now?: () => number, thresholds?: () => { warnC: number, criticalC: number } }} [opts]
+   * @param {{ now?: () => number, thresholds?: () => { warnC: number, criticalC: number, memWarnMb?: number } }} [opts]
    *   `thresholds` is read on every evaluation, so a settings change applies
-   *   on the next sample without rebuilding the evaluator.
+   *   on the next sample without rebuilding the evaluator. `memWarnMb` is the
+   *   available-memory warning floor in MB; omitting it keeps the 3 GB default.
    */
   constructor({ now = Date.now, thresholds = () => DEFAULT_TEMP_THRESHOLDS } = {}) {
     this._now = now;
@@ -273,7 +274,9 @@ export class HealthEvaluator {
     const avail = num(mem?.available);
     const total = num(mem?.total);
     if (avail == null || total == null || total <= 0) return;
-    if (avail >= MEM_AVAIL_WARN_MB) return;
+    let warnMb = num(this._thresholds()?.memWarnMb);
+    if (warnMb == null || warnMb <= MEM_AVAIL_CRITICAL_MB) warnMb = MEM_AVAIL_WARN_MB;
+    if (avail >= warnMb) return;
     const critical = avail < MEM_AVAIL_CRITICAL_MB;
     out.push({
       id: "memory",

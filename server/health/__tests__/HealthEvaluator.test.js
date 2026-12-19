@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HealthEvaluator, LOW_POWER_STREAK, LOW_POWER_PROGRESS_MS, KERNEL_FINDING_TTL_MS } from "../HealthEvaluator.js";
+import { HealthEvaluator, LOW_POWER_STREAK, LOW_POWER_PROGRESS_MS, KERNEL_FINDING_TTL_MS, MEM_AVAIL_WARN_MB, MEM_AVAIL_CRITICAL_MB } from "../HealthEvaluator.js";
 
 const ids = (f) => f.map((x) => x.id);
 
@@ -88,6 +88,21 @@ test("memory: warn below 3 GB available, critical below 1.5 GB", () => {
   assert.deepEqual(h.evaluate(mk(3500)), []);
   assert.equal(h.evaluate(mk(1000))[0].severity, "critical");
   assert.deepEqual(h.evaluate({ unifiedMemory: { total: 0, available: 0 } }), []);
+});
+
+test("memory: the warning follows a configured threshold while critical stays at 1.5 GB", () => {
+  const thresholds = { warnC: 85, criticalC: 90, memWarnMb: Math.round(2.5 * 1024) };
+  const h = new HealthEvaluator({ thresholds: () => thresholds });
+  const mk = (available) => ({ unifiedMemory: { total: 124000, available, percentage: 97 } });
+  // Below the default 3 GB warning, above the configured 2.5 GB: silent.
+  assert.deepEqual(h.evaluate(mk(MEM_AVAIL_WARN_MB - 100)), []);
+  assert.equal(h.evaluate(mk(Math.round(2.4 * 1024)))[0].severity, "warn");
+  assert.equal(h.evaluate(mk(MEM_AVAIL_CRITICAL_MB - 1))[0].severity, "critical");
+  thresholds.memWarnMb = Math.round(4 * 1024);
+  assert.equal(h.evaluate(mk(3500))[0].severity, "warn");
+  // An unusable value falls back to the default instead of disabling the rule.
+  thresholds.memWarnMb = MEM_AVAIL_CRITICAL_MB;
+  assert.equal(h.evaluate(mk(MEM_AVAIL_WARN_MB - 100))[0].severity, "warn");
 });
 
 test("macOS memory findings follow native pressure rather than calculated headroom", () => {
