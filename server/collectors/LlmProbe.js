@@ -1404,6 +1404,8 @@ export class LlmProbe {
         this.backendType = "infernix";
       } else if (/^basalt$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "basalt";
+      } else if (/^strata$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "strata";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1475,8 +1477,13 @@ export class LlmProbe {
     if (this.backendType === "rexl3") {
       try {
         const res = await this._fetch(`${this.baseUrl}/metrics`);
-        if (res.ok) this._applyRexl3Metrics(await res.text(), dtSec);
-        else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+        if (res.ok) {
+          if (!this._applyRexl3Metrics(await res.text(), dtSec)) {
+            this._markUnmeasured("metrics had no rexl3 series");
+          }
+        } else {
+          this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+        }
       } catch {
         this._markUnmeasured("metrics request failed");
       }
@@ -3340,7 +3347,7 @@ export class LlmProbe {
    * @param {number} dtSec seconds since the previous poll
    */
   _applyRexl3Metrics(txt, dtSec) {
-    if (typeof txt !== "string" || !txt.includes("rexl3_")) return;
+    if (typeof txt !== "string" || !txt.includes("rexl3_")) return false;
 
     // Engine identity and state. The version rides on rexl3_build_info's labels
     // (the ignis_build_info shape); the one-hot rexl3_engine_state marks the
@@ -3404,31 +3411,34 @@ export class LlmProbe {
     // the headline rate (the v2.32.0 TensorFold lesson).
     if (dtSec > 0) {
       const perSecond = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
-      const dComputed =
-        Number.isFinite(computed) && this._rexl3PrevComputed != null && computed >= this._rexl3PrevComputed
-          ? computed - this._rexl3PrevComputed
-          : null;
-      const dCached =
-        Number.isFinite(cached) && this._rexl3PrevCached != null && cached >= this._rexl3PrevCached
-          ? cached - this._rexl3PrevCached
-          : null;
-      if (dComputed != null) {
-        this.prefillTps = perSecond(dComputed);
-        this.uncachedPrefillTps = this.prefillTps;
+      if (Number.isFinite(computed) && this._rexl3PrevComputed != null) {
+        if (computed >= this._rexl3PrevComputed) {
+          this.prefillTps = perSecond(computed - this._rexl3PrevComputed);
+          this.uncachedPrefillTps = this.prefillTps;
+        } else {
+          this.prefillTps = 0;
+          this.uncachedPrefillTps = 0;
+        }
       }
-      if (dCached != null) this.cachedPrefillTps = perSecond(dCached);
+      if (Number.isFinite(cached) && this._rexl3PrevCached != null) {
+        this.cachedPrefillTps = cached >= this._rexl3PrevCached ? perSecond(cached - this._rexl3PrevCached) : 0;
+      }
+    } else {
+      this.prefillTps = 0;
+      this.uncachedPrefillTps = 0;
+      this.cachedPrefillTps = 0;
     }
     if (Number.isFinite(cached)) this._rexl3PrevCached = cached;
     if (Number.isFinite(computed)) this._rexl3PrevComputed = computed;
 
-    // KV pool: engine tokens in use over the pool; the usage % alone when the pool
-    // size is absent (the vLLM convention).
+    // KV pool: total pool capacity + free tokens; the usage % alone when the pool
+    // size is absent (the vLLM / TensorFold / Basalt convention).
     const kvUsed = this._getPromMetric(txt, "rexl3_kv_pool_tokens_used");
     const kvPool = this._getPromMetric(txt, "rexl3_kv_pool_tokens");
     const kvRatio = this._getPromMetric(txt, "rexl3_kv_cache_usage_ratio");
     if (Number.isFinite(kvUsed) && Number.isFinite(kvPool) && kvPool > 0) {
-      this.kvCacheTokens = kvUsed;
-      this.kvCacheTokensAvailable = kvPool;
+      this.kvCacheTokens = kvPool;
+      this.kvCacheTokensAvailable = Math.max(0, kvPool - kvUsed);
       this.kvCacheUsage = Math.min(1, Math.max(0, kvUsed / kvPool));
       this.kvCacheUsageBasis = "pool";
     } else if (Number.isFinite(kvRatio)) {
@@ -3462,6 +3472,7 @@ export class LlmProbe {
     const itlHist = this._parseHistogram(txt, "rexl3_token_batch_itl_seconds", "rexl3_token_batch_itl_seconds_count");
     const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
     this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
+    return true;
   }
 
   /**

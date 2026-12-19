@@ -363,3 +363,27 @@ test("Maya serve reports configured concurrency.serving from /v1/status as slots
   assert.equal(snap.slotsTotal, 4);
   assert.equal(snap.slotsActive, 0);
 });
+
+test("Strata owned_by classifies directly when /health times out (#527)", async () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  probe._fetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/health") throw new Error("timeout");
+    if (path === "/v1/models") return response({ data: [{ id: "m1", owned_by: "strata" }] });
+    if (path === "/metrics") return response(metrics());
+    return response({}, 404);
+  };
+  const snap = await probe.probe();
+  assert.equal(snap.backend, "strata");
+  assert.equal(snap.available, true);
+});
+
+test("a probe mislabeled as vllm self-heals back to strata on redetect (#527)", async () => {
+  const { probe } = setup(metrics());
+  probe.backendType = "vllm";
+  probe.serverIsOpenAI = true;
+  probe._lastDetectAt = 0;
+  const snap = await probe.probe();
+  assert.equal(snap.backend, "strata");
+  assert.equal(snap.available, true);
+});

@@ -192,8 +192,8 @@ test("_applyRexl3Metrics: slots, KV pool, prefix cache, MTP acceptance and laten
   assert.equal(probe.requestsWaiting, 2);
   assert.equal(probe.prefillActive, true); // the engine's prefilling gauge
   assert.equal(probe.decodeActive, true); // 3 active, 1 of them prefilling
-  assert.equal(probe.kvCacheTokens, 116221);
-  assert.equal(probe.kvCacheTokensAvailable, 262144);
+  assert.equal(probe.kvCacheTokens, 262144);
+  assert.equal(probe.kvCacheTokensAvailable, 262144 - 116221);
   assert.equal(probe.kvCacheUsage, 116221 / 262144);
   assert.equal(probe.kvCacheUsageBasis, "pool");
   assert.equal(probe.prefixCacheHitRate, 0.720195);
@@ -269,9 +269,36 @@ test("_applyRexl3Metrics: text without rexl3_* series changes nothing", () => {
 test("_applyRexl3Metrics: an engine restart (counters back to zero) reseeds instead of reporting a negative rate", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
   probe._applyRexl3Metrics(REXL3_METRICS, 1_700_000_000);
-  probe._applyRexl3Metrics(advance(REXL3_METRICS, { rexl3_completion_tokens_total: 77944 }), 2);
+  probe._applyRexl3Metrics(advance(REXL3_METRICS, {
+    rexl3_completion_tokens_total: 77944,
+    rexl3_prefill_tokens_processed_total: 1053000,
+    rexl3_prefill_tokens_cached_total: 2127400,
+  }), 2);
   assert.equal(probe.generationTps, 500);
-  probe._applyRexl3Metrics(advance(REXL3_METRICS, { rexl3_completion_tokens_total: 12 }), 2);
+  assert.equal(probe.prefillTps, 2000);
+  assert.equal(probe.cachedPrefillTps, 1800);
+  probe._applyRexl3Metrics(advance(REXL3_METRICS, {
+    rexl3_completion_tokens_total: 12,
+    rexl3_prefill_tokens_processed_total: 40,
+    rexl3_prefill_tokens_cached_total: 10,
+  }), 2);
   assert.equal(probe.generationTps, 0);
+  assert.equal(probe.prefillTps, 0);
+  assert.equal(probe.uncachedPrefillTps, 0);
+  assert.equal(probe.cachedPrefillTps, 0);
   assert.equal(probe.totalOutputTokens, 12);
+});
+
+test("rexl3 poll marks metrics unmeasured when /metrics fails or lacks rexl3_* series", async () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8000);
+  let body = null;
+  probe._fetch = rexl3ServerFetch({ metrics: () => body });
+  const snap404 = await probe.probe();
+  assert.equal(snap404.backend, "rexl3");
+  assert.equal(snap404.available, true);
+  assert.equal(snap404.measurementValid, false);
+
+  body = "vllm:generation_tokens_total 10\n";
+  const snapForeign = await probe.probe();
+  assert.equal(snapForeign.measurementValid, false);
 });
