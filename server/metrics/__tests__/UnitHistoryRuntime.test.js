@@ -221,7 +221,7 @@ test("routes: GPU history unchanged, history validates the range and reports the
   assert.equal(hist.status, 200);
   assert.equal(hist.body.enabled, true);
   assert.equal(hist.body.range, "6h");
-  assert.deepEqual(hist.body.points[0].gpuUtil, { avg: 50, max: 50 });
+  assert.deepEqual(hist.body.points[0].gpuUtil, { avg: 50, max: 50, min: 50, p50: 50 });
   assert.equal((await get("/api/sparks/a/history")).body.range, "1h", "default range");
   for (const bad of ["2h", "__proto__", "toString"]) {
     assert.equal((await get(`/api/sparks/a/history?range=${bad}`)).status, 400, bad);
