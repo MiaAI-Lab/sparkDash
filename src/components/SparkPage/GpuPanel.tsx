@@ -432,14 +432,24 @@ export function GpuPanel({
 
       {/* The one card of a single-GPU host: its full name, fan, PCIe link and throttle reasons */}
       {!multiGpu && devices.length === 1 && (
-        <div className="sp-section" data-testid="gpu-card">
-          <div className="sp-row">
+        <div className="sp-gpu-meta" data-testid="gpu-card">
+          <div className="sp-gpu-meta__item">
             <span className="text-muted">{tr("gpu.card")}</span>
             <span className="min-w-0 truncate text-text" title={devices[0].name ?? undefined}>
               {devices[0].name ?? "—"}
             </span>
           </div>
-          <GpuCardFacts device={devices[0]} rowClass="sp-row" />
+          <GpuCardFacts device={devices[0]} rowClass="sp-gpu-meta__item" />
+          {(gpu?.nvErrNoMemory ?? 0) > 0 && (
+            <div
+              className="sp-gpu-meta__item sp-gpu-meta__item--wide"
+              data-testid="gpu-allocation-errors"
+              title={tr("gpu.allocationErrorsHelp")}
+            >
+              <span className="text-muted">{tr("gpu.allocationErrors")}</span>
+              <span className="mono font-semibold text-danger">{gpu?.nvErrNoMemory}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -493,9 +503,10 @@ export function GpuPanel({
         </div>
       )}
 
-      {(gpu?.nvErrNoMemory ?? 0) > 0 && (
+      {(gpu?.nvErrNoMemory ?? 0) > 0 && (multiGpu || devices.length !== 1) && (
         <div
-          className="sp-row"
+          className="sp-gpu-meta__item"
+          data-testid="gpu-allocation-errors"
           title={tr("gpu.allocationErrorsHelp")}
         >
           <span className="text-muted">{tr("gpu.allocationErrors")}</span>
