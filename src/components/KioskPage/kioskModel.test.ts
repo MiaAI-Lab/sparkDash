@@ -91,7 +91,6 @@ describe("kioskCard", () => {
     const worker = { ...makeSpark("w"), role: "worker", workerHeadId: "h" } as SparkSnapshot;
     const c = kioskCard(worker, head, null);
     expect(c.rates).toBeNull();
-    expect(c.workerOf).toEqual({ name: "Spark h" });
     expect(c.model).toEqual({ text: "DeepSeek-V4", ctx: "128k ctx", muted: false });
     const offlineHead = { ...head, online: false } as SparkSnapshot;
     expect(kioskCard(worker, offlineHead, null).model).toEqual({ text: "Head offline", ctx: null, muted: true });
@@ -136,16 +135,67 @@ describe("kioskCard", () => {
 });
 
 describe("kioskFleetStats", () => {
-  it("takes the hottest GPU and sums queues over online, measured endpoints only", () => {
+  it("takes the hottest GPU and sums queues and slots over online, measured endpoints only", () => {
     const a = makeSpark("a");
     a.metrics.llm[0].requestsWaiting = 2;
     a.metrics.llm[0].requestsRunning = 3;
+    a.metrics.llm[0].slotsTotal = 8;
     const b = makeSpark("b");
     b.metrics.gpu!.temperature = 71;
     b.metrics.llm[0].measurementValid = false;
     b.metrics.llm[0].requestsWaiting = 50;
+    b.metrics.llm[0].slotsTotal = 64;
     const off = makeSpark("c", false);
-    expect(kioskFleetStats([a, b, off])).toEqual({ online: 2, total: 3, gpuTempMaxC: 71, queued: 2, running: 3 });
+    expect(kioskFleetStats([a, b, off])).toMatchObject({ online: 2, total: 3, gpuTempMaxC: 71, queued: 2, running: 3, slotCapacity: 8 });
+  });
+
+  it("keeps an incomplete slot total unknown and preserves measured idle counts", () => {
+    const a = makeSpark("a");
+    a.metrics.llm[0].slots = { total: 8, running: 0, waiting: 2, prefilling: false, decoding: false, idle: false };
+    a.metrics.llm[0].requestsRunning = 9;
+    expect(kioskFleetStats([a])).toMatchObject({ running: 0, slotCapacity: 8, queued: 2 });
+
+    const b = makeSpark("b");
+    b.metrics.llm[0].requestsRunning = 2;
+    b.metrics.llm[0].slotsTotal = 0;
+    expect(kioskFleetStats([a, b])).toMatchObject({ running: 2, slotCapacity: null });
+    b.metrics.llm[0].requestsRunning = null;
+    b.metrics.llm[0].slotsActive = 0;
+    expect(kioskFleetStats([a, b])).toMatchObject({ running: null, slotCapacity: null });
+  });
+
+  it("deduplicates loaded models and leaves varying context sizes to the node details", () => {
+    const a = makeSpark("a");
+    a.metrics.llm[0].contextLength = 131_072;
+    const b = makeSpark("b");
+    b.metrics.llm[0].contextLength = 131_072;
+    expect(kioskFleetStats([a, b]).models).toEqual([{ text: "fixture-model", ctx: "128k ctx" }]);
+
+    b.metrics.llm[0].contextLength = 65_536;
+    const c = makeSpark("c");
+    c.metrics.llm[0].modelId = "another-model";
+    expect(kioskFleetStats([a, b, c]).models).toEqual([
+      { text: "fixture-model", ctx: null }, { text: "another-model", ctx: null },
+    ]);
+  });
+
+  it("totals measured unified pools and records missing nodes for the summary", () => {
+    const spark = makeSpark("spark");
+    const memory = { total: 128 * 1024, used: 84 * 1024, gpuUsed: 0, cpuUsed: 84 * 1024, available: 44 * 1024, percentage: 66, oomRisk: null, bandwidth: { current: null, peak: 0 } };
+    spark.metrics.unifiedMemory = memory;
+    const mac = makeSpark("mac");
+    mac.kind = "mac";
+    mac.metrics.unifiedMemory = memory;
+    const off = makeSpark("off", false);
+    off.metrics.unifiedMemory = memory;
+    const host = makeSpark("host");
+    host.kind = "host";
+    host.metrics.unifiedMemory = memory;
+    const pending = makeSpark("pending");
+    pending.metrics.unifiedMemory = { ...memory, total: 0, used: 0 };
+    expect(kioskFleetStats([spark, mac, off, host, pending]).unifiedMemory).toEqual({
+      usedMb: 168 * 1024, totalMb: 256 * 1024, reportingUnits: 2, totalUnits: 4,
+    });
   });
 
   it("leaves the fleet GPU temperature unknown when no unit can read one", () => {

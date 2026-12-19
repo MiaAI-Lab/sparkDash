@@ -118,12 +118,46 @@ describe("KioskPage", () => {
     await act(async () => setLocale("en"));
   });
 
-  it("shows the served model with its rates", async () => {
+  it("shows the served model in the wall header and its rate on the unit", async () => {
     sparks = [makeSpark("a")];
     const { container } = render(<KioskPage />);
     await flush();
-    expect(container.querySelector(".kiosk-card__model")!.textContent).toContain("fixture-model");
+    expect(container.querySelector(".kiosk-header .kiosk-model")!.textContent).toContain("fixture-model");
+    expect(container.querySelector(".kiosk-card .kiosk-model")).toBeNull();
     expect(container.querySelector(".kiosk-stat__value.is-live")!.textContent).toBe("20.0tok/s");
+  });
+
+  it("shows shared models, slot usage and total memory once above the compact cards", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 600);
+    const head = makeSpark("head");
+    head.role = "head";
+    head.metrics.llm[0].requestsRunning = 3;
+    head.metrics.llm[0].slotsTotal = 8;
+    const worker = makeSpark("worker");
+    worker.role = "worker";
+    worker.workerHeadId = head.id;
+    worker.metrics.llm = [];
+    const memory = { total: 4096, used: 1024, gpuUsed: 1024, cpuUsed: 0, available: 3072, percentage: 25, oomRisk: null, bandwidth: { current: null, peak: 0 } };
+    head.metrics.unifiedMemory = memory;
+    worker.metrics.unifiedMemory = memory;
+    sparks = [head, worker];
+    const { container } = render(<KioskPage />);
+    await flush();
+
+    const header = container.querySelector(".kiosk-header")!;
+    expect(header.querySelector(".kiosk-fleet__slots")?.textContent).toContain("3 / 8");
+    expect(header.querySelector(".kiosk-fleet__memory")?.textContent).toContain("2.0 GB / 8.0 GB used");
+    expect(header.querySelectorAll(".kiosk-model")).toHaveLength(1);
+    expect(container.querySelector(".kiosk-card .kiosk-model")).toBeNull();
+
+    const card = container.querySelector(".kiosk-card:last-child")!;
+    const summary = card.querySelector("summary")!;
+    expect(summary.querySelector(".kiosk-card__role")?.textContent).toBe("worker");
+    expect(summary.querySelector(".kiosk-mem")).toBeNull();
+    act(() => summary.click());
+    expect(card.querySelector("details")?.open).toBe(true);
+    expect(card.querySelector(".kiosk-card__in .kiosk-mem")?.textContent).toContain("3.0 GB free");
   });
 
   it("fits up to six units on one screen and scrolls by rows beyond that", async () => {

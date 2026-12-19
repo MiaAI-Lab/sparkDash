@@ -1,4 +1,4 @@
-import type { HistoryLlmPoint, HistoryPoint, LlmMetrics, SparkSnapshot } from "../../api/types";
+import type { HistoryLlmPoint, HistoryPoint, SparkSnapshot } from "../../api/types";
 import { resolveSparkRole } from "../../api/sparkRole";
 import { formatMb } from "../../shared/formatBytes";
 import { usableHead } from "../../shared/sparkHead";
@@ -6,6 +6,7 @@ import {
   computeVramBreakdown,
   gbNumber,
   legendItems,
+  memoryModelFor,
   type HeadroomTone,
   type VramBreakdownContext,
   type VramSegmentKey,
@@ -64,9 +65,9 @@ export function kioskColumns(count: number, width: number, height: number): numb
   return best;
 }
 
-/** An LLM endpoint whose rates this poll can be trusted (an unmeasured poll is not 0 tok/s). */
-function measured(llm: LlmMetrics): boolean {
-  return llm.available && llm.measurementValid !== false;
+export interface KioskServedModel {
+  text: string;
+  ctx: string | null;
 }
 
 export interface KioskFleetStats {
@@ -76,26 +77,60 @@ export interface KioskFleetStats {
   gpuTempMaxC: number | null;
   /** Requests waiting across measured endpoints, or null when no engine reports a queue. */
   queued: number | null;
+  /** A fleet slot count stays unknown if a measured endpoint does not report its share. */
   running: number | null;
+  slotCapacity: number | null;
+  models: KioskServedModel[];
+  unifiedMemory: { usedMb: number; totalMb: number; reportingUnits: number; totalUnits: number } | null;
 }
 
 /** Header numbers the fleet KPIs do not already compute (pure). */
 export function kioskFleetStats(sparks: readonly SparkSnapshot[]): KioskFleetStats {
-  const s: KioskFleetStats = { online: 0, total: sparks.length, gpuTempMaxC: null, queued: null, running: null };
+  const s: KioskFleetStats = {
+    online: 0, total: sparks.length, gpuTempMaxC: null, queued: null, running: null,
+    slotCapacity: null, models: [], unifiedMemory: null,
+  };
+  const models = new Map<string, string | null>();
+  const unifiedMemory = { usedMb: 0, totalMb: 0, reportingUnits: 0, totalUnits: 0 };
+  let runningUnknown = false;
+  let capacityUnknown = false;
   for (const spark of sparks) {
+    const unified = spark.kind !== "nas" && memoryModelFor(spark.kind, spark.platform) === "unified";
+    if (unified) unifiedMemory.totalUnits += 1;
     if (!spark.online) continue;
     s.online += 1;
     const gpu = spark.metrics?.gpu;
     if (gpu && gpu.metricAvailability?.temperature !== false && gpu.temperature != null && gpu.temperature > 0) {
       s.gpuTempMaxC = Math.max(s.gpuTempMaxC ?? -Infinity, gpu.temperature);
     }
+    const memory = spark.metrics?.unifiedMemory;
+    if (unified && memory && Number.isFinite(memory.total) && memory.total > 0 && Number.isFinite(memory.used) && memory.used >= 0) {
+      unifiedMemory.totalMb += memory.total;
+      unifiedMemory.usedMb += Math.min(memory.used, memory.total);
+      unifiedMemory.reportingUnits += 1;
+    }
     for (const llm of spark.metrics?.llm ?? []) {
-      if (!measured(llm)) continue;
-      if (llm.requestsWaiting != null) s.queued = (s.queued ?? 0) + llm.requestsWaiting;
-      const running = llm.requestsRunning ?? llm.slotsActive;
-      if (running != null) s.running = (s.running ?? 0) + running;
+      if (!llm.available) continue;
+      if (llm.modelId) {
+        const ctx = formatCtx(llm.contextLength);
+        models.set(llm.modelId, models.has(llm.modelId) && models.get(llm.modelId) !== ctx ? null : ctx);
+      }
+      if (llm.measurementValid === false) continue;
+      const queued = llm.slots?.waiting ?? llm.requestsWaiting;
+      if (queued != null) s.queued = (s.queued ?? 0) + queued;
+      const capacity = llm.slots?.total ?? llm.slotsTotal;
+      const legacyRunning = llm.slotsActive != null && (llm.slotsActive > 0 || capacity > 0) ? llm.slotsActive : null;
+      const running = llm.slots?.running ?? llm.requestsRunning ?? legacyRunning;
+      if (running != null && Number.isFinite(running) && running >= 0) s.running = (s.running ?? 0) + running;
+      else runningUnknown = true;
+      if (Number.isFinite(capacity) && capacity > 0) s.slotCapacity = (s.slotCapacity ?? 0) + capacity;
+      else capacityUnknown = true;
     }
   }
+  if (runningUnknown) s.running = null;
+  if (capacityUnknown) s.slotCapacity = null;
+  s.models = Array.from(models, ([text, ctx]) => ({ text, ctx }));
+  if (unifiedMemory.reportingUnits > 0) s.unifiedMemory = unifiedMemory;
   return s;
 }
 
@@ -129,10 +164,8 @@ export interface KioskCard {
   diskFreeMb: number | null;
   /** Live rates of the unit's first answering endpoint, as the Overview shows them; null without one. */
   rates: { decode: string; prefill: string; decodeLive: boolean } | null;
-  /** For a worker: the head it serves (shown in its role badge), or null when none is set. */
-  workerOf: { name: string } | null;
   /** Model row: the served model (a worker's head's), or the reason there is none. */
-  model: { text: string; ctx: string | null; muted: boolean } | null;
+  model: (KioskServedModel & { muted: boolean }) | null;
 }
 
 export type KioskLabels = (key: string, values?: Record<string, unknown>) => string;
@@ -226,7 +259,6 @@ export function kioskCard(
     };
   }
 
-  let workerOf: KioskCard["workerOf"] = null;
   let model: KioskCard["model"] = null;
   if (role === "worker") {
     // As on the Overview: the live head's model, else the configured label, else why there is none.
@@ -241,7 +273,6 @@ export function kioskCard(
           ? tr("kiosk.headApiNotReady")
           : tr("kiosk.noHeadPort");
     const label = headLlm?.modelId || spark.workerLabel?.trim() || spark.workerDerivedLabel?.trim() || null;
-    workerOf = headSpark ? { name: headSpark.name } : null;
     const ctx = headLlm ? formatCtx(headLlm.contextLength) : null;
     // With no head and no label there is nothing to name; the role badge already says "worker".
     model = label ? { text: label, ctx, muted: false } : headState ? { text: headState, ctx: null, muted: true } : null;
@@ -274,7 +305,6 @@ export function kioskCard(
     cpuTempC: m?.cpu && m.cpu.temperature != null && Number.isFinite(m.cpu.temperature) && m.cpu.temperature > 0 ? m.cpu.temperature : null,
     diskFreeMb: rootDisk ? rootDisk.available : null,
     rates,
-    workerOf,
     model,
   };
 }

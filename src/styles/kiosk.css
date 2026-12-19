@@ -26,6 +26,12 @@
 }
 
 /* ── Header band ── */
+.kiosk-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: inherit;
+}
 .kiosk-head {
   display: flex;
   align-items: stretch;
@@ -136,6 +142,56 @@
   margin-top: 0.2em;
   font-size: clamp(10px, 11cqh, 28px);
   color: var(--color-warning);
+}
+.kiosk-fleet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px clamp(12px, 2vmin, 32px);
+  padding: clamp(8px, 0.8vmin, 16px) clamp(12px, 1.2vmin, 24px);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-size: clamp(13px, 1.45vmin, 28px);
+}
+.kiosk-fleet__slots,
+.kiosk-fleet__models {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.kiosk-fleet__models {
+  flex: 1 1 12em;
+}
+.kiosk-fleet__memory {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.kiosk-fleet__memory-fill {
+  background: var(--color-info);
+}
+.kiosk-fleet__label {
+  color: var(--color-muted);
+  font-size: 0.92em;
+}
+.kiosk-fleet__value,
+.kiosk-fleet__memory-value {
+  font-family: var(--kiosk-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-strong);
+}
+.kiosk-fleet__value {
+  font-size: 1.6em;
+  line-height: 1.1;
+}
+.kiosk-fleet__model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 7em;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 /* ── Unit grid: one cell per unit, at least two rows. Each card sizes its type from its own cell
@@ -350,9 +406,8 @@
   font-size: 0.7em;
 }
 
-/* The served model, as a pill on the name line: it takes the room between the role and the IP and
-   truncates, so the trace keeps the card's height. */
-.kiosk-card__model {
+/* Model badges share a style across the header and any node-specific details. */
+.kiosk-model {
   display: flex;
   align-items: baseline;
   gap: 0.6em;
@@ -365,7 +420,7 @@
   background: color-mix(in srgb, var(--color-accent) 9%, transparent);
   font-size: 0.85em;
 }
-.kiosk-card__model code {
+.kiosk-model code {
   min-width: 0;
   font-family: var(--kiosk-mono);
   font-weight: 600;
@@ -374,23 +429,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kiosk-card__model span {
+.kiosk-model span {
   flex: 0 0 auto;
   font-family: var(--kiosk-mono);
   font-size: 0.85em;
   color: var(--color-muted);
 }
-.kiosk-card__model.is-muted {
+.kiosk-model.is-muted {
   border-color: var(--color-border);
   background: none;
 }
-.kiosk-card__model.is-muted code {
+.kiosk-model.is-muted code {
   font-weight: 400;
   color: var(--color-muted);
 }
 /* With a model pill, the IP sits right after it; without one, the IP takes the right edge itself. */
-.kiosk-card__model + .kiosk-card__ip {
+.kiosk-model + .kiosk-card__ip {
   margin-left: 0.4em;
+}
+.kiosk-fleet__model-list .kiosk-model,
+.kiosk--compact .kiosk-card .kiosk-model {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  font-size: 1em;
+}
+.kiosk-fleet__model-list .kiosk-model code,
+.kiosk--compact .kiosk-model code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .kiosk-card__offline {
@@ -626,9 +693,10 @@
 }
 .kiosk-card__summary,
 .kiosk--compact .kiosk-card.is-offline .kiosk-card__in {
-  min-height: 180px;
+  min-height: 128px;
 }
 .kiosk-card__summary {
+  justify-content: center;
   list-style: none;
   cursor: pointer;
   touch-action: manipulation;
@@ -669,17 +737,6 @@
   max-width: 42%;
   font-size: 11px;
 }
-.kiosk--compact .kiosk-card__model {
-  align-self: flex-start;
-  max-width: 100%;
-  margin: 0;
-  font-size: 13px;
-}
-.kiosk-card__details[open] .kiosk-card__model code,
-.kiosk-card__details[open] .kiosk-card__role {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .kiosk--compact .kiosk-card__ip {
   flex: 0 1 auto;
   margin: 0;
@@ -691,9 +748,7 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.kiosk-card__summary .kiosk-mem {
-  margin-top: auto;
-}
+.kiosk-fleet__memory .kiosk-mem__row,
 .kiosk--compact .kiosk-mem__row {
   flex-wrap: wrap;
   gap: 2px 12px;

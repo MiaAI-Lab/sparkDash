@@ -8,7 +8,7 @@ import { OVERVIEW_ID, idToPath } from "../../constants";
 import { useSnapshot } from "../../hooks/useSnapshot";
 import { useFleetAlerts } from "../../hooks/useFleetAlerts";
 import { fleetExceptions, formatTemperature } from "../../shared/fleetExceptions";
-import { formatDiskSize } from "../../shared/formatBytes";
+import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { headroomTextClass } from "../../shared/vramBreakdown";
 import { makeHeadResolver } from "../../shared/sparkHead";
 import { formatTokensCompact } from "../../shared/tokenFormat";
@@ -16,7 +16,7 @@ import { activeTimeZone, setConfiguredTimeZone } from "../../shared/timeZone";
 import { vramContextFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
 import { computeFleetTotals } from "../OverviewPage/fleetStats";
 import { BoltIcon, ChevronDownIcon } from "../ui/icons";
-import { kioskCard, kioskColumns, kioskFleetStats, parseKioskOptions, smoothPath, type KioskTraces } from "./kioskModel";
+import { kioskCard, kioskColumns, kioskFleetStats, parseKioskOptions, smoothPath, type KioskFleetStats, type KioskServedModel, type KioskTraces } from "./kioskModel";
 import { useKioskTraces } from "./useKioskTraces";
 
 type TempUnit = "celsius" | "fahrenheit";
@@ -136,6 +136,15 @@ function Stat({ label, value, unit, live = false }: { label: string; value: stri
 
 const pctText = (v: number | null) => (v == null || !Number.isFinite(v) ? "—" : `${Math.round(v)}%`);
 
+function ModelPill({ text, ctx, muted = false }: KioskServedModel & { muted?: boolean }) {
+  return (
+    <span className={`kiosk-model${muted ? " is-muted" : ""}`} title={ctx ? `${text} · ${ctx}` : text}>
+      <code>{text}</code>
+      {ctx ? <span>{ctx}</span> : null}
+    </span>
+  );
+}
+
 /**
  * One unit on the wall: the Overview card's key figures in large type, sized from the grid cell
  * (container query units), so six units read from across a room.
@@ -147,6 +156,7 @@ const KioskCardView = memo(function KioskCardView({
   traces,
   tempUnit,
   compact,
+  commonModel,
 }: {
   spark: SparkSnapshot;
   headSpark: SparkSnapshot | null;
@@ -154,6 +164,7 @@ const KioskCardView = memo(function KioskCardView({
   traces: KioskTraces | undefined;
   tempUnit: TempUnit;
   compact: boolean;
+  commonModel: KioskServedModel | null;
 }) {
   const { t } = useTranslation("statistics");
   const c = kioskCard(spark, headSpark, vramContext, t);
@@ -163,18 +174,14 @@ const KioskCardView = memo(function KioskCardView({
       <span className={`kiosk-dot${c.online ? "" : " is-off"}`} />
       <span className="kiosk-card__name">{c.name}</span>
       {c.role !== "standalone" ? (
-        <span className="kiosk-card__role" title={c.workerOf ? t("kiosk.workerOf", { name: c.workerOf.name }) : undefined}>
-          {c.workerOf ? t("kiosk.workerOfShort", { name: c.workerOf.name }) : c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}
+        <span className="kiosk-card__role">
+          {c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}
         </span>
       ) : null}
     </>
   );
-  const model = c.online && c.model ? (
-    <span className={`kiosk-card__model${c.model.muted ? " is-muted" : ""}`} title={c.model.ctx ? `${c.model.text} · ${c.model.ctx}` : c.model.text}>
-      <code>{c.model.text}</code>
-      {c.model.ctx ? <span>{c.model.ctx}</span> : null}
-    </span>
-  ) : null;
+  const modelInHeader = c.model && !c.model.muted && c.model.text === commonModel?.text && (c.model.ctx == null || c.model.ctx === commonModel.ctx);
+  const model = c.online && c.model && !modelInHeader ? <ModelPill {...c.model} /> : null;
   const ip = c.ip ? <span className="kiosk-card__ip">{c.ip}</span> : null;
   const memoryBar = c.memory ? (
     <>
@@ -210,14 +217,9 @@ const KioskCardView = memo(function KioskCardView({
   const decode = c.rates ? <Stat label={t("kiosk.decode")} value={c.rates.decode} unit={t("kiosk.tokPerSec")} live={c.rates.decodeLive} /> : null;
   const details = (
     <>
-      {compact ? (
-        <>
-          {memoryLegend}
-          {ip}
-        </>
-      ) : memoryBar ? (
-        <div className="kiosk-mem">{memoryBar}{memoryLegend}</div>
-      ) : null}
+      {compact ? model : null}
+      {memoryBar ? <div className="kiosk-mem">{memoryBar}{memoryLegend}</div> : null}
+      {compact ? ip : null}
       <div className="kiosk-card__stats">
         {compact ? null : glanceStats}
         <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} />
@@ -239,12 +241,10 @@ const KioskCardView = memo(function KioskCardView({
               {identity}
               <ChevronDownIcon className="kiosk-card__chevron" />
             </span>
-            {model}
             <span className="kiosk-card__glance">
               {glanceStats}
               {decode}
             </span>
-            {memoryBar ? <span className="kiosk-mem">{memoryBar}</span> : null}
           </summary>
           <div className="kiosk-card__in">{details}</div>
         </details>
@@ -276,6 +276,40 @@ function HeadKpi({ value, unit, label, trace, traceKey }: { value: string; unit?
         {unit ? <small>{unit}</small> : null}
       </div>
       <div className="kiosk-kpi__label">{label}</div>
+    </div>
+  );
+}
+
+function FleetSummary({ stats }: { stats: KioskFleetStats }) {
+  const { t } = useTranslation("statistics");
+  const memory = stats.unifiedMemory;
+  const slotUsage = stats.running == null && stats.slotCapacity == null ? "—" : `${stats.running ?? "—"} / ${stats.slotCapacity ?? "—"}`;
+  return (
+    <div className="kiosk-fleet">
+      <div className="kiosk-fleet__slots">
+        <span className="kiosk-fleet__label">{t("kiosk.runningSlots")}</span>
+        <strong className="kiosk-fleet__value">{slotUsage}</strong>
+      </div>
+      <div className="kiosk-fleet__models">
+        <span className="kiosk-fleet__label">{t("kiosk.loadedModels")}</span>
+        <div className="kiosk-fleet__model-list">
+          {stats.models.length ? stats.models.map((model) => <ModelPill key={model.text} {...model} />) : <span>—</span>}
+        </div>
+      </div>
+      {memory ? (
+        <div className="kiosk-mem kiosk-fleet__memory">
+          <div className="kiosk-mem__row">
+            <span className="kiosk-fleet__label">{t("kiosk.fleetUnifiedMemory")}</span>
+            <strong className="kiosk-fleet__memory-value">{t("kiosk.memoryUsed", { used: formatMb(memory.usedMb), total: formatMb(memory.totalMb) })}</strong>
+          </div>
+          <div className="kiosk-mem__bar" aria-hidden="true">
+            <span className="kiosk-fleet__memory-fill" style={{ ["--pct" as string]: `${100 * memory.usedMb / memory.totalMb}%` }} />
+          </div>
+          {memory.reportingUnits < memory.totalUnits ? (
+            <span className="kiosk-fleet__label">{t("kiosk.memoryReporting", { reported: memory.reportingUnits, total: memory.totalUnits })}</span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -427,6 +461,7 @@ export function KioskPage() {
   const shown = useMemo(() => (settings?.hideWorkers ? sparks.filter((s) => resolveSparkRole(s) !== "worker") : sparks), [sparks, settings?.hideWorkers]);
   const totals = useMemo(() => computeFleetTotals(sparks), [sparks]);
   const stats = useMemo(() => kioskFleetStats(sparks), [sparks]);
+  const commonModel = stats.models.length === 1 ? stats.models[0] : null;
   const traces = useKioskTraces(sparks);
   const alerts = useFleetAlerts({ sparks, alertsEnabled: Boolean(settings?.alertsEnabled), serverAlerts, temperatureUnit: tempUnit });
   const localizedAlertLabels = useMemo(() => {
@@ -481,48 +516,62 @@ export function KioskPage() {
 
   return (
     <div className={`kiosk kiosk--${compact ? "compact" : options.fit}${cursorActive ? "" : " is-idle"}`}>
-      <header className="kiosk-head">
-        <a href={idToPath(OVERVIEW_ID)} className="kiosk-brand" aria-label={`sparkDash · ${t("kiosk.back")}`} title={t("kiosk.back")}>
-          <span className="brand__mark">
-            <BoltIcon className="h-[17px] w-[17px]" />
-          </span>
-          <span>
-            spark<span className="brand__dash">Dash</span>
-          </span>
-        </a>
-        <div className="kiosk-head__metrics">
-          <HeadKpi value={rateText(totals.decodeTps)} label={t("kiosk.fleetDecode")} trace={fleetGen} traceKey="gen" />
-          <HeadKpi value={totals.powerW == null ? "—" : totals.powerW.toFixed(0)} unit={totals.powerW == null ? undefined : "W"} label={t("kiosk.gpuPower")} />
-          <HeadKpi value={stats.gpuTempMaxC == null ? "—" : formatTemperature(stats.gpuTempMaxC, tempUnit)} label={t("kiosk.hottestGpu")} />
-          <HeadKpi value={stats.queued == null ? "—" : String(stats.queued)} label={t("kiosk.queued")} />
-          <HeadKpi
-            value={energy?.energy24hKwh == null ? "—" : energy.energy24hKwh.toFixed(1)}
-            unit="kWh"
-            label={energy?.estimated ? t("kiosk.energyEstimated") : t("kiosk.energy24h")}
-          />
-          <HeadKpi value={energy ? formatTokensCompact(energy.outputTokens24h) : "—"} label={t("kiosk.tokens24h")} />
+      <header className="kiosk-header">
+        <div className="kiosk-head">
+          <a href={idToPath(OVERVIEW_ID)} className="kiosk-brand" aria-label={`sparkDash · ${t("kiosk.back")}`} title={t("kiosk.back")}>
+            <span className="brand__mark">
+              <BoltIcon className="h-[17px] w-[17px]" />
+            </span>
+            <span>
+              spark<span className="brand__dash">Dash</span>
+            </span>
+          </a>
+          <div className="kiosk-head__metrics">
+            <HeadKpi value={rateText(totals.decodeTps)} label={t("kiosk.fleetDecode")} trace={fleetGen} traceKey="gen" />
+            <HeadKpi value={totals.powerW == null ? "—" : totals.powerW.toFixed(0)} unit={totals.powerW == null ? undefined : "W"} label={t("kiosk.gpuPower")} />
+            <HeadKpi value={stats.gpuTempMaxC == null ? "—" : formatTemperature(stats.gpuTempMaxC, tempUnit)} label={t("kiosk.hottestGpu")} />
+            <HeadKpi value={stats.queued == null ? "—" : String(stats.queued)} label={t("kiosk.queued")} />
+            <HeadKpi
+              value={energy?.energy24hKwh == null ? "—" : energy.energy24hKwh.toFixed(1)}
+              unit="kWh"
+              label={energy?.estimated ? t("kiosk.energyEstimated") : t("kiosk.energy24h")}
+            />
+            <HeadKpi value={energy ? formatTokensCompact(energy.outputTokens24h) : "—"} label={t("kiosk.tokens24h")} />
+          </div>
+          <div className="kiosk-head__online">
+            <HeadKpi value={`${stats.online}/${stats.total}`} label={t("kiosk.online")} />
+          </div>
+          <div className="kiosk-clock">
+            <div className="kiosk-clock__time">{clock}</div>
+            <div className="kiosk-clock__date">{date}</div>
+            {!connected || stale ? (
+              <div className="kiosk-clock__stale">
+                {lastValidSnapshotAt
+                  ? t("kiosk.stale", { time: new Date(lastValidSnapshotAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }) })
+                  : t("kiosk.connecting")}
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="kiosk-head__online">
-          <HeadKpi value={`${stats.online}/${stats.total}`} label={t("kiosk.online")} />
-        </div>
-        <div className="kiosk-clock">
-          <div className="kiosk-clock__time">{clock}</div>
-          <div className="kiosk-clock__date">{date}</div>
-          {!connected || stale ? (
-            <div className="kiosk-clock__stale">
-              {lastValidSnapshotAt
-                ? t("kiosk.stale", { time: new Date(lastValidSnapshotAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }) })
-                : t("kiosk.connecting")}
-            </div>
-          ) : null}
-        </div>
+        <FleetSummary stats={stats} />
       </header>
       {compact ? alertsBand : null}
       <main className={`kiosk-frame${fitScreen ? " is-fit" : ""}${scrolls ? " is-scrolling" : ""}`}>
         <div className="kiosk-grid" style={{ ["--kiosk-cols" as string]: cols, ["--kiosk-rows" as string]: rowsOnScreen }}>
           {shown.map((s) => {
             const ctx = cardContext.get(s.id);
-            return <KioskCardView key={s.id} spark={s} headSpark={ctx?.head ?? null} vramContext={ctx?.vram ?? null} traces={traces[s.id]} tempUnit={tempUnit} compact={compact} />;
+            return (
+              <KioskCardView
+                key={s.id}
+                spark={s}
+                headSpark={ctx?.head ?? null}
+                vramContext={ctx?.vram ?? null}
+                traces={traces[s.id]}
+                tempUnit={tempUnit}
+                compact={compact}
+                commonModel={commonModel}
+              />
+            );
           })}
         </div>
       </main>
