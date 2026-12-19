@@ -183,7 +183,7 @@ test("ACP metadata age never becomes generation and unmapped rows stay unassigne
 test("a row with no timestamp is kept and age never turns it into generating", () => {
   const now = Date.parse("2026-10-12T12:00:00Z");
   const projected = projectOccupancy({
-    helpers: [{ id: "mac", enabled: true, routes: [{ harness: "opencode", sparkId: "mama", port: 8000 }] }],
+    helpers: [{ id: "mac", enabled: true, routes: [{ harness: "openclaw", sparkId: "mama", port: 8000 }] }],
     caches: new Map([
       [
         "mac",
@@ -191,10 +191,10 @@ test("a row with no timestamp is kept and age never turns it into generating", (
           observedAt: now,
           stale: true,
           rows: [
-            { harness: "opencode", sessionId: "old", cwd: "", updatedAt: "2026-10-01T00:00:00Z", activity: "unknown", activityProvenance: "none" },
-            { harness: "opencode", sessionId: "untimed", title: "Untimed", cwd: "", updatedAt: "", activity: "generating", activityProvenance: "native" },
+            { harness: "openclaw", sessionId: "old", cwd: "", updatedAt: "2026-10-01T00:00:00Z", activity: "unknown", activityProvenance: "none" },
+            { harness: "openclaw", sessionId: "untimed", title: "Untimed", cwd: "", updatedAt: "", activity: "generating", activityProvenance: "native" },
           ],
-          adapters: { opencode: { coverage: "supported", stale: false } },
+          adapters: { openclaw: { coverage: "supported", stale: false } },
         },
       ],
     ]),
