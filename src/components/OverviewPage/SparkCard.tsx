@@ -143,7 +143,15 @@ function SparkCardImpl({
   const isNas = spark.kind === "nas";
   const role = resolveSparkRole(spark);
   const llmList = Array.isArray(spark.metrics.llm) ? spark.metrics.llm : [];
-  const llmIdx = llmList.findIndex((l) => l.available);
+  // Several independent LLM ports can be live on one host: show the busiest available one, else the first.
+  let llmIdx = llmList.findIndex((l) => l.available);
+  if (llmList.some((l) => l.available && l.generationTps > 0)) {
+    let best = -1;
+    llmList.forEach((l, i) => {
+      if (l.available && l.generationTps > 0 && (best < 0 || l.generationTps > llmList[best].generationTps)) best = i;
+    });
+    llmIdx = best;
+  }
   const llm = llmIdx >= 0 ? llmList[llmIdx] : null;
   const [wakeMsg, setWakeMsg] = useState<WakeMessage>(null);
   const [waking, setWaking] = useState(false);

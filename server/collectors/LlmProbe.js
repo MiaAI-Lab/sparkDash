@@ -4717,6 +4717,13 @@ export class LlmProbe {
           let cachedSum = 0;
           let sawCache = false;
           let sawCounters = false;
+          // Live decode view: busy slots that already emitted tokens, and the per-slot
+          // rate of slots whose n_decoded advanced since the last poll.
+          let busySlots = 0;
+          let decodingSlots = 0;
+          let prefillingSlots = 0;
+          let streamRateSum = 0;
+          let streamRateN = 0;
 
           for (const slot of slots) {
             const slotId = slot.id ?? "default";
@@ -4736,11 +4743,23 @@ export class LlmProbe {
               sawCache = true;
               cachedSum += cached;
             }
-            const lastState = this.slotState.get(slotId) || { decoded: 0, prompted: 0 };
+            const prevState = this.slotState.get(slotId);
+            // A slot seen for the first time (e.g. after a dashboard restart) has no baseline:
+            // its whole n_decoded / n_prompt_tokens_processed is not one poll's progress.
+            const lastState = prevState || { decoded, prompted };
             const dDecoded = decoded - lastState.decoded;
             const dPrompted = prompted - lastState.prompted;
             this.slotState.set(slotId, { decoded, prompted });
+            if (slot.is_processing || (slot.state && slot.state !== "idle")) {
+              busySlots++;
+              if (decoded > 0) decodingSlots++;
+              else prefillingSlots++;
+            }
             if (dtSec > 0 && dtSec < 10) {
+              if (prevState && dDecoded > 0) {
+                streamRateSum += dDecoded / dtSec;
+                streamRateN++;
+              }
               // Clamp per slot: a slot that begins a new request counts down
               // (its counters restart) and must not cancel another slot's progress.
               totalGen += Math.max(0, dDecoded) / dtSec;
@@ -4754,6 +4773,14 @@ export class LlmProbe {
           this.generationTps = Math.max(0, Math.round(totalGen * 100) / 100);
           this._setPrefillTps(totalPrefill, totalGen > 0);
           if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
+          // Builds that report no per-slot counters get these from /metrics below instead.
+          if (sawCounters) {
+            this.perStreamTps = streamRateN > 0 ? Math.round((streamRateSum / streamRateN) * 100) / 100 : null;
+            this.decodeActive = decodingSlots > 0 || this.generationTps > 0;
+            this.prefillActive = prefillingSlots > 0;
+            this.generationTpsSource = this.decodeActive ? "slots" : null;
+            this.requestsRunning = busySlots;
+          }
 
           // /slots says which slots are busy but never how many requests the
           // engine has queued. Running follows the busy slots (each busy slot
@@ -4810,6 +4837,7 @@ export class LlmProbe {
           props.context_length ||
           props.default_generation_settings?.n_ctx ||
           this.contextLength;
+        if (typeof props.build_info === "string" && props.build_info) this.engineVersion = props.build_info;
       }
     } catch {}
 
@@ -5183,14 +5211,17 @@ export class LlmProbe {
       modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold and ignis report a version we read today; other backends stay null.
+       * Only vLLM, TensorFold, ignis and llama.cpp report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
        */
       engineVersion:
         metricsLive &&
-        (this.backendType === "vllm" || this.backendType === "tensorfold" || this.backendType === "ignis")
+        (this.backendType === "vllm" ||
+          this.backendType === "tensorfold" ||
+          this.backendType === "ignis" ||
+          this.backendType === "llama.cpp")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],

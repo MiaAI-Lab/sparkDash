@@ -2,10 +2,23 @@ import type { SparkSnapshot } from "../../api/types";
 import { isWorkerSpark } from "../../api/sparkRole";
 import { measuredGenerationTps } from "../../shared/llmRate";
 
-/** Live decode tok/s of the first reachable LLM on a Spark, or null. */
+/**
+ * Live decode tok/s of a Spark: the SUM over every reachable LLM port (a host can run several
+ * independent engines, e.g. two llama.cpp servers on different ports). Entries whose stats
+ * could not be read are ignored; null when there is no reachable engine or none could be measured.
+ */
 export function primaryDecodeTps(spark: SparkSnapshot): number | null {
-  const llm = Array.isArray(spark.metrics.llm) ? spark.metrics.llm.find((l) => l.available) : null;
-  return measuredGenerationTps(llm);
+  if (!Array.isArray(spark.metrics.llm)) return null;
+  let total = 0;
+  let measured = false;
+  for (const l of spark.metrics.llm) {
+    if (!l.available) continue;
+    const tps = measuredGenerationTps(l);
+    if (tps == null) continue;
+    total += tps;
+    measured = true;
+  }
+  return measured ? total : null;
 }
 
 export interface RailStatusLabels {
