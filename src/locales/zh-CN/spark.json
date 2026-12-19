@@ -7,6 +7,8 @@
     "cpuSensorHelp": "读数来自 {{source}} — CPU 封装传感器",
     "boardSensorHelp": "读数来自 {{source}} — ACPI/主板温区，并非 CPU 封装传感器",
     "power": "CPU 功耗",
+    "peakHold": "峰值 {{watts}} W（峰值保持，并非上限）",
+    "powerPeakScale": "此平台不提供 CPU 功耗上限，因此条形按仪表盘打开以来观察到的最高功耗缩放（峰值为 {{peak}} W，属峰值保持）。",
     "model": "型号",
     "cores": " · {{count}} 核",
     "unavailable": "不可用",
