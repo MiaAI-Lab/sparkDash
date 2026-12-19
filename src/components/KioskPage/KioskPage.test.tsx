@@ -24,12 +24,15 @@ vi.mock("../../api/client", () => ({
 describe("KioskPage", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/kiosk");
+    vi.stubGlobal("innerWidth", 1920);
+    vi.stubGlobal("innerHeight", 1080);
     lastValidSnapshotAt = Date.now();
     serverAlerts = null;
     alertsEnabled = false;
   });
   afterEach(() => {
     cleanupRenders();
+    vi.unstubAllGlobals();
     document.documentElement.setAttribute("data-theme", "dark");
   });
 
@@ -133,6 +136,63 @@ describe("KioskPage", () => {
     await flush();
     expect(seven.container.querySelector(".kiosk-frame")!.className).toBe("kiosk-frame is-fit is-scrolling");
     expect(seven.container.querySelectorAll(".kiosk-card")).toHaveLength(7);
+  });
+
+  it("shows four summaries on a 1024 × 600 touchscreen and keeps an open card open through updates", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 600);
+    const offline = makeSpark("down", false);
+    offline.offlineReason = "SSH timed out";
+    sparks = [makeSpark("a"), makeSpark("b"), makeSpark("c"), offline];
+    const { container, root } = render(<KioskPage />);
+    await flush();
+
+    const frame = container.querySelector(".kiosk-frame")!;
+    expect(frame.className).toBe("kiosk-frame");
+    expect(frame.querySelector<HTMLElement>(".kiosk-grid")!.style.getPropertyValue("--kiosk-cols")).toBe("2");
+    expect(frame.querySelectorAll(".kiosk-card")).toHaveLength(4);
+    expect(frame.previousElementSibling?.className).toBe("kiosk-alerts");
+    expect(frame.querySelector(".is-offline")?.textContent).toContain("SSH timed out");
+
+    const details = frame.querySelector("details")!;
+    const summary = details.querySelector("summary")!;
+    expect(summary.textContent).toContain("42%");
+    expect(summary.textContent).toContain("20.0tok/s");
+    expect(summary.textContent).not.toContain("Disk free");
+    expect(details.open).toBe(false);
+    act(() => summary.click());
+    expect(details.open).toBe(true);
+    expect(details.querySelector(".kiosk-card__in")?.textContent).toContain("Disk free");
+    expect(details.querySelector(".kiosk-card__trace")).not.toBeNull();
+
+    const updated = makeSpark("a");
+    updated.metrics.gpu!.usage = 73;
+    sparks = [updated, ...sparks.slice(1)];
+    act(() => root.render(<KioskPage />));
+    await flush();
+    expect(frame.querySelector("details")).toBe(details);
+    expect(details.open).toBe(true);
+    expect(summary.textContent).toContain("73%");
+  });
+
+  it("stacks cards on narrow screens and restores the wall layout on resize", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    window.history.replaceState(null, "", "/kiosk?cols=2");
+    sparks = [makeSpark("a"), makeSpark("b")];
+    const { container } = render(<KioskPage />);
+    await flush();
+
+    const grid = container.querySelector<HTMLElement>(".kiosk-grid")!;
+    expect(grid.style.getPropertyValue("--kiosk-cols")).toBe("1");
+    expect(grid.querySelectorAll("summary")).toHaveLength(2);
+
+    vi.stubGlobal("innerWidth", 1920);
+    vi.stubGlobal("innerHeight", 1080);
+    act(() => window.dispatchEvent(new Event("resize")));
+    expect(container.querySelector(".kiosk-frame.is-fit")).not.toBeNull();
+    expect(grid.style.getPropertyValue("--kiosk-cols")).toBe("2");
+    expect(grid.querySelectorAll("summary")).toHaveLength(0);
   });
 
   it("holds the last frame when telemetry stops, and says how old it is", async () => {

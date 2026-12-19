@@ -15,7 +15,7 @@ import { formatTokensCompact } from "../../shared/tokenFormat";
 import { activeTimeZone, setConfiguredTimeZone } from "../../shared/timeZone";
 import { vramContextFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
 import { computeFleetTotals } from "../OverviewPage/fleetStats";
-import { BoltIcon } from "../ui/icons";
+import { BoltIcon, ChevronDownIcon } from "../ui/icons";
 import { kioskCard, kioskColumns, kioskFleetStats, parseKioskOptions, smoothPath, type KioskTraces } from "./kioskModel";
 import { useKioskTraces } from "./useKioskTraces";
 
@@ -24,8 +24,9 @@ type TempUnit = "celsius" | "fahrenheit";
 const SETTINGS_REFRESH_MS = 5 * 60_000;
 const ENERGY_REFRESH_MS = 60_000;
 const CURSOR_IDLE_MS = 3_000;
-/** Below this width the wall scrolls instead of fitting one screen (a phone or a narrow window). */
-const FIT_MIN_WIDTH = 760;
+const COMPACT_MAX_WIDTH = 1100;
+const COMPACT_MAX_HEIGHT = 650;
+const COMPACT_COLUMN_WIDTH = 380;
 /** Cards on one screen (3 × 2 on a 16:9 wall); a larger fleet keeps their size and scrolls. */
 const SCREEN_UNITS = 6;
 
@@ -123,13 +124,13 @@ function UnitTrace({ traces }: { traces: KioskTraces | undefined }) {
 
 function Stat({ label, value, unit, live = false }: { label: string; value: string; unit?: string; live?: boolean }) {
   return (
-    <div className="kiosk-stat">
+    <span className="kiosk-stat">
       <span className="kiosk-stat__label">{label}</span>
       <span className={`kiosk-stat__value${live ? " is-live" : ""}`}>
         {value}
         {unit ? <small>{unit}</small> : null}
       </span>
-    </div>
+    </span>
   );
 }
 
@@ -145,84 +146,123 @@ const KioskCardView = memo(function KioskCardView({
   vramContext,
   traces,
   tempUnit,
+  compact,
 }: {
   spark: SparkSnapshot;
   headSpark: SparkSnapshot | null;
   vramContext: VramBreakdownContext | null;
   traces: KioskTraces | undefined;
   tempUnit: TempUnit;
+  compact: boolean;
 }) {
   const { t } = useTranslation("statistics");
   const c = kioskCard(spark, headSpark, vramContext, t);
   const temp = (v: number | null) => (v == null ? "—" : formatTemperature(v, tempUnit));
+  const identity = (
+    <>
+      <span className={`kiosk-dot${c.online ? "" : " is-off"}`} />
+      <span className="kiosk-card__name">{c.name}</span>
+      {c.role !== "standalone" ? (
+        <span className="kiosk-card__role" title={c.workerOf ? t("kiosk.workerOf", { name: c.workerOf.name }) : undefined}>
+          {c.workerOf ? t("kiosk.workerOfShort", { name: c.workerOf.name }) : c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}
+        </span>
+      ) : null}
+    </>
+  );
+  const model = c.online && c.model ? (
+    <span className={`kiosk-card__model${c.model.muted ? " is-muted" : ""}`} title={c.model.ctx ? `${c.model.text} · ${c.model.ctx}` : c.model.text}>
+      <code>{c.model.text}</code>
+      {c.model.ctx ? <span>{c.model.ctx}</span> : null}
+    </span>
+  ) : null;
+  const ip = c.ip ? <span className="kiosk-card__ip">{c.ip}</span> : null;
+  const memoryBar = c.memory ? (
+    <>
+      <span className="kiosk-mem__row">
+        <span className="kiosk-mem__label">{c.memory.label}</span>
+        {c.memory.free ? <span className={`kiosk-mem__free ${headroomTextClass(c.memory.tone)}`}>{c.memory.free}</span> : null}
+      </span>
+      <span className="kiosk-mem__bar" aria-hidden="true">
+        {c.memory.segments.map((seg) => (
+          <span key={seg.key} className={`mem-seg-${seg.key}`} style={{ ["--pct" as string]: `${seg.pct}%` }} />
+        ))}
+      </span>
+    </>
+  ) : null;
+  const memoryLegend = c.memory && (c.memory.legend.length > 0 || c.memory.ram) ? (
+    <div className="kiosk-mem__legend">
+      {c.memory.legend.map((it) => (
+        <span key={it.key}>
+          <i className={`mem-seg-${it.key}`} />
+          {it.label} {it.gb} GB
+        </span>
+      ))}
+      {c.memory.ram ? <span>{t("kiosk.ram", { value: c.memory.ram })}</span> : null}
+    </div>
+  ) : null;
+  const glanceStats = (
+    <>
+      <Stat label={t("kiosk.gpu")} value={pctText(c.gpuPct)} />
+      <Stat label={t("kiosk.cpu")} value={pctText(c.cpuPct)} />
+      <Stat label={t("kiosk.gpuTemp")} value={temp(c.gpuTempC)} />
+    </>
+  );
+  const decode = c.rates ? <Stat label={t("kiosk.decode")} value={c.rates.decode} unit={t("kiosk.tokPerSec")} live={c.rates.decodeLive} /> : null;
+  const details = (
+    <>
+      {compact ? (
+        <>
+          {memoryLegend}
+          {ip}
+        </>
+      ) : memoryBar ? (
+        <div className="kiosk-mem">{memoryBar}{memoryLegend}</div>
+      ) : null}
+      <div className="kiosk-card__stats">
+        {compact ? null : glanceStats}
+        <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} />
+        <Stat label={t("kiosk.gpuPower")} value={c.gpuW == null ? "—" : `${Math.round(c.gpuW)} W`} />
+        <Stat label={t("kiosk.diskFree")} value={c.diskFreeMb == null ? "—" : formatDiskSize(c.diskFreeMb)} />
+        {compact ? null : decode}
+        {c.rates ? <Stat label={t("kiosk.prefill")} value={c.rates.prefill} unit={c.rates.prefill === t("kiosk.prefilling") ? undefined : t("kiosk.tokPerSec")} /> : null}
+      </div>
+      <UnitTrace traces={traces} />
+    </>
+  );
+
   return (
     <article className={`kiosk-card${c.online ? "" : " is-offline"}`} aria-label={c.online ? c.name : t("kiosk.offlineAria", { name: c.name })}>
-      <div className="kiosk-card__in">
-        <header className="kiosk-card__head">
-          <span className={`kiosk-dot${c.online ? "" : " is-off"}`} />
-          <span className="kiosk-card__name">{c.name}</span>
-          {c.role !== "standalone" ? (
-            <span className="kiosk-card__role" title={c.workerOf ? t("kiosk.workerOf", { name: c.workerOf.name }) : undefined}>
-              {c.workerOf ? t("kiosk.workerOfShort", { name: c.workerOf.name }) : c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}
+      {compact && c.online ? (
+        <details className="kiosk-card__details">
+          <summary className="kiosk-card__summary">
+            <span className="kiosk-card__head">
+              {identity}
+              <ChevronDownIcon className="kiosk-card__chevron" />
             </span>
-          ) : null}
-          {c.online && c.model ? (
-            <span className={`kiosk-card__model${c.model.muted ? " is-muted" : ""}`} title={c.model.ctx ? `${c.model.text} · ${c.model.ctx}` : c.model.text}>
-              <code>{c.model.text}</code>
-              {c.model.ctx ? <span>{c.model.ctx}</span> : null}
+            {model}
+            <span className="kiosk-card__glance">
+              {glanceStats}
+              {decode}
             </span>
-          ) : null}
-          {c.ip ? <span className="kiosk-card__ip">{c.ip}</span> : null}
-        </header>
-        {!c.online ? (
-          <div className="kiosk-card__offline">
-            <span>{t("kiosk.offline")}</span>
-            {c.offlineReason ? <small>{c.offlineReason}</small> : null}
-          </div>
-        ) : (
-          <>
-            {c.memory ? (
-              <div className="kiosk-mem">
-                <div className="kiosk-mem__row">
-                  <span className="kiosk-mem__label">{c.memory.label}</span>
-                  {c.memory.free ? <span className={`kiosk-mem__free ${headroomTextClass(c.memory.tone)}`}>{c.memory.free}</span> : null}
-                </div>
-                <div className="kiosk-mem__bar">
-                  {c.memory.segments.map((seg) => (
-                    <span key={seg.key} className={`mem-seg-${seg.key}`} style={{ ["--pct" as string]: `${seg.pct}%` }} />
-                  ))}
-                </div>
-                {c.memory.legend.length || c.memory.ram ? (
-                  <div className="kiosk-mem__legend">
-                    {c.memory.legend.map((it) => (
-                      <span key={it.key}>
-                        <i className={`mem-seg-${it.key}`} />
-                        {it.label} {it.gb} GB
-                      </span>
-                    ))}
-                    {c.memory.ram ? <span>{t("kiosk.ram", { value: c.memory.ram })}</span> : null}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="kiosk-card__stats">
-              <Stat label={t("kiosk.gpu")} value={pctText(c.gpuPct)} />
-              <Stat label={t("kiosk.cpu")} value={pctText(c.cpuPct)} />
-              <Stat label={t("kiosk.gpuTemp")} value={temp(c.gpuTempC)} />
-              <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} />
-              <Stat label={t("kiosk.gpuPower")} value={c.gpuW == null ? "—" : `${Math.round(c.gpuW)} W`} />
-              <Stat label={t("kiosk.diskFree")} value={c.diskFreeMb == null ? "—" : formatDiskSize(c.diskFreeMb)} />
-              {c.rates ? (
-                <>
-                  <Stat label={t("kiosk.decode")} value={c.rates.decode} unit={t("kiosk.tokPerSec")} live={c.rates.decodeLive} />
-                  <Stat label={t("kiosk.prefill")} value={c.rates.prefill} unit={c.rates.prefill === t("kiosk.prefilling") ? undefined : t("kiosk.tokPerSec")} />
-                </>
-              ) : null}
+            {memoryBar ? <span className="kiosk-mem">{memoryBar}</span> : null}
+          </summary>
+          <div className="kiosk-card__in">{details}</div>
+        </details>
+      ) : (
+        <div className="kiosk-card__in">
+          <header className="kiosk-card__head">
+            {identity}
+            {model}
+            {ip}
+          </header>
+          {c.online ? details : (
+            <div className="kiosk-card__offline">
+              <span>{t("kiosk.offline")}</span>
+              {c.offlineReason ? <small>{c.offlineReason}</small> : null}
             </div>
-            <UnitTrace traces={traces} />
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </article>
   );
 });
@@ -414,11 +454,14 @@ export function KioskPage() {
     }
     return byId;
   }, [sparks, showBreakdown]);
-  const fitScreen = options.fit === "shrink" && size.w >= FIT_MIN_WIDTH;
+  const compact = size.w <= COMPACT_MAX_WIDTH || size.h <= COMPACT_MAX_HEIGHT;
+  const fitScreen = !compact && options.fit === "shrink";
   // One screen holds up to SCREEN_UNITS cards; a larger fleet keeps that card size and scrolls by rows.
   // The grid sits below the header; its share of the window is close enough to choose columns by.
   const perScreen = Math.min(shown.length, SCREEN_UNITS);
-  const cols = options.cols || kioskColumns(perScreen, size.w, size.h * 0.82);
+  const cols = compact
+    ? Math.max(1, Math.min(options.cols || 2, shown.length, Math.floor(size.w / COMPACT_COLUMN_WIDTH)))
+    : options.cols || kioskColumns(perScreen, size.w, size.h * 0.82);
   const rowsOnScreen = Math.max(1, Math.ceil(perScreen / cols));
   const scrolls = fitScreen && shown.length > cols * rowsOnScreen;
   const staleAfterMs = Math.max(10_000, 3 * (refreshInterval ?? 2_000));
@@ -426,11 +469,20 @@ export function KioskPage() {
   const tz = activeTimeZone();
   const clock = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz });
   const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", timeZone: tz });
+  const alertsBand = alerts.ready && alerts.rows.length ? (
+    <section className="kiosk-alerts" aria-label={t("kiosk.activeAlerts")}>
+      {alerts.rows.map((a) => (
+        <span key={a.key} className={`kiosk-alert is-${a.severity}`}>
+          <b>{a.unitName}</b> {localizedAlertLabels.get(a.key) ?? a.label}
+        </span>
+      ))}
+    </section>
+  ) : null;
 
   return (
-    <div className={`kiosk kiosk--${options.fit}${cursorActive ? "" : " is-idle"}`}>
+    <div className={`kiosk kiosk--${compact ? "compact" : options.fit}${cursorActive ? "" : " is-idle"}`}>
       <header className="kiosk-head">
-        <a href="/" className="kiosk-brand" title={t("kiosk.back")}>
+        <a href={idToPath(OVERVIEW_ID)} className="kiosk-brand" aria-label={`sparkDash · ${t("kiosk.back")}`} title={t("kiosk.back")}>
           <span className="brand__mark">
             <BoltIcon className="h-[17px] w-[17px]" />
           </span>
@@ -438,17 +490,21 @@ export function KioskPage() {
             spark<span className="brand__dash">Dash</span>
           </span>
         </a>
-        <HeadKpi value={rateText(totals.decodeTps)} label={t("kiosk.fleetDecode")} trace={fleetGen} traceKey="gen" />
-        <HeadKpi value={totals.powerW == null ? "—" : totals.powerW.toFixed(0)} unit={totals.powerW == null ? undefined : "W"} label={t("kiosk.gpuPower")} />
-        <HeadKpi value={stats.gpuTempMaxC == null ? "—" : formatTemperature(stats.gpuTempMaxC, tempUnit)} label={t("kiosk.hottestGpu")} />
-        <HeadKpi value={stats.queued == null ? "—" : String(stats.queued)} label={t("kiosk.queued")} />
-        <HeadKpi
-          value={energy?.energy24hKwh == null ? "—" : energy.energy24hKwh.toFixed(1)}
-          unit="kWh"
-          label={energy?.estimated ? t("kiosk.energyEstimated") : t("kiosk.energy24h")}
-        />
-        <HeadKpi value={energy ? formatTokensCompact(energy.outputTokens24h) : "—"} label={t("kiosk.tokens24h")} />
-        <HeadKpi value={`${stats.online}/${stats.total}`} label={t("kiosk.online")} />
+        <div className="kiosk-head__metrics">
+          <HeadKpi value={rateText(totals.decodeTps)} label={t("kiosk.fleetDecode")} trace={fleetGen} traceKey="gen" />
+          <HeadKpi value={totals.powerW == null ? "—" : totals.powerW.toFixed(0)} unit={totals.powerW == null ? undefined : "W"} label={t("kiosk.gpuPower")} />
+          <HeadKpi value={stats.gpuTempMaxC == null ? "—" : formatTemperature(stats.gpuTempMaxC, tempUnit)} label={t("kiosk.hottestGpu")} />
+          <HeadKpi value={stats.queued == null ? "—" : String(stats.queued)} label={t("kiosk.queued")} />
+          <HeadKpi
+            value={energy?.energy24hKwh == null ? "—" : energy.energy24hKwh.toFixed(1)}
+            unit="kWh"
+            label={energy?.estimated ? t("kiosk.energyEstimated") : t("kiosk.energy24h")}
+          />
+          <HeadKpi value={energy ? formatTokensCompact(energy.outputTokens24h) : "—"} label={t("kiosk.tokens24h")} />
+        </div>
+        <div className="kiosk-head__online">
+          <HeadKpi value={`${stats.online}/${stats.total}`} label={t("kiosk.online")} />
+        </div>
         <div className="kiosk-clock">
           <div className="kiosk-clock__time">{clock}</div>
           <div className="kiosk-clock__date">{date}</div>
@@ -461,23 +517,16 @@ export function KioskPage() {
           ) : null}
         </div>
       </header>
+      {compact ? alertsBand : null}
       <main className={`kiosk-frame${fitScreen ? " is-fit" : ""}${scrolls ? " is-scrolling" : ""}`}>
         <div className="kiosk-grid" style={{ ["--kiosk-cols" as string]: cols, ["--kiosk-rows" as string]: rowsOnScreen }}>
           {shown.map((s) => {
             const ctx = cardContext.get(s.id);
-            return <KioskCardView key={s.id} spark={s} headSpark={ctx?.head ?? null} vramContext={ctx?.vram ?? null} traces={traces[s.id]} tempUnit={tempUnit} />;
+            return <KioskCardView key={s.id} spark={s} headSpark={ctx?.head ?? null} vramContext={ctx?.vram ?? null} traces={traces[s.id]} tempUnit={tempUnit} compact={compact} />;
           })}
         </div>
       </main>
-      {alerts.ready && alerts.rows.length ? (
-        <section className="kiosk-alerts" aria-label={t("kiosk.activeAlerts")}>
-          {alerts.rows.map((a) => (
-            <span key={a.key} className={`kiosk-alert is-${a.severity}`}>
-              <b>{a.unitName}</b> {localizedAlertLabels.get(a.key) ?? a.label}
-            </span>
-          ))}
-        </section>
-      ) : null}
+      {compact ? null : alertsBand}
     </div>
   );
 }

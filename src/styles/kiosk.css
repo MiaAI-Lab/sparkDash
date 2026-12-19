@@ -1,5 +1,4 @@
-/* /kiosk — the wall display. No chrome; the header and every card size their type from the space
-   they get (container query units), so `shrink` fits any fleet on one screen. */
+/* /kiosk uses container-sized type on wall displays and fixed, readable type on compact screens. */
 
 .kiosk {
   display: flex;
@@ -14,9 +13,11 @@
   color: var(--color-text);
   --kiosk-mono: "Geist Mono Variable", "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
 }
-.kiosk--scroll {
+.kiosk--scroll,
+.kiosk--compact {
   height: auto;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow: visible;
 }
 .kiosk.is-idle,
@@ -32,6 +33,10 @@
   flex: 0 0 auto;
   height: clamp(64px, 11vh, 260px);
   container-type: size;
+}
+.kiosk-head__metrics,
+.kiosk-head__online {
+  display: contents;
 }
 .kiosk-brand {
   display: flex;
@@ -165,10 +170,7 @@
 .kiosk-frame.is-scrolling .kiosk-card {
   scroll-snap-align: start;
 }
-.kiosk-frame:not(.is-fit) .kiosk-grid {
-  grid-auto-rows: auto;
-}
-.kiosk-frame:not(.is-fit) .kiosk-card {
+.kiosk--scroll .kiosk-card {
   aspect-ratio: 3 / 2;
 }
 
@@ -513,42 +515,256 @@
   color: var(--color-text-strong);
 }
 
-@media (max-width: 760px) {
-  .kiosk {
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
+/* Compact screens keep live readings in view and let cards grow when opened. */
+.kiosk--compact {
+  gap: 10px;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.kiosk--compact .kiosk-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "brand online clock" "metrics metrics metrics";
+  align-items: center;
+  gap: 8px 12px;
+  height: auto;
+  container-type: normal;
+}
+.kiosk--compact .kiosk-brand {
+  grid-area: brand;
+  justify-self: start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: clamp(16px, 2.2vw, 20px);
+  touch-action: manipulation;
+}
+.kiosk--compact .kiosk-head__online {
+  display: block;
+  grid-area: online;
+}
+.kiosk--compact .kiosk-head__metrics {
+  display: grid;
+  grid-area: metrics;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.kiosk--compact .kiosk-kpi {
+  justify-content: flex-start;
+  padding: 8px 10px;
+}
+.kiosk--compact .kiosk-kpi.has-trace {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 6px;
+  align-items: start;
+}
+.kiosk--compact .kiosk-kpi__trace {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 2;
+  align-self: center;
+  height: 20px;
+}
+.kiosk--compact .kiosk-kpi.has-trace .kiosk-kpi__label {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.kiosk--compact .kiosk-kpi__value {
+  font-size: clamp(18px, 2.6vw, 26px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-kpi__label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-kpi__label,
+.kiosk--compact .kiosk-clock__date,
+.kiosk--compact .kiosk-clock__stale {
+  font-size: 12px;
+  letter-spacing: 0.03em;
+}
+.kiosk--compact .kiosk-head__online .kiosk-kpi__value {
+  font-size: 17px;
+}
+.kiosk--compact .kiosk-clock {
+  grid-area: clock;
+  padding: 0;
+  text-align: right;
+}
+.kiosk--compact .kiosk-clock__time {
+  font-size: clamp(18px, 2.4vw, 25px);
+  color: var(--color-accent-text);
+}
+.kiosk--compact .kiosk-clock__date,
+.kiosk--compact .kiosk-clock__stale {
+  margin-top: 0.15em;
+}
+.kiosk--compact .kiosk-alerts {
+  gap: 4px 16px;
+  padding: 6px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-grid {
+  align-items: start;
+  gap: 10px;
+}
+.kiosk--compact .kiosk-card {
+  container-type: inline-size;
+}
+.kiosk-card__summary,
+.kiosk--compact .kiosk-card__in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: auto;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.kiosk-card__summary,
+.kiosk--compact .kiosk-card.is-offline .kiosk-card__in {
+  min-height: 180px;
+}
+.kiosk-card__summary {
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.kiosk-card__summary::-webkit-details-marker {
+  display: none;
+}
+.kiosk--compact .kiosk-brand:focus-visible,
+.kiosk-card__summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+.kiosk-card__summary:active {
+  background: var(--color-surface-hover);
+}
+.kiosk-card__chevron {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  color: var(--color-accent-text);
+}
+.kiosk-card__details[open] .kiosk-card__chevron {
+  transform: rotate(180deg);
+}
+.kiosk-card__details .kiosk-card__in {
+  border-top: 1px solid var(--color-border);
+}
+.kiosk--compact .kiosk-card__name {
+  flex: 0 1 auto;
+  max-width: none;
+  font-size: 19px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-card__role {
+  max-width: 42%;
+  font-size: 11px;
+}
+.kiosk--compact .kiosk-card__model {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  font-size: 13px;
+}
+.kiosk-card__details[open] .kiosk-card__model code,
+.kiosk-card__details[open] .kiosk-card__role {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-card__ip {
+  flex: 0 1 auto;
+  margin: 0;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-card__offline small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.kiosk-card__summary .kiosk-mem {
+  margin-top: auto;
+}
+.kiosk--compact .kiosk-mem__row {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.kiosk--compact .kiosk-mem__free {
+  font-size: 16px;
+}
+.kiosk--compact .kiosk-mem__legend {
+  font-size: 13px;
+}
+.kiosk-card__glance,
+.kiosk--compact .kiosk-card__stats {
+  display: grid;
+  grid-template-rows: auto;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px 12px;
+}
+.kiosk--compact .kiosk-stat__label {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-stat__value {
+  font-size: 22px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-stat__value small {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.kiosk--compact .kiosk-card__trace {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  contain: none;
+  min-height: 0;
+  padding: 0;
+}
+.kiosk--compact .kiosk-card__trace svg {
+  order: 1;
+  height: 96px;
+  border-radius: 6px;
+  background: var(--color-base);
+}
+.kiosk--compact .kiosk-card__trace .kiosk-trace__legend,
+.kiosk--compact .kiosk-card__trace .kiosk-trace__scale {
+  position: static;
+  font-size: 12px;
+}
+.kiosk--compact .kiosk-card__trace .kiosk-trace__legend {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.kiosk--compact .kiosk-card__trace .kiosk-trace__scale {
+  order: 2;
+}
+
+@container (max-width: 370px) {
+  .kiosk-card__glance,
+  .kiosk--compact .kiosk-card__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
   }
-  .kiosk-grid {
-    grid-template-columns: 1fr;
-  }
-  .kiosk-head {
-    flex-wrap: wrap;
-    height: auto;
-    container-type: normal;
-  }
-  .kiosk-kpi {
-    flex: 1 1 40%;
-    min-height: 64px;
-  }
-  .kiosk-brand {
-    font-size: 20px;
-  }
-  .kiosk-kpi__value {
-    font-size: 28px;
-  }
-  .kiosk-kpi__label,
-  .kiosk-clock__date,
-  .kiosk-clock__stale {
-    font-size: 11px;
-  }
-  .kiosk-clock {
-    flex: 1 1 100%;
-    flex-direction: row;
-    align-items: baseline;
-    justify-content: space-between;
-  }
-  .kiosk-clock__time {
-    font-size: 32px;
+}
+
+@media (max-width: 680px) {
+  .kiosk--compact .kiosk-head__metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
