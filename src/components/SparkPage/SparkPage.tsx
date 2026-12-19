@@ -5,6 +5,10 @@ import { isLlmMonitoringEnabled } from "../../api/sparkRole";
 import { updateSpark, refreshSparkMetric, addLlmPort, removeLlmPort } from "../../api/client";
 import { SparkHeader } from "./SparkHeader";
 import { HealthList } from "../ui/HealthFindings";
+import { Tag } from "../ui/Tag";
+import { ChevronDownIcon } from "../ui/icons";
+import { backendLabel } from "../../shared/llmBackends.js";
+import { partitionLlmPorts, type LlmPortEntry } from "./llmPortOrder";
 import { SparkActions } from "./SparkActions";
 import { GpuPanel } from "./GpuPanel";
 import { CpuPanel } from "./CpuPanel";
@@ -77,6 +81,7 @@ export function SparkPage({
   );
   const [showAddPort, setShowAddPort] = useState(false);
   const [newPortDraft, setNewPortDraft] = useState("");
+  const [showIdlePorts, setShowIdlePorts] = useState(false);
 
   // Sync when spark data changes (WS push)
   useEffect(() => {
@@ -94,6 +99,10 @@ export function SparkPage({
   useEffect(() => {
     setStoragePollDisabled(spark.storagePollDisabled ?? false);
   }, [spark.storagePollDisabled]);
+
+  useEffect(() => {
+    setShowIdlePorts(false);
+  }, [spark.id]);
 
   const handleStoragePollModeChange = useCallback(
     async (disabled: boolean) => {
@@ -155,37 +164,76 @@ export function SparkPage({
   // Agent Macs use verified runtime profiles; other units retain script launchers.
   const modelsPanel = <LlmModelsPanel spark={spark} />;
   const profileModels = spark.kind === "mac" && spark.macTransport === "agent";
-  const primaryPort = llmPorts[0];
-  const extraPorts = llmPorts.slice(1);
+  const { visible: visibleLlmPorts, collapsed: collapsedLlmPorts } = partitionLlmPorts(
+    llmPorts,
+    metrics.llm
+  );
   const unified = metrics.unifiedMemory;
   // A Mac host shares one pool like a Spark (memoryModelFor), so it gets the unified panel too.
   const showUnified = memoryModelFor(spark.kind, spark.platform, unified) === "unified" && unified != null && unified.total > 0;
 
-  const renderLlmPanel = (port: number, portIndex: number, className?: string) => {
-    // Match by the snapshot's own port so a panel never shows another port's
-    // backend (stale-array window after adding/switching ports); fall back to
-    // position for servers that don't yet report `port`.
-    const llmMetrics =
-      metrics.llm?.find((l) => l?.port != null && l.port === port) ??
-      (metrics.llm?.[portIndex]?.port == null ? (metrics.llm?.[portIndex] ?? null) : null);
-    const canRemove = portIndex > 0;
+  const renderLlmPanel = (entry: LlmPortEntry, className?: string) => {
+    const canRemove = llmPorts.length > 1;
     return (
       <LlmPanel
-        key={port}
-        llm={llmMetrics}
+        key={entry.port}
+        llm={entry.llm}
         sparkId={spark.id}
         sparkName={spark.name}
-        llmPort={port}
+        llmPort={entry.port}
         llmPorts={llmPorts}
-        hasApiKey={Boolean(spark.llmApiKeyPorts?.includes(port))}
+        hasApiKey={Boolean(spark.llmApiKeyPorts?.includes(entry.port))}
         shareImage={benchShareImage}
         onRemovePort={canRemove ? handleRemovePort : undefined}
         className={className}
-        conversations={spark.conversations?.[String(port)] ?? []}
+        conversations={spark.conversations?.[String(entry.port)] ?? []}
         onAddHarness={onAddHarness}
       />
     );
   };
+
+  const idlePortStatusTitle = (entry: LlmPortEntry): string => {
+    if (entry.llm?.available) return t("page.idlePortNoModel", { port: entry.port });
+    if (entry.llm?.posture?.auth === "protected") {
+      return t("page.idlePortProtected", { port: entry.port });
+    }
+    return t("page.idlePortOffline", { port: entry.port });
+  };
+
+  const idlePortsBar =
+    llmOn && collapsedLlmPorts.length > 0 ? (
+      <div className="panel sp-idle-ports">
+        <div className="sp-idle-ports__summary">
+          <span className="sp-idle-ports__label">
+            {t("page.idlePorts", { count: collapsedLlmPorts.length })}
+          </span>
+          <div className="sp-chips">
+            {collapsedLlmPorts.map((entry) => {
+              const backend = backendLabel(entry.llm?.backend ?? null);
+              return (
+                <Tag key={entry.port} title={idlePortStatusTitle(entry)}>
+                  <span className="sdot sdot--off" aria-hidden />
+                  <span>{backend ? `${backend} :${entry.port}` : `:${entry.port}`}</span>
+                </Tag>
+              );
+            })}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowIdlePorts((v) => !v)}
+          aria-expanded={showIdlePorts}
+          className="btn btn--sm btn--ghost sp-idle-ports__toggle"
+        >
+          <span>
+            {showIdlePorts ? t("page.collapseIdlePorts") : t("page.expandIdlePorts")}
+          </span>
+          <ChevronDownIcon
+            className={`sp-idle-ports__chev ${showIdlePorts ? "" : "is-collapsed"}`}
+          />
+        </button>
+      </div>
+    ) : null;
 
   const addPort = llmOn ? (
     showAddPort ? (
@@ -372,16 +420,25 @@ export function SparkPage({
             )}
           </div>
           <div className="sp-col">
-            {view === "all" && showSvc && llmOn && primaryPort != null && (
-              <Item order={3}>{renderLlmPanel(primaryPort, 0)}</Item>
-            )}
-            {view === "all" && showSvc && comfyPanel && <Item order={4}>{comfyPanel}</Item>}
             {view === "all" &&
               showSvc &&
               llmOn &&
-              extraPorts.map((port, j) => (
-                <Item key={port} order={10 + j}>
-                  {renderLlmPanel(port, j + 1)}
+              visibleLlmPorts.map((entry) => (
+                <Item key={entry.port} order={3}>
+                  {renderLlmPanel(entry)}
+                </Item>
+              ))}
+            {view === "all" && showSvc && comfyPanel && <Item order={4}>{comfyPanel}</Item>}
+            {view === "all" && showSvc && idlePortsBar && (
+              <Item order={10}>{idlePortsBar}</Item>
+            )}
+            {view === "all" &&
+              showSvc &&
+              llmOn &&
+              showIdlePorts &&
+              collapsedLlmPorts.map((entry, j) => (
+                <Item key={entry.port} order={11 + j}>
+                  {renderLlmPanel(entry)}
                 </Item>
               ))}
             {view === "all" && showSvc && addPort && <Item order={30}>{addPort}</Item>}
