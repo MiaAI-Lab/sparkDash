@@ -9,6 +9,7 @@ const ACP = new Set(ACP_HARNESS_IDS);
 const ROW_CAP = 500;
 // OpenCode's own session ids, which are not UUIDs.
 const OPENCODE_SESSION_ID = /^ses_[A-Za-z0-9_-]{1,96}$/;
+const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function helperAllowlist(env = process.env) {
   const allowed = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -166,6 +167,7 @@ function normalizeRow(raw, now = Date.now()) {
     };
   }
   if (harness === "opencode") return normalizeDestinationRow(raw, harness, OPENCODE_SESSION_ID);
+  if (harness === "prime") return normalizeDestinationRow(raw, harness, SESSION_UUID);
   const sessionId = String(raw.sessionId || "").trim();
   if (!sessionId || sessionId.length > 200) return null;
   const title = typeof raw.title === "string" ? raw.title.trim().slice(0, 200) : "";

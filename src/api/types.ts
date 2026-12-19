@@ -1788,7 +1788,7 @@ export interface Settings {
   llmStreamSample?: boolean;
 }
 
-export type OccupancyBadge = "unknown" | "generating" | "stalled";
+export type OccupancyBadge = "unknown" | "generating" | "stalled" | "idle";
 
 export interface ConversationRow {
   id: string;

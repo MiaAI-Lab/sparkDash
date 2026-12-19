@@ -18,6 +18,7 @@ import { loadDsh } from "./dshAdapter.js";
 import { loadHermes } from "./hermesAdapter.js";
 import { loadPi } from "./piAdapter.js";
 import { loadOpenCode, OPENCODE_POLL_MS } from "./opencodeAdapter.js";
+import { loadPrime, PRIME_POLL_MS } from "./primeAdapter.js";
 
 const SCHEMA_VERSION = 1;
 const REFRESH_MS = 10_000;
@@ -32,11 +33,12 @@ export function createOccupancyHelper(opts = {}) {
   const slots = new Map();
   const piSeen = new Map();
   const openCodeState = {};
+  const primeState = {};
   let timer = null;
   let server = null;
 
   for (const id of adapters) {
-    slots.set(id, createSlot(id, opts, env, piSeen, openCodeState));
+    slots.set(id, createSlot(id, opts, env, piSeen, openCodeState, primeState));
   }
 
   function payload(now = Date.now()) {
@@ -127,7 +129,7 @@ export function createOccupancyHelper(opts = {}) {
   };
 }
 
-function createSlot(id, opts, env, piSeen, openCodeState) {
+function createSlot(id, opts, env, piSeen, openCodeState, primeState) {
   const spec = HARNESSES.find((item) => item.id === id);
   if (spec?.transport === "acp") {
     const command = opts.commands?.[id] ?? env[spec.commandEnv] ?? spec.defaultCommand;
@@ -152,9 +154,13 @@ function createSlot(id, opts, env, piSeen, openCodeState) {
   let generation = 0;
   let inflight = null;
   let controller = null;
-  // Opening a store is cheap but not free, so OpenCode keeps its own slower
-  // cadence even when the helper refreshes faster for the metadata adapters.
-  const minIntervalMs = id === "opencode" ? Number(opts.openCodePollMs ?? OPENCODE_POLL_MS) || 0 : 0;
+  // Opening a store or spawning a CLI process is not free, so OpenCode and Prime
+  // keep their own slower cadences even when the helper refreshes faster.
+  const minIntervalMs = id === "opencode"
+    ? Number(opts.openCodePollMs ?? OPENCODE_POLL_MS) || 0
+    : id === "prime"
+    ? Number(opts.primePollMs ?? PRIME_POLL_MS) || 0
+    : 0;
   let lastStart = 0;
   return {
     current: () => cache,
@@ -193,6 +199,18 @@ function createSlot(id, opts, env, piSeen, openCodeState) {
           readConfig: opts.openCodeReadConfig,
           read: opts.openCodeRead,
           now: opts.now,
+        })
+      : id === "prime"
+      ? await loadPrime({
+          bin: opts.primeBin ?? env.OCCUPANCY_PRIME_BIN,
+          socket: opts.primeSocket ?? env.OCCUPANCY_PRIME_SOCKET,
+          modelsPath: opts.primeModelsPath ?? env.OCCUPANCY_PRIME_MODELS,
+          run: opts.primeRun,
+          stat: opts.primeStat,
+          statModels: opts.primeStatModels,
+          readModels: opts.primeReadModels,
+          state: primeState,
+          signal,
         })
       : id === "hermes"
       ? await loadHermes({ signal, stateDir: opts.hermesStateDir ?? env.HERMES_STATE_DIR, readFile: opts.readFile, readDb: opts.readDb })

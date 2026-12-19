@@ -187,3 +187,102 @@ test("the opencode slot keeps its own 10 s cadence inside a faster helper refres
     assert.equal(reads, 1, "three fast refreshes must not read the store three times");
   } finally { await helper.close(); }
 });
+
+const PRIME_SOCKET = "/tmp/prime-agent-1001/daemon.sock";
+const PRIME_SESSION = {
+  sessionId: "01a1f8c8-6005-74fc-bfa4-fbcddb0d3f09", workerState: "running", isStreaming: false,
+  lastActivityAt: new Date().toISOString(), cwd: "/home/user/codebase/atlas-project",
+  model: { provider: "spark-tf", id: "qwen3.8-flash-next-tensorfold" },
+};
+
+test("pi alone and pi,prime both start, and prime is registered in the parser", async () => {
+  const alone = createOccupancyHelper({ adapters: "pi", token: "", refreshMs: 60_000 });
+  assert.deepEqual(alone.adapters, ["pi"]);
+  assert.deepEqual(Object.keys(alone.payload().adapters), ["pi"]);
+  await alone.close();
+
+  const both = createOccupancyHelper({ adapters: "pi,prime", token: "", refreshMs: 60_000,
+    primePollMs: 0, primeSocket: PRIME_SOCKET,
+    primeStat: () => ({ isSocket: () => true }),
+    primeRun: async () => ({ kind: "ok", stdout: JSON.stringify({ sessions: [] }) }),
+    primeStatModels: () => ({ mtimeMs: 1, size: 10 }),
+    primeReadModels: () => JSON.stringify({ providers: {} }),
+  });
+  assert.deepEqual(both.adapters, ["pi", "prime"]);
+  assert.deepEqual(Object.keys(both.payload().adapters).sort(), ["pi", "prime"]);
+  await both.close();
+
+  // An unknown adapter name is still dropped rather than started.
+  const unknown = createOccupancyHelper({ adapters: "pi,prime,nope", token: "", refreshMs: 60_000 });
+  assert.deepEqual(unknown.adapters, ["pi", "prime"]);
+  await unknown.close();
+});
+
+test("a failing prime source never costs the Pi rows in the same helper run", async () => {
+  let kind = "timeout";
+  const helper = createOccupancyHelper({ adapters: "pi,prime", token: "", refreshMs: 60_000, primePollMs: 0,
+    primeSocket: PRIME_SOCKET,
+    primeStat: () => ({ isSocket: () => true }),
+    primeRun: async () => ({ kind }),
+    primeStatModels: () => ({ mtimeMs: 1, size: 10 }),
+    primeReadModels: () => JSON.stringify({ providers: {} }),
+    piStateDir: process.env.OCCUPANCY_PI_STATE_DIR,
+  });
+  try {
+    for (let attempt = 1; attempt <= 3; attempt += 1) await helper.refresh();
+    const payload = helper.payload();
+    assert.equal(payload.adapters.prime.coverage, "unavailable");
+    assert.equal(payload.adapters.prime.rows, 0);
+    assert.equal(payload.adapters.prime.error, "Prime CLI timed out");
+    assert.equal(payload.rows.some((row) => row.harness === "prime"), false);
+    assert.ok(["supported", "unavailable", "partial"].includes(payload.adapters.pi.coverage));
+    kind = "exit";
+    await helper.refresh();
+    assert.equal(helper.payload().adapters.prime.error, "Prime CLI exited non-zero");
+  } finally { await helper.close(); }
+});
+
+test("the prime slot keeps its own 5 s cadence inside a faster helper refresh", async () => {
+  let runs = 0;
+  const helper = createOccupancyHelper({ adapters: "prime", token: "", refreshMs: 60_000, primePollMs: 5000,
+    primeSocket: PRIME_SOCKET,
+    primeStat: () => ({ isSocket: () => true }),
+    primeRun: async () => { runs += 1; return { kind: "ok", stdout: JSON.stringify({ sessions: [] }) }; },
+    primeStatModels: () => ({ mtimeMs: 1, size: 10 }),
+    primeReadModels: () => JSON.stringify({ providers: {} }),
+  });
+  try {
+    await helper.refresh();
+    await helper.refresh();
+    await helper.refresh();
+    assert.equal(runs, 1, "three fast refreshes must not spawn three Prime processes");
+  } finally { await helper.close(); }
+});
+
+test("a stopped Prime daemon publishes zero rows and no stale ones", async () => {
+  let running = true;
+  const helper = createOccupancyHelper({ adapters: "prime", token: "", refreshMs: 60_000, primePollMs: 0,
+    primeSocket: PRIME_SOCKET,
+    primeStat: () => ({ isSocket: () => running }),
+    primeRun: async () => ({ kind: "ok", stdout: JSON.stringify({ sessions: [PRIME_SESSION] }) }),
+    primeStatModels: () => ({ mtimeMs: 1, size: 10 }),
+    primeReadModels: () => JSON.stringify({ providers: { "spark-tf": { baseUrl: "http://172.17.0.1:8001/v1" } } }),
+  });
+  try {
+    await helper.refresh();
+    assert.equal(helper.payload().adapters.prime.rows, 1);
+    assert.equal(helper.payload().rows.length, 1);
+
+    running = false;
+    await helper.refresh();
+    const payload = helper.payload();
+    assert.equal(payload.adapters.prime.rows, 0);
+    assert.equal(payload.adapters.prime.stale, false);
+    assert.equal(payload.adapters.prime.error, "Prime daemon is not running");
+    assert.equal(payload.rows.length, 0, "last session's row must not survive a stopped daemon");
+
+    // A later fast refresh must not resurrect it either.
+    await helper.refresh();
+    assert.equal(helper.payload().rows.length, 0);
+  } finally { await helper.close(); }
+});
