@@ -127,12 +127,33 @@ test("kernel errors: first sample is a baseline, a rise raises an event and a fi
   assert.deepEqual(ids(h.evaluate(g(4, 1))), ["oom"]);
 });
 
-test("concurrency: only with two different models and busy memory", () => {
+test("concurrency: needs two models and a genuinely tight pool, not just a high percentage", () => {
   const h = new HealthEvaluator();
   const llm = [{ available: true, modelId: "a" }, { available: true, modelId: "b" }];
-  assert.deepEqual(h.evaluate({ llm, unifiedMemory: { total: 1, available: 99999, percentage: 40 } }), []);
-  assert.deepEqual(ids(h.evaluate({ llm, unifiedMemory: { total: 1, available: 99999, percentage: 80 } })), ["concurrency"]);
-  assert.deepEqual(h.evaluate({ llm: [llm[0], { ...llm[0] }], unifiedMemory: { percentage: 90 } }), []);
+  // A 512 GB pool at 74 % keeps 135 GB free: two models there are not at risk.
+  assert.deepEqual(h.evaluate({ llm, unifiedMemory: { total: 524288, available: 138240, percentage: 74 } }), []);
+  // The same percentage on a 128 GB Spark leaves ~33 GB free, under 64 GB: judged as before.
+  assert.deepEqual(ids(h.evaluate({ llm, unifiedMemory: { total: 131072, available: 33554, percentage: 74 } })), ["concurrency"]);
+  // Below 70 % a 128 GB Spark stays quiet, exactly as before.
+  assert.deepEqual(h.evaluate({ llm, unifiedMemory: { total: 131072, available: 45875, percentage: 65 } }), []);
+  // The 512 GB pool warns once its headroom falls under 15 % (here 61 GB free, 88 %).
+  assert.deepEqual(ids(h.evaluate({ llm, unifiedMemory: { total: 524288, available: 62915, percentage: 88 } })), ["concurrency"]);
+  // A 128 GB Spark pushed to 90 % (13 GB free) still warns.
+  const tight = h.evaluate({ llm, unifiedMemory: { total: 131072, available: 13107, percentage: 90 } });
+  assert.deepEqual(ids(tight), ["concurrency"]);
+  assert.match(tight[0].detail, /2 different models are serving while 90% of memory is in use\.$/);
+  // No absolute pair: the percentage fallback is the tighter line, not 70 %.
+  assert.deepEqual(h.evaluate({ llm, unifiedMemory: { percentage: 80 } }), []);
+  assert.deepEqual(ids(h.evaluate({ llm, unifiedMemory: { percentage: 85 } })), ["concurrency"]);
+  // One model, or two entries for the same model, is not concurrency.
+  // 4 GB free is tight for the concurrency rule but above the memory rule's line.
+  assert.deepEqual(h.evaluate({ llm: [llm[0]], unifiedMemory: { total: 131072, available: 4000, percentage: 97 } }), []);
+  assert.deepEqual(h.evaluate({ llm: [llm[0], { ...llm[0] }], unifiedMemory: { total: 131072, available: 4000, percentage: 97 } }), []);
+  // macOS pressure already covers the tight pool; normal pressure stays quiet.
+  assert.deepEqual(
+    h.evaluate({ llm, unifiedMemory: { total: 131072, available: 4000, percentage: 97, memoryPressure: "normal" } }),
+    []
+  );
 });
 
 test("link speed: warns under 1 Gb/s only when known and positive", () => {
