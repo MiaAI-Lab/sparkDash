@@ -137,6 +137,7 @@ function SparkCardImpl({
   const { t, i18n } = useTranslation("overview");
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
+  const memoryModel = memoryModelFor(spark.kind, spark.platform, um);
   const online = spark.online;
   // A NAS has no GPU: its card shows RAM/CPU instead of the VRAM/GPU rows.
   const isNas = spark.kind === "nas";
@@ -153,10 +154,14 @@ function SparkCardImpl({
   const fmtTemp = (c: number) => `${temperatureUnit === "fahrenheit" ? toF(c) : Math.round(c)}${unitSuffix}`;
   const tempMax = temperatureUnit === "fahrenheit" ? 212 : 100;
   const tempVal = temperatureUnit === "fahrenheit" ? toF(tempRaw) : tempRaw;
-  const memPct = gpu?.vram?.percentage ?? um?.percentage ?? 0;
-  const memUsed = gpu?.vram?.used ?? um?.used ?? 0;
-  const memTotal = gpu?.vram?.total ?? um?.total ?? 0;
-  const memAvail = gpu?.vram?.available ?? um?.available ?? 0;
+  // The pool view only replaces the driver view on unified-memory *hosts* (an AMD APU
+  // carve-out would otherwise read as a 1 GB VRAM bar). Spark and Mac units keep the
+  // gpu.vram reading in the single-bar fallback; the server stamps memoryModel.
+  const unified = memoryModel === "unified" && spark.kind === "host" && um && um.total > 0 ? um : null;
+  const memPct = unified?.percentage ?? gpu?.vram?.percentage ?? um?.percentage ?? 0;
+  const memUsed = unified?.used ?? gpu?.vram?.used ?? um?.used ?? 0;
+  const memTotal = unified?.total ?? gpu?.vram?.total ?? um?.total ?? 0;
+  const memAvail = unified?.available ?? gpu?.vram?.available ?? um?.available ?? 0;
   const vramAvailable = gpu?.metricAvailability?.vramUsed !== false && gpu?.metricAvailability?.vramTotal !== false;
   const breakdown = gpu && vramAvailable && vramContext ? computeVramBreakdown(gpu.vram, gpu.processes, vramContext) : null;
   const throttle = gpu?.throttle;
@@ -520,7 +525,7 @@ function SparkCardImpl({
                 />
               ) : gpu ? (
                 <Bar
-                  label={gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
+                  label={unified ? t("memory.unifiedMemory") : gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
                   caption={vramAvailable && memTotal > 0 ? `${fmtStorage(memUsed, false)} / ${fmtStorage(memTotal, true)}` : "—"}
                   pct={vramAvailable ? memPct : 0}
                   color={memColor}
@@ -536,7 +541,7 @@ function SparkCardImpl({
                   color={ringColor}
                 />
               )}
-              {(spark.kind === "host" || isNas) && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
+              {(spark.kind === "host" || isNas) && !unified && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
                 <Bar
                   label={t("card.ram")}
                   caption={`${fmtStorage(spark.metrics.ram.used, false)} / ${fmtStorage(spark.metrics.ram.total, true)}`}
@@ -613,7 +618,7 @@ function SparkCardImpl({
               ) : null}
             </div>
           </div>
-          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModelFor(spark.kind, spark.platform)].low} /> : null}
+          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModel].low} /> : null}
           {role === "worker" ? (
             <div className="ov-launch ov-launch--worker">
               <div className="eyebrow">{t("card.workerOfLabel")}</div>

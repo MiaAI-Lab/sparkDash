@@ -37,6 +37,25 @@ function spark1() {
   return spark;
 }
 
+/** specter-strix-halo as observed live: an AMD APU whose 1 GB VRAM carve-out sits in a 124 GB pool. */
+function apuHost() {
+  const spark = makeSpark("apu");
+  Object.assign(spark, { kind: "host" });
+  spark.metrics.gpu!.vram = { used: 152, total: 1_024, available: 872, percentage: 15 };
+  spark.metrics.unifiedMemory = {
+    memoryModel: "unified",
+    total: 127_429,
+    gpuUsed: 0,
+    cpuUsed: 47_109,
+    used: 47_109,
+    available: 80_320,
+    percentage: 37,
+    oomRisk: null,
+    bandwidth: { current: 0, peak: 400 },
+  };
+  return spark;
+}
+
 /** spark-2 as observed live: a worker whose python3 rank holds 97.6 GB. */
 function workerOf(headId: string) {
   const spark = makeSpark("spark-2");
@@ -117,6 +136,16 @@ describe("Overview VRAM bar", () => {
     expect(bar.getAttribute("aria-valuenow")).toBe("81");
     // Plain Available line, no headroom tone.
     expect(availableStat(card)!.textContent).toBe("7.2 GB");
+  });
+
+  it("with the setting off, an APU host reads the unified pool, not the VRAM carve-out", () => {
+    const { container } = render(<OverviewPage sparks={[apuHost()]} showVramBreakdown={false} />);
+    const card = cards(container)[0];
+    const bar = card.querySelector<HTMLElement>('[role="progressbar"][aria-label="Unified memory"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("37");
+    // The 1 GB carve-out and a duplicate RAM bar must not render beside the pool bar.
+    expect(card.querySelector('[role="progressbar"][aria-label="VRAM"]')).toBeNull();
+    expect(card.querySelector('[role="progressbar"][aria-label="RAM"]')).toBeNull();
   });
 
   it("with the setting off, the RTX host keeps its red bar", () => {

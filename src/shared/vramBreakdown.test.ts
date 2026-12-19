@@ -79,6 +79,34 @@ describe("headroomTone", () => {
     expect(memoryModelFor("spark")).toBe("unified");
     expect(memoryModelFor(undefined)).toBe("unified");
   });
+
+  it("the server's own classification wins over the kind/platform guess", () => {
+    // An APU host: small VRAM carve-out out of one system pool.
+    expect(memoryModelFor("host", "linux", { memoryModel: "unified" })).toBe("unified");
+    // A discrete host whose GPU happens to be AMD.
+    expect(memoryModelFor("host", "linux", { memoryModel: "discrete" })).toBe("discrete");
+    // A Spark or Mac stays unified even if a stale snapshot says otherwise.
+    expect(memoryModelFor("spark", "linux", { memoryModel: "discrete" })).toBe("discrete");
+    // No classification (older server) keeps the old guess.
+    expect(memoryModelFor("host", "linux", {})).toBe("discrete");
+    expect(memoryModelFor("host", "linux", null)).toBe("discrete");
+  });
+
+  it("vramContextFor passes the snapshot's classification to the model", () => {
+    const unit = {
+      id: "apu",
+      name: "apu",
+      kind: "host",
+      platform: "linux",
+      metrics: {
+        unifiedMemory: { total: 124_000, gpuUsed: 0, cpuUsed: 46_000, available: 78_000, percentage: 37, memoryModel: "unified" as const },
+        gpu: { vendors: ["amd"], vram: { used: 152, total: 1024, available: 872, percentage: 15 }, processes: [] },
+      },
+    } as unknown as ServingUnitLike;
+    const ctx = vramContextFor(unit, [unit]);
+    expect(ctx.model).toBe("unified");
+    expect(ctx.unified?.total).toBe(124_000);
+  });
 });
 
 describe("isLlmServing / servingEndpoint", () => {
