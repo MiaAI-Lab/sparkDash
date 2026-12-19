@@ -1,5 +1,6 @@
 import enServerMessages from "../locales/en/serverMessages.json";
 import zhServerMessages from "../locales/zh-CN/serverMessages.json";
+import koServerMessages from "../locales/ko/serverMessages.json";
 import { createInstance } from "i18next";
 import { initReactI18next } from "react-i18next";
 import enSettings from "../locales/en/settings.json";
@@ -55,7 +56,25 @@ import zhStorage from "../locales/zh-CN/storage.json";
 import zhTWStorage from "../locales/zh-TW/storage.json";
 import zhTWServerMessages from "../locales/zh-TW/serverMessages.json";
 
-export type Locale = "en" | "zh-CN" | "zh-TW";
+import koSettings from "../locales/ko/settings.json";
+import koLanguage from "../locales/ko/language.json";
+import koShell from "../locales/ko/shell.json";
+import koOverview from "../locales/ko/overview.json";
+import koSpark from "../locales/ko/spark.json";
+import koStatistics from "../locales/ko/statistics.json";
+import koActivity from "../locales/ko/activity.json";
+import koDevices from "../locales/ko/devices.json";
+import koHardware from "../locales/ko/hardware.json";
+import koBenchmarks from "../locales/ko/benchmarks.json";
+import koTooleval from "../locales/ko/tooleval.json";
+import koToolMessages from "../locales/ko/toolMessages.json";
+import koShareCards from "../locales/ko/shareCards.json";
+import koShowcase from "../locales/ko/showcase.json";
+import koTraining from "../locales/ko/training.json";
+import koApiKeys from "../locales/ko/apiKeys.json";
+import koStorage from "../locales/ko/storage.json";
+
+export type Locale = "en" | "zh-CN" | "zh-TW" | "ko";
 export const LOCALE_STORAGE_KEY = "sparkdash-locale";
 
 export function normalizeLocale(value: string | null | undefined): Locale | null {
@@ -63,6 +82,7 @@ export function normalizeLocale(value: string | null | undefined): Locale | null
   const tag = value.toLowerCase().replace(/_/g, "-");
   if (tag === "en" || tag.startsWith("en-")) return "en";
   if (tag === "zh-tw" || tag === "zh-hk" || tag === "zh-mo" || tag === "zh-hant" || tag.startsWith("zh-hant-")) return "zh-TW";
+  if (tag === "ko" || tag.startsWith("ko-")) return "ko";
   if (tag === "zh" || tag === "zh-cn" || tag === "zh-sg" || tag === "zh-my" || tag === "zh-hans" || tag.startsWith("zh-hans-")) return "zh-CN";
   return null;
 }
@@ -83,10 +103,11 @@ void i18n.use(initReactI18next).init({
     en: { settings: enSettings, language: enLanguage, shell: enShell, overview: enOverview, spark: enSpark, activity: enActivity, statistics: enStatistics, devices: enDevices, hardware: enHardware, shareCards: enShareCards, toolMessages: enToolMessages, tooleval: enTooleval, benchmarks: enBenchmarks, showcase: enShowcase, apiKeys: enApiKeys, training: enTraining, storage: enStorage, serverMessages: enServerMessages },
     "zh-CN": { settings: zhSettings, language: zhLanguage, shell: zhShell, overview: zhOverview, spark: zhSpark, activity: zhActivity, statistics: zhStatistics, devices: zhDevices, hardware: zhHardware, shareCards: zhShareCards, toolMessages: zhToolMessages, tooleval: zhTooleval, benchmarks: zhBenchmarks, showcase: zhShowcase, apiKeys: zhApiKeys, training: zhTraining, storage: zhStorage, serverMessages: zhServerMessages },
     "zh-TW": { settings: zhTWSettings, language: zhTWLanguage, shell: zhTWShell, overview: zhTWOverview, spark: zhTWSpark, activity: zhTWActivity, statistics: zhTWStatistics, devices: zhTWDevices, hardware: zhTWHardware, shareCards: zhTWShareCards, toolMessages: zhTWToolMessages, tooleval: zhTWTooleval, benchmarks: zhTWBenchmarks, showcase: zhTWShowcase, apiKeys: zhTWApiKeys, training: zhTWTraining, storage: zhTWStorage, serverMessages: zhTWServerMessages },
+    ko: { settings: koSettings, language: koLanguage, shell: koShell, overview: koOverview, spark: koSpark, activity: koActivity, statistics: koStatistics, devices: koDevices, hardware: koHardware, shareCards: koShareCards, toolMessages: koToolMessages, tooleval: koTooleval, benchmarks: koBenchmarks, showcase: koShowcase, apiKeys: koApiKeys, training: koTraining, storage: koStorage, serverMessages: koServerMessages },
   },
   lng: detectLocale(),
   fallbackLng: "en",
-  supportedLngs: ["en", "zh-CN", "zh-TW"],
+  supportedLngs: ["en", "zh-CN", "zh-TW", "ko"],
   load: "currentOnly",
   defaultNS: "settings",
   ns: ["settings", "language", "shell", "overview", "spark", "activity", "statistics", "devices", "hardware", "shareCards", "toolMessages", "tooleval", "benchmarks", "showcase", "apiKeys", "training", "storage", "serverMessages"],

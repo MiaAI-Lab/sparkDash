@@ -39,6 +39,7 @@ export function ActivityPage({ sparks, onSelectSpark }: { sparks: SparkSnapshot[
   const { severityLabels, categoryLabels } = useActivityLabels();
   const locale = i18n.resolvedLanguage === "zh-TW" ? "zh-TW"
     : i18n.resolvedLanguage === "zh-CN" ? "zh-CN"
+    : i18n.resolvedLanguage === "ko" ? "ko-KR"
       : "en-US";
 const ACTIVITY_CLEAR = [
   { id: "7d", label: t("clear.older7d"), ask: t("clear.older7dAsk"), arg: 7 * DAY_MS },
