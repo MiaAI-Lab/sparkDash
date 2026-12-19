@@ -72,7 +72,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap", "strata"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap", "strata"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -207,7 +207,7 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -268,6 +268,11 @@ export class LlmProbe {
     this._basaltWindows = new Map();
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
+    /** Previous rexl3 /metrics `rexl3_completion_tokens_total` (cumulative output tokens). */
+    this._rexl3PrevGen = null;
+    /** Previous rexl3 prefill-window counters: cached and computed prefill tokens. */
+    this._rexl3PrevCached = null;
+    this._rexl3PrevComputed = null;
     /**
      * Average decode tok/s of ONE stream (TensorFold): 1 / mean seconds per
      * output token over the last poll window, from the server's own TPOT
@@ -805,6 +810,9 @@ export class LlmProbe {
     this._basaltWindows = new Map();
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
+    this._rexl3PrevGen = null;
+    this._rexl3PrevCached = null;
+    this._rexl3PrevComputed = null;
     this.perStreamTps = null;
     this._tensorfoldTpotCount = null;
     this._tensorfoldTpotSum = null;
@@ -913,6 +921,7 @@ export class LlmProbe {
       this.backendType !== "ollama" &&
       this.backendType !== "ds4" &&
       this.backendType !== "exl3" &&
+      this.backendType !== "rexl3" &&
       this.backendType !== "q27" &&
       this.backendType !== "locals" &&
       this.backendType !== "splash" &&
@@ -982,11 +991,11 @@ export class LlmProbe {
 
   /**
    * Classify an OpenAI-compatible server: LM Studio, Ollama, ds4, SGLang,
-   * EXL3, q27, TensorFold, FreeToken, Flare, Pico, or vLLM (default).
+   * EXL3, rexl3, q27, TensorFold, FreeToken, Flare, Pico, or vLLM (default).
    * @param {unknown} ownedBy
    * @param {boolean} [flareCard] `/v1/models` carried Flare's `flare` object (its
    *   `owned_by` is the generic "local", so the card shape is the signal)
-   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "flare" | "pico" | "basalt" | "vllm">}
+   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "rexl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "flare" | "pico" | "basalt" | "vllm">}
    */
   async _classifyOpenAIBackend(ownedBy, flareCard = false) {
     // An owned_by that is exactly an engine's own name is classified from the card alone: detection
@@ -1378,6 +1387,9 @@ export class LlmProbe {
       if (/ds4/i.test(owned)) this.backendType = "ds4";
       else if (/sglang/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "sglang";
+      } else if (/^rexl3$/i.test(owned) && this.backendType !== "ds4") {
+        // Exact match: "rexl3" contains the substring "exl3" and must not ride that branch.
+        this.backendType = "rexl3";
       } else if (/exl3/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "exl3";
       } else if (/tensorfold/i.test(owned) && this.backendType !== "ds4") {
@@ -1455,6 +1467,19 @@ export class LlmProbe {
         this._markUnmeasured("metrics request failed");
       }
       if (this.measurementValid) await this._refreshBasaltVersion();
+      return this._getSnapshot();
+    }
+
+    // rexl3: Prometheus-only engine (REXL3 runtime). /health is only {"status":"ok"};
+    // every live number is a rexl3_* series on /metrics.
+    if (this.backendType === "rexl3") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        if (res.ok) this._applyRexl3Metrics(await res.text(), dtSec);
+        else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+      } catch {
+        this._markUnmeasured("metrics request failed");
+      }
       return this._getSnapshot();
     }
 
@@ -3304,6 +3329,139 @@ export class LlmProbe {
     );
     const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
     this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+  }
+
+  /**
+   * rexl3: Prometheus-only engine (REXL3 runtime, sealed bundle). Its /health is only
+   * {"status":"ok"}; every live number is a rexl3_* series on /metrics: cumulative token
+   * totals, sequence/slot gauges, the KV pool, prefix cache, TTFT/E2E/ITL histograms and
+   * MTP spec-decode counters. Best effort: text without rexl3_* series changes nothing.
+   * @param {string} txt `GET /metrics` body
+   * @param {number} dtSec seconds since the previous poll
+   */
+  _applyRexl3Metrics(txt, dtSec) {
+    if (typeof txt !== "string" || !txt.includes("rexl3_")) return;
+
+    // Engine identity and state. The version rides on rexl3_build_info's labels
+    // (the ignis_build_info shape); the one-hot rexl3_engine_state marks the
+    // current state, and only "ok" — resident and serving — reads as Active on
+    // the Engine tile. loading/draining/degraded/failed clear a previous Active
+    // rather than keep it; a build without the series leaves the tile unreported.
+    const version = /^rexl3_build_info\{[^}]*\bversion="([^"]+)"[^}]*\}/m.exec(txt);
+    if (version) this.engineVersion = version[1].trim() || this.engineVersion;
+    const engineState = this._getPromMetricLabeled(txt, "rexl3_engine_state", "state", "ok");
+    if (engineState === 1) this.gpuMemoryUtilization = 1;
+    else if (engineState === 0) this.gpuMemoryUtilization = null;
+
+    // Occupancy this poll: active sequences fill slots, the queue waits, and the
+    // engine's own prefilling gauge splits a busy engine between prefill and decode.
+    const active = this._getPromMetric(txt, "rexl3_active_sequences");
+    const prefilling = this._getPromMetric(txt, "rexl3_prefilling_sequences");
+    const queue = this._getPromMetric(txt, "rexl3_queue_depth");
+    const slots = this._getPromMetric(txt, "rexl3_slots_total");
+    if (Number.isFinite(active)) {
+      this.requestsRunning = active;
+      this.slotsActive = active;
+    }
+    if (Number.isFinite(slots)) this.slotsTotal = slots;
+    if (Number.isFinite(queue)) this.requestsWaiting = queue;
+    if (Number.isFinite(prefilling)) this.prefillActive = prefilling > 0;
+    if (Number.isFinite(active) && Number.isFinite(prefilling)) {
+      this.decodeActive = active > 0 && active > prefilling;
+    }
+
+    // Cumulative output tokens → total + live decode rate (counter diff). The first
+    // sample seeds the baseline; a lifetime total is not a rate (#326).
+    const completion = this._getPromMetric(txt, "rexl3_completion_tokens_total");
+    if (Number.isFinite(completion) && completion >= 0) {
+      this.totalOutputTokens = completion;
+      this.lastTokenCounts.output = completion;
+      const prev = this._rexl3PrevGen;
+      if (dtSec > 0 && prev != null && completion >= prev) {
+        this.generationTps = Math.round(((completion - prev) / dtSec) * 100) / 100;
+        this.generationTpsSource = "window";
+      } else {
+        this.generationTps = 0;
+      }
+      this._rexl3PrevGen = completion;
+    }
+
+    // Prompt accounting: all input tokens (including prefix-cache hits), the cached
+    // share, and the computed prefill tokens the engine actually processed.
+    const prompt = this._getPromMetric(txt, "rexl3_prompt_tokens_total");
+    const cached = this._getPromMetric(txt, "rexl3_prefill_tokens_cached_total");
+    const computed = this._getPromMetric(txt, "rexl3_prefill_tokens_processed_total");
+    if (Number.isFinite(prompt) && prompt >= 0) {
+      this.totalPromptTokens = prompt;
+      this.lastTokenCounts.input = prompt;
+    }
+    if (Number.isFinite(cached) && cached >= 0) {
+      this.totalCachedTokens = Number.isFinite(prompt) ? Math.min(cached, prompt) : cached;
+    }
+
+    // Prefill rate is the computed-token window diff: prompt tokens are mostly
+    // prefix-cache hits, so the cached share gets its own series and never inflates
+    // the headline rate (the v2.32.0 TensorFold lesson).
+    if (dtSec > 0) {
+      const perSecond = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
+      const dComputed =
+        Number.isFinite(computed) && this._rexl3PrevComputed != null && computed >= this._rexl3PrevComputed
+          ? computed - this._rexl3PrevComputed
+          : null;
+      const dCached =
+        Number.isFinite(cached) && this._rexl3PrevCached != null && cached >= this._rexl3PrevCached
+          ? cached - this._rexl3PrevCached
+          : null;
+      if (dComputed != null) {
+        this.prefillTps = perSecond(dComputed);
+        this.uncachedPrefillTps = this.prefillTps;
+      }
+      if (dCached != null) this.cachedPrefillTps = perSecond(dCached);
+    }
+    if (Number.isFinite(cached)) this._rexl3PrevCached = cached;
+    if (Number.isFinite(computed)) this._rexl3PrevComputed = computed;
+
+    // KV pool: engine tokens in use over the pool; the usage % alone when the pool
+    // size is absent (the vLLM convention).
+    const kvUsed = this._getPromMetric(txt, "rexl3_kv_pool_tokens_used");
+    const kvPool = this._getPromMetric(txt, "rexl3_kv_pool_tokens");
+    const kvRatio = this._getPromMetric(txt, "rexl3_kv_cache_usage_ratio");
+    if (Number.isFinite(kvUsed) && Number.isFinite(kvPool) && kvPool > 0) {
+      this.kvCacheTokens = kvUsed;
+      this.kvCacheTokensAvailable = kvPool;
+      this.kvCacheUsage = Math.min(1, Math.max(0, kvUsed / kvPool));
+      this.kvCacheUsageBasis = "pool";
+    } else if (Number.isFinite(kvRatio)) {
+      this.kvCacheUsage = Math.min(1, Math.max(0, kvRatio));
+    }
+
+    // Prefix cache: the engine's own hit ratio plus its cumulative counters.
+    const hitRatio = this._getPromMetric(txt, "rexl3_prefix_cache_hit_ratio");
+    if (Number.isFinite(hitRatio)) this.prefixCacheHitRate = hitRatio;
+    const lookups = this._getPromMetric(txt, "rexl3_prefix_cache_lookups_total");
+    const hits = this._getPromMetric(txt, "rexl3_prefix_cache_hits_total");
+    if (Number.isFinite(lookups)) this.prefixCacheQueriesTotal = lookups;
+    if (Number.isFinite(hits)) this.prefixCacheHitsTotal = hits;
+
+    // MTP spec-decode acceptance: accepted / drafted, engine-wide.
+    const drafted = this._getPromMetric(txt, "rexl3_spec_drafted_total");
+    const accepted = this._getPromMetric(txt, "rexl3_spec_accepted_total");
+    if (Number.isFinite(drafted) && drafted >= 0) this.mtpDraftedTotal = drafted;
+    if (Number.isFinite(accepted) && accepted >= 0) this.mtpAcceptedTotal = accepted;
+    if (Number.isFinite(drafted) && drafted > 0 && Number.isFinite(accepted)) {
+      this.mtpAcceptanceRate = Math.round((accepted / drafted) * 10000) / 10000;
+    }
+
+    // Latency p95s from the engine's own histograms.
+    const ttftHist = this._parseHistogram(txt, "rexl3_request_ttft_seconds", "rexl3_request_ttft_seconds_count");
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+    const e2eHist = this._parseHistogram(txt, "rexl3_request_e2e_seconds", "rexl3_request_e2e_seconds_count");
+    const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
+    this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+    const itlHist = this._parseHistogram(txt, "rexl3_token_batch_itl_seconds", "rexl3_token_batch_itl_seconds_count");
+    const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
+    this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
   }
 
   /**
@@ -5496,7 +5654,7 @@ export class LlmProbe {
       modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold, ignis, llama.cpp and basalt report a version we read today; other backends stay null.
+       * Only vLLM, TensorFold, ignis, llama.cpp, basalt and rexl3 report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
@@ -5507,7 +5665,8 @@ export class LlmProbe {
           this.backendType === "tensorfold" ||
           this.backendType === "ignis" ||
           this.backendType === "llama.cpp" ||
-          this.backendType === "basalt")
+          this.backendType === "basalt" ||
+          this.backendType === "rexl3")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],
