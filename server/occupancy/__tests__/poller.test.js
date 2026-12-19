@@ -20,7 +20,7 @@ function writeHelpers(helpers) {
 }
 
 const goodRow = {
-  harness: "opencode",
+  harness: "dsh",
   sessionId: "s",
   title: "Kept",
   cwd: "",
@@ -34,14 +34,14 @@ function payload(rows, coverage = "supported") {
     schemaVersion: 1,
     observedAt: 10,
     stale: false,
-    adapters: { opencode: { coverage, stale: false, rows: rows.length, error: null } },
+    adapters: { dsh: { coverage, stale: false, rows: rows.length, error: null } },
     rows,
   };
 }
 
 describe("occupancy poller", { concurrency: 1 }, () => {
   test("a failed refresh keeps the last good rows and an empty success replaces them", async () => {
-    writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["opencode"], routes: [] }]);
+    writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["dsh"], routes: [] }]);
     let mode = "good";
     const poller = createOccupancyPoller({
       fetchImpl: async () => {
@@ -55,7 +55,7 @@ describe("occupancy poller", { concurrency: 1 }, () => {
     assert.equal(poller.caches().get("mac").rows.length, 1);
     assert.equal(poller.caches().get("mac").stale, false);
     assert.equal(poller.health().get("mac").coverage, "supported");
-    assert.equal(poller.health().get("mac").adapters.opencode.coverage, "partial");
+    assert.equal(poller.health().get("mac").adapters.dsh.coverage, "partial");
 
     mode = "down";
     await poller.tick();
@@ -73,7 +73,7 @@ describe("occupancy poller", { concurrency: 1 }, () => {
   });
 
   test("the first failure does not invent an empty healthy list", async () => {
-    writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["opencode"], routes: [] }]);
+    writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["dsh"], routes: [] }]);
     const poller = createOccupancyPoller({
       fetchImpl: async () => {
         throw new Error("down");
@@ -116,8 +116,8 @@ describe("occupancy poller", { concurrency: 1 }, () => {
 
   test("each helper is fetched with its own token", async () => {
     writeHelpers([
-      { id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["opencode"], routes: [] },
-      { id: "other", enabled: true, url: "http://127.0.0.2/occupancy", harnesses: ["opencode"], routes: [] },
+      { id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["dsh"], routes: [] },
+      { id: "other", enabled: true, url: "http://127.0.0.2/occupancy", harnesses: ["dsh"], routes: [] },
     ]);
     saveHelperTokens(new Map([["mac", "tok-a"], ["other", "tok-b"]]));
     const seen = [];
@@ -139,7 +139,7 @@ describe("occupancy poller", { concurrency: 1 }, () => {
 });
 
 test("snapshots do not read config and corrupt refresh keeps last good routes", async () => {
-  writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["opencode"], routes: [] }]);
+  writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["dsh"], routes: [] }]);
   const poller = createOccupancyPoller({ fetchImpl: async () => payload([goodRow]) });
   try {
     await poller.tick();
@@ -165,7 +165,7 @@ test("snapshots do not read config and corrupt refresh keeps last good routes", 
 });
 
 test("corrupt helper config cannot escape polling or core snapshots", async () => {
-  writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["opencode"], routes: [] }]);
+  writeHelpers([{ id: "mac", enabled: true, url: "http://127.0.0.1/occupancy", harnesses: ["dsh"], routes: [] }]);
   const poller = createOccupancyPoller({ fetchImpl: async () => payload([]) });
   try {
     await poller.tick();
@@ -190,8 +190,8 @@ test("a disconnected helper cannot stall a healthy neighbor or the next refresh"
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   writeHelpers([
-    { id: "broken", url: `${base}/broken`, harnesses: ["opencode"], routes: [] },
-    { id: "healthy", url: `${base}/good`, harnesses: ["opencode"], routes: [] },
+    { id: "broken", url: `${base}/broken`, harnesses: ["dsh"], routes: [] },
+    { id: "healthy", url: `${base}/good`, harnesses: ["dsh"], routes: [] },
   ]);
   const poller = createOccupancyPoller({ fetchImpl: (url, opts) => fetchHelper(url, { ...opts, timeoutMs: 1000 }) });
   t.after(() => poller.stop());
