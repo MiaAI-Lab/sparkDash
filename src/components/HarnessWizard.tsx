@@ -21,10 +21,8 @@ const HARNESSES = [
   { id: "prime", label: "Prime" },
 ] as const;
 
-/** Pi and Prime are placed by their request destination, so they never get a folder route. */
-const PI_HARNESS = "pi";
-const PRIME_HARNESS = "prime";
-const NO_ROUTE_HARNESSES = new Set([PI_HARNESS, PRIME_HARNESS]);
+/** Pi, oh-my-pi and Prime are placed by their request destination, so they never get a folder route. */
+const DESTINATION_ONLY_HARNESSES = new Set(["pi", "omp", "prime"]);
 
 export interface HarnessSparkOption {
   id: string;
@@ -94,9 +92,9 @@ function preferredSpark(sparks: HarnessSparkOption[], sparkId?: string) {
 
 function withRoutes(draft: Draft, sparks: HarnessSparkOption[], sparkId?: string): Draft {
   const spark = preferredSpark(sparks, sparkId);
-  const routes = draft.routes.filter((route) => draft.harnesses.includes(route.harness) && !NO_ROUTE_HARNESSES.has(route.harness));
+  const routes = draft.routes.filter((route) => draft.harnesses.includes(route.harness) && !DESTINATION_ONLY_HARNESSES.has(route.harness));
   for (const harness of draft.harnesses) {
-    if (NO_ROUTE_HARNESSES.has(harness)) continue;
+    if (DESTINATION_ONLY_HARNESSES.has(harness)) continue;
     if (routes.some((route) => route.harness === harness)) continue;
     routes.push({
       harness,
@@ -153,7 +151,7 @@ function toInput(helper: OccupancyHelper): OccupancyHelperInput {
 
 function routesFromDraft(routes: RouteDraft[]): OccupancyRoute[] {
   return routes
-    .filter((route) => route.sparkId && route.port && !NO_ROUTE_HARNESSES.has(route.harness))
+    .filter((route) => route.sparkId && route.port && !DESTINATION_ONLY_HARNESSES.has(route.harness))
     .map((route) => ({
       harness: route.harness,
       sparkId: route.sparkId,
@@ -396,8 +394,11 @@ export function HarnessWizard({ open, onClose, sparks, sparkId }: HarnessWizardP
               {step === 2 && (
                 <div className="harness-routes">
                   <p className="bench-sheet__hint">{t("harness.routesHelp")}</p>
-                  {draft.harnesses.includes(PI_HARNESS) && (
+                  {draft.harnesses.includes("pi") && (
                     <p className="bench-sheet__hint">{t("harness.piNoRoute")}</p>
+                  )}
+                  {draft.harnesses.includes("omp") && (
+                    <p className="bench-sheet__hint">{t("harness.ompNoRoute")}</p>
                   )}
                   {draft.routes.map((route, index) => (
                     <div key={`${route.harness}-${index}`}>
