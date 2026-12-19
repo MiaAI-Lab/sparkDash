@@ -415,3 +415,57 @@ test("MacSystemCollector does not flag Moderate powermetrics thermal pressure as
   assert.equal(heavy.throttle.active, true);
   assert.equal(heavy.throttle.reason, "thermal");
 });
+
+test("MacSystemCollector falls back to unprivileged macmon when sudo powermetrics is unavailable (#529)", async () => {
+  const macmonOut = JSON.stringify({
+    gpu_usage: [1398, 0.42],
+    gpu_power: 18.44,
+    cpu_power: 6.26,
+    sys_power: 31.82,
+    temp: { cpu_temp_avg: 51.3, gpu_temp_avg: 49.7 },
+    soc: { chip_name: "Apple M4 Max" },
+  });
+  const { collector, calls } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return "";
+    if (cmd.includes("macmon")) return macmonOut;
+    if (cmd.includes("python3")) return fx("mactemp.json");
+    return snapshotOutput();
+  });
+
+  const gpu = await collector.collectGpu();
+  const cpu = await collector.collectCpu();
+  assert.equal(gpu.powermetricsAvailable, true);
+  assert.equal(gpu.usage, 42);
+  assert.equal(gpu.power.draw, 18.4);
+  assert.equal(gpu.power.systemDraw, 31.8);
+  assert.equal(gpu.throttle.smClockMHz, 1398);
+  assert.equal(gpu.metricAvailability.usage, true);
+  assert.equal(gpu.metricAvailability.powerDraw, true);
+  assert.equal(gpu.temperature, 52.61, "prefers SMC temperature when available");
+  assert.equal(cpu.draw, 6.3);
+  assert.equal(cpu.temperatureSource, "smc");
+  assert.equal(calls.filter((c) => c.includes("macmon")).length, 1, "GPU and CPU share one macmon sample");
+});
+
+test("MacSystemCollector uses macmon temperatures when both powermetrics and SMC probe are unavailable (#529)", async () => {
+  const macmonOut = JSON.stringify({
+    gpu_usage: [338, 0.05],
+    gpu_power: 0.4,
+    cpu_power: 1.2,
+    sys_power: 9.5,
+    temp: { cpu_temp_avg: 44.2, gpu_temp_avg: 41.8 },
+  });
+  const { collector } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return "";
+    if (cmd.includes("macmon")) return macmonOut;
+    if (cmd.includes("python3")) return "SPARKDASH_PYTHON3_UNAVAILABLE";
+    return snapshotOutput();
+  });
+
+  const gpu = await collector.collectGpu();
+  const cpu = await collector.collectCpu();
+  assert.equal(gpu.temperature, 41.8);
+  assert.equal(cpu.temperature, 44.2);
+  assert.equal(cpu.temperatureSource, "macmon");
+  assert.equal(cpu.draw, 1.2);
+});

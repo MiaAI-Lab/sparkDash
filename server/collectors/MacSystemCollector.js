@@ -354,6 +354,8 @@ export class MacSystemCollector extends SystemCollector {
     this._lastNet = null;
     this._lastPower = null;
     this._powermetricsBlockedUntil = 0;
+    this._lastMacmon = null;
+    this._macmonBlockedUntil = 0;
     /** @type {{ at: number, data: { cpu: object | null, gpu: object | null } } | null} */
     this._tempCache = null;
     /** @type {Promise<{ cpu: object | null, gpu: object | null } | null>} */
@@ -421,6 +423,24 @@ export class MacSystemCollector extends SystemCollector {
   }
 
   /**
+   * Unprivileged macmon fallback when `sudo -n powermetrics` is unavailable (#529).
+   * Shares SystemCollector._macmonSample()'s 1.5 s cache/in-flight dedup and backs off
+   * for 60 s when macmon is absent or fails so Macs without macmon stay quiet.
+   */
+  async _macmonFallback() {
+    if (Date.now() < this._macmonBlockedUntil) return null;
+    try {
+      const sample = await this._macmonSample(this._sshExec);
+      this._lastMacmon = sample;
+      return sample;
+    } catch {
+      this._macmonBlockedUntil = Date.now() + 60_000;
+      this._lastMacmon = null;
+      return null;
+    }
+  }
+
+  /**
    * SoC die and SSD temperatures from the HID thermal services (IOHIDEventSystemClient).
    * Unprivileged, but a full pass costs the remote ~0.1 s of CPU, so results are
    * cached for MACTEMP_TTL_MS and a failure backs off rather than being retried
@@ -479,12 +499,17 @@ export class MacSystemCollector extends SystemCollector {
     try {
       const [power, mem, temps] = await Promise.all([this._powermetrics(), this._unified(), this._temps()]);
       const base = this._defaultGpu();
+      const macmon = power ? null : await this._macmonFallback();
+      const r1 = (n) => Math.round(Number(n) * 10) / 10;
+      const macmonGpuTemp = macmon && Number.isFinite(Number(macmon.temp?.gpu_temp_avg)) && Number(macmon.temp.gpu_temp_avg) > 0
+        ? r1(macmon.temp.gpu_temp_avg)
+        : null;
       // powermetrics prints no die temperature on Apple Silicon; the GPU's thermal
       // sensors are AppleSMC Tg* keys, readable unprivileged. When the probe is
-      // unavailable the field stays null and `gpuUnavailable` is what the UI shows.
-      const gpuTemperature = temps?.gpu?.celsius ?? null;
+      // unavailable (and macmon is not answering) the field stays null.
+      const gpuTemperature = temps?.gpu?.celsius ?? macmonGpuTemp;
       const gpuUnavailable = gpuTemperature == null ? base.unavailable : [];
-      if (!power) {
+      if (!power && !macmon) {
         return tagCollectionResult({
           ...base,
           unavailable: gpuUnavailable,
@@ -494,6 +519,25 @@ export class MacSystemCollector extends SystemCollector {
           vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
           powermetricsAvailable: false,
           metricAvailability: macGpuAvailability({ powermetrics: false, temperature: gpuTemperature }),
+        }, mem.total > 0);
+      }
+      if (!power && macmon) {
+        const usage = Number.isFinite(Number(macmon.gpu_usage?.[1])) ? Math.round(Number(macmon.gpu_usage[1]) * 100) : null;
+        const draw = Number.isFinite(Number(macmon.gpu_power)) ? r1(macmon.gpu_power) : null;
+        const systemDraw = Number.isFinite(Number(macmon.sys_power)) ? r1(macmon.sys_power) : null;
+        const freq = Number.isFinite(Number(macmon.gpu_usage?.[0])) ? Math.round(Number(macmon.gpu_usage[0])) : 0;
+        return tagCollectionResult({
+          ...base,
+          unavailable: gpuUnavailable,
+          temperature: gpuTemperature,
+          usage,
+          power: { draw, limit: 0, systemDraw },
+          vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
+          processes: [],
+          throttle: this._buildThrottle({ swThermal: false, smClockMHz: freq }),
+          thermalPressure: null,
+          powermetricsAvailable: true,
+          metricAvailability: macGpuAvailability({ powermetrics: true, temperature: gpuTemperature, usage, powerDraw: draw, memory: mem.total }),
         }, mem.total > 0);
       }
       const thermal = macThermalThrottling(power.thermalPressure);
@@ -527,19 +571,31 @@ export class MacSystemCollector extends SystemCollector {
       const valid = parsedUsage != null && Number.isFinite(parsedUsage);
       const usage = valid ? parsedUsage : null;
       this.lastCpuUsagePct = usage;
-      const draw = Number.isFinite(this._lastPower?.cpuW) ? this._lastPower.cpuW : null;
+      const macmon = this._lastPower
+        ? null
+        : (this._lastMacmon ?? (Date.now() < this._powermetricsBlockedUntil ? await this._macmonFallback() : null));
+      const draw = Number.isFinite(this._lastPower?.cpuW)
+        ? this._lastPower.cpuW
+        : Number.isFinite(Number(macmon?.cpu_power))
+          ? Math.round(Number(macmon.cpu_power) * 10) / 10
+          : null;
+      const macmonCpuTemp = macmon && Number.isFinite(Number(macmon.temp?.cpu_temp_avg)) && Number(macmon.temp.cpu_temp_avg) > 0
+        ? Math.round(Number(macmon.temp.cpu_temp_avg) * 10) / 10
+        : null;
       // Mean over the AppleSMC Tp/Te/Ts group, the same convention
       // agents/macos/sparkdash_mac_agent.py uses. No Apple Silicon chip exposes a
       // sensor literally named "CPU temperature", so this is a group mean rather
       // than a per-cluster reading. See macTempProbe.py for the mapping.
-      const temperature = temps?.cpu?.celsius ?? null;
+      const temperature = temps?.cpu?.celsius ?? macmonCpuTemp;
       const measured = temperature != null;
       // CpuPanel picks its provenance tooltip from temperatureLabel: left unset,
       // the reading gets described as "an ACPI/board thermal zone", which is wrong
       // for Apple Silicon. "CPU" is what SystemCollector uses for a CPU sensor
       // group, and it keeps the tile titled simply "CPU temperature".
       const temperatureLabel = measured ? "CPU" : null;
-      const temperatureSource = measured ? temps?.cpu?.source ?? null : null;
+      const temperatureSource = temps?.cpu?.celsius != null
+        ? (temps.cpu.source ?? null)
+        : (macmonCpuTemp != null ? "macmon" : null);
       return tagCollectionResult(
         { usage, usageAvailable: valid, temperature, temperatureLabel, temperatureSource, draw, tdp: 0 },
         valid
