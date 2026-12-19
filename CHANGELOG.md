@@ -11,6 +11,7 @@ Format: version sections are listed newest first.
 
 ### Added
 - **The unified memory warning threshold is configurable.** The Health "memory" finding only warned below 3 GB available and could not be tuned for a host whose workload needs a different floor. **Settings → Unified memory alert** (`healthMemWarnGb`) now sets the available memory (GB) at which the finding warns, with the default still 3.0 and a **Reset to Default** button. The critical finding stays at 1.5 GB, so a value at or below it, outside 1.5–64, or not a number is refused (`400` from `PUT /api/settings`); an unusable `settings.json` falls back to 3.0. Alert notifications follow the configured limit because they reuse the finding, and the change applies on the next sample without a restart. Thanks to @deedaleet (#518).
+- **12-hour time.** **Settings → 12-hour time** (`hour12`, off by default) shows clock times as 9:04 PM instead of 21:04. The activity log, event details, chart axes, benchmarks, training reports and the other clocks follow one formatter that reads the setting. Off leaves the existing 24-hour formatting unchanged.
 - **Live Spark-cluster LLM observability and insights.** Added the LLM Servers view, per-endpoint history tracking on dedicated 5m/1h tiers, and request-time derived insights. Thanks @d3vnate (#441).
 - **Live TensorFold per-stream KV pool ratios** in the History KV tooltip. Thanks @markyu0401 (#440).
 - **Apple Silicon CPU and GPU temperatures over SSH** via an unprivileged AppleSMC probe. Thanks @songyaru (#479).
