@@ -113,10 +113,14 @@ test("tokenRequired mirrors exactly when the WebSocket upgrade and mutations dem
       // Without a token, the upgrade and a mutation are refused exactly when a token is required.
       assert.equal(!authorizeUpgrade(req()), tokenRequired, `ws upgrade ${label}`);
       assert.equal(!passesMiddleware(req({ method: "POST" })), tokenRequired, `mutation ${label}`);
-      if (tokenRequired) {
+      if (env.SPARKDASH_TOKEN) {
         // ...and the configured token is what unlocks them.
         assert.equal(authorizeUpgrade(req({ query: "s3cret" })), true, `ws upgrade with token ${label}`);
         assert.equal(passesMiddleware(req({ method: "POST", bearer: "s3cret" })), true, `mutation with token ${label}`);
+      } else if (tokenRequired) {
+        // When no token is configured on a closed remote bind, no supplied token can unlock it.
+        assert.equal(authorizeUpgrade(req({ query: "s3cret" })), false, `closed remote ws ${label}`);
+        assert.equal(passesMiddleware(req({ method: "POST", bearer: "s3cret" })), false, `closed remote mutation ${label}`);
       }
     });
   }
