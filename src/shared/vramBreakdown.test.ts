@@ -317,4 +317,20 @@ describe("computeVramBreakdown", () => {
     );
     expect(ctx).toEqual({ model: "discrete", unified: null, serving: true, endpoint: SGLANG_EP });
   });
+
+  it("honours shared GTT headroom and avoids single-Model label when multiple models share an unattributed pool (#480)", () => {
+    const b = computeVramBreakdown(
+      { used: 64_000, total: 65_536, available: 21_536, sharedUsed: 42_156 },
+      [],
+      {
+        model: "discrete",
+        unified: null,
+        serving: true,
+        endpoint: { available: true, backend: "lemonade", modelId: "m1", models: ["m1", "m2"] },
+      },
+    )!;
+    expect(b.freeMB).toBe(21_536);
+    expect(b.tone).toBe("ok");
+    expect(b.segments).toEqual([{ key: "gpu", mb: 64_000 }]);
+  });
 });

@@ -263,6 +263,30 @@ test("Windows AMD adapter uses OS memory as a shared-memory ceiling when driver 
   assert.equal(gpu.metricAvailability.powerDraw, false);
 });
 
+test("Windows AMD iGPU separates carveout saturation from GTT spill instead of reporting 160% / 0 MB free (#480)", async () => {
+  const collector = windowsCollector();
+  const spillOut = [
+    "0,45,,0,0,0,,,,,0,AMD Radeon(TM) 8060S Graphics",
+    "---",
+    "106156,65536,64000,42156",
+    "---",
+    "",
+    "---",
+    "AMD Radeon(TM) 8060S Graphics,32.0.1",
+    "---",
+    "MemTotal: 65300000 kB",
+    "MemAvailable: 20480000 kB",
+    "---",
+  ].join("\r\n");
+  collector._windowsRun = async () => spillOut;
+  const gpu = await collector.collectGpu();
+  assert.equal(gpu.vram.total, 65536);
+  assert.equal(gpu.vram.used, 64000);
+  assert.equal(gpu.vram.percentage, 98);
+  assert.equal(gpu.vram.sharedUsed, 42156);
+  assert.equal(gpu.vram.available, (65536 - 64000) + 20000);
+});
+
 test("WINDOWS_GPU_SCRIPT carries the AMD fallback and clamps engine utilization", () => {
   assert.match(WINDOWS_GPU_SCRIPT, /GPUPerformanceCounters_GPUEngine/);
   assert.match(WINDOWS_GPU_SCRIPT, /GPUAdapterMemory/);

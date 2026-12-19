@@ -358,6 +358,8 @@ export interface GpuMetrics {
     percentage: number;
     /** MemAvailable in MB — the real free memory in the shared pool. */
     available: number;
+    /** Shared/GTT GPU memory spilled beyond the dedicated BIOS carveout (MB), when reported. */
+    sharedUsed?: number | null;
   };
   /** Top GPU processes by VRAM usage (sorted descending, max 5). */
   processes?: Array<{ pid: number; name: string; vramMB: number }>;

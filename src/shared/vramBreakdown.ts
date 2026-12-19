@@ -164,6 +164,8 @@ export interface VramLike {
   used: number;
   total: number;
   available: number;
+  /** Shared/GTT GPU memory spilled beyond a dedicated BIOS carveout (MB), when reported. */
+  sharedUsed?: number | null;
 }
 
 /** What a breakdown needs beyond the GPU numbers: computed once per unit. */
@@ -277,8 +279,9 @@ export function computeVramBreakdown(
     if (totalMB <= 0) return null;
     gpuUsedMB = Math.max(0, finite(vram?.used) ?? 0);
     systemMB = null;
+    const hasSharedSpill = (finite(vram?.sharedUsed) ?? 0) > 0 && finite(vram?.available) != null;
     freeMB =
-      ctx.model === "unified"
+      ctx.model === "unified" || hasSharedSpill
         ? Math.max(0, finite(vram?.available) ?? totalMB - gpuUsedMB)
         : Math.max(0, totalMB - gpuUsedMB);
   }
@@ -289,7 +292,10 @@ export function computeVramBreakdown(
     : null;
   // Serving, but no process list to name the engine (a worker's shard, a container): the
   // GPU memory is still the model's, so colour it as such instead of as anonymous "GPU".
-  const wholeGpuIsModel = ctx.serving && gpuUsedMB > 0 && !engine && !hasProcesses(processes);
+  // When multiple models are resident on the endpoint without per-process attribution,
+  // keep the whole-pool bar labelled "GPU" rather than claiming it belongs to one model (#480).
+  const multiModelPool = (ctx.endpoint?.models?.length ?? 0) > 1;
+  const wholeGpuIsModel = ctx.serving && gpuUsedMB > 0 && !engine && !hasProcesses(processes) && !multiModelPool;
   const otherMB = Math.max(0, gpuUsedMB - (engine?.mb ?? 0));
 
   const segments: VramSegment[] = [];
