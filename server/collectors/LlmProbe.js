@@ -72,7 +72,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap", "strata"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap", "strata", "lemonade"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -275,6 +275,10 @@ export class LlmProbe {
     /** Previous rexl3 prefill-window counters: cached and computed prefill tokens. */
     this._rexl3PrevCached = null;
     this._rexl3PrevComputed = null;
+    /** Per-model Lemonade Prometheus baselines and monotonic session accumulators (#444). */
+    this._lemonadePrev = new Map();
+    this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
+    this._lemonadeSeeded = false;
     /**
      * Average decode tok/s of ONE stream (TensorFold): 1 / mean seconds per
      * output token over the last poll window, from the server's own TPOT
@@ -818,6 +822,9 @@ export class LlmProbe {
     this._rexl3PrevGen = null;
     this._rexl3PrevCached = null;
     this._rexl3PrevComputed = null;
+    this._lemonadePrev = new Map();
+    this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
+    this._lemonadeSeeded = false;
     this.perStreamTps = null;
     this._tensorfoldTpotCount = null;
     this._tensorfoldTpotSum = null;
@@ -938,7 +945,8 @@ export class LlmProbe {
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
       this.backendType !== "basalt" &&
-      this.backendType !== "llama-swap"
+      this.backendType !== "llama-swap" &&
+      this.backendType !== "lemonade"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
       try {
@@ -1415,6 +1423,8 @@ export class LlmProbe {
         this.backendType = "basalt";
       } else if (/^strata$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "strata";
+      } else if (/^lemonade$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "lemonade";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1478,6 +1488,72 @@ export class LlmProbe {
         this._markUnmeasured("metrics request failed");
       }
       if (this.measurementValid) await this._refreshBasaltVersion();
+      return this._getSnapshot();
+    }
+
+    // Lemonade (AMD Lemonade Server): implements /api/tags like Ollama, but exposes
+    // owned_by "lemonade" and Prometheus lemonade_model_* counters on /metrics (#444, #480).
+    if (this.backendType === "lemonade") {
+      this.installedModels = [...this.models];
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        if (res.ok) {
+          if (!this._applyLemonadeMetrics(await res.text(), dtSec)) {
+            this._markUnmeasured("metrics had no lemonade token counters");
+            if (!this._lemonadeSeeded) this.totalOutputTokens = null;
+          }
+        } else {
+          this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+          if (!this._lemonadeSeeded) this.totalOutputTokens = null;
+        }
+      } catch {
+        this._markUnmeasured("metrics request failed");
+        if (!this._lemonadeSeeded) this.totalOutputTokens = null;
+      }
+      return this._getSnapshot();
+    }
+
+    // Ollama: /v1/models lists every installed model on disk; /api/ps reports only
+    // models currently resident in memory. Live token rates are not exposed (#470).
+    if (this.backendType === "ollama") {
+      this.installedModels = [...this.models];
+      try {
+        const psRes = await this._fetch(`${this.baseUrl}/api/ps`);
+        if (psRes.ok) {
+          const psData = await psRes.json().catch(() => null);
+          const rows = Array.isArray(psData?.models) ? psData.models : [];
+          const resident = [];
+          const seen = new Set();
+          for (const row of rows) {
+            const name = typeof row?.name === "string" && row.name.trim()
+              ? row.name.trim()
+              : typeof row?.model === "string" && row.model.trim()
+                ? row.model.trim()
+                : "";
+            if (name && !seen.has(name)) {
+              seen.add(name);
+              resident.push(name);
+            }
+          }
+          this.models = resident;
+          this.modelId = resident[0] ?? null;
+          if (rows.length === 1 && Number(rows[0]?.context_length) > 0) {
+            this.contextLength = Math.round(Number(rows[0].context_length));
+          } else if (resident.length !== 1) {
+            this.contextLength = 0;
+          }
+        } else {
+          this.models = [];
+          this.modelId = null;
+          this.contextLength = 0;
+        }
+      } catch {
+        this.models = [];
+        this.modelId = null;
+        this.contextLength = 0;
+      }
+      this._markUnmeasured("Ollama does not expose live token rates");
+      this.totalOutputTokens = null;
       return this._getSnapshot();
     }
 
@@ -3482,6 +3558,145 @@ export class LlmProbe {
     const itlHist = this._parseHistogram(txt, "rexl3_token_batch_itl_seconds", "rexl3_token_batch_itl_seconds_count");
     const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
     this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
+    return true;
+  }
+
+  /**
+   * Lemonade Prometheus /metrics (`lemonade_model_*` per-model series, #444/#480).
+   *
+   * Per live captures, `lemonade_model_prompt_tokens_total` = total prompt (computed + cached),
+   * `lemonade_model_input_tokens_total` = computed (uncached) prompt, and
+   * `lemonade_model_cache_tokens_total` = prefix-cache-served prompt. Tracking deltas per
+   * `model_name` keeps cumulative totals monotonic when a model unloads and drops from `/metrics`.
+   *
+   * @param {string} txt
+   * @param {number} dtSec
+   * @returns {boolean} whether Lemonade token counters were present
+   */
+  _applyLemonadeMetrics(txt, dtSec) {
+    if (typeof txt !== "string" || !txt.includes("lemonade_model_")) return false;
+
+    const readByModel = (metricName) => {
+      const out = new Map();
+      const esc = metricName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`^${esc}(?:\\{([^}]*)\\})?\\s+([\\d.eE+-]+)\\s*$`, "gm");
+      let m;
+      while ((m = re.exec(txt)) !== null) {
+        const val = parseFloat(m[2]);
+        if (!Number.isFinite(val)) continue;
+        const labels = m[1] || "";
+        const nameMatch = /\bmodel_name="([^"]*)"/.exec(labels);
+        const key = nameMatch ? nameMatch[1] : "__default__";
+        out.set(key, (out.get(key) || 0) + val);
+      }
+      return out;
+    };
+
+    const loadedMap = readByModel("lemonade_model_loaded");
+    if (loadedMap.size > 0) {
+      const resident = [];
+      for (const [name, v] of loadedMap.entries()) {
+        if (name !== "__default__" && v >= 1) resident.push(name);
+      }
+      this.models = resident;
+      this.modelId = resident[0] ?? null;
+    }
+
+    const outMap = readByModel("lemonade_model_output_tokens_total");
+    const promptMap = readByModel("lemonade_model_prompt_tokens_total");
+    const inputMap = readByModel("lemonade_model_input_tokens_total");
+    const cacheMap = readByModel("lemonade_model_cache_tokens_total");
+
+    const modelKeys = new Set([...outMap.keys(), ...promptMap.keys(), ...inputMap.keys(), ...cacheMap.keys()]);
+    if (modelKeys.size === 0) return false;
+
+    let dOut = 0;
+    let dPrompt = 0;
+    let dComputed = 0;
+    let dCached = 0;
+    let sawCached = cacheMap.size > 0;
+    let sawPrompt = promptMap.size > 0 || inputMap.size > 0 || cacheMap.size > 0;
+
+    if (!this._lemonadeSeeded) {
+      let sumOut = 0;
+      let sumPrompt = 0;
+      let sumComputed = 0;
+      let sumCached = 0;
+      for (const key of modelKeys) {
+        const o = Math.max(0, outMap.get(key) ?? 0);
+        const c = Math.max(0, cacheMap.get(key) ?? 0);
+        const inp = Math.max(0, inputMap.get(key) ?? 0);
+        const p = promptMap.has(key) ? Math.max(promptMap.get(key), inp + c) : inp + c;
+        this._lemonadePrev.set(key, { output: o, prompt: p, computed: inp, cached: c });
+        sumOut += o;
+        sumPrompt += p;
+        sumComputed += inp;
+        sumCached += c;
+      }
+      this._lemonadeTotals = { output: sumOut, prompt: sumPrompt, computed: sumComputed, cached: sumCached };
+      this._lemonadeSeeded = true;
+      this.generationTps = 0;
+      this.prefillTps = 0;
+      this.uncachedPrefillTps = 0;
+      this.cachedPrefillTps = 0;
+      this.decodeActive = false;
+      this.prefillActive = false;
+      this.generationTpsSource = null;
+    } else {
+      for (const key of modelKeys) {
+        const o = Math.max(0, outMap.get(key) ?? 0);
+        const c = Math.max(0, cacheMap.get(key) ?? 0);
+        const inp = Math.max(0, inputMap.get(key) ?? 0);
+        const p = promptMap.has(key) ? Math.max(promptMap.get(key), inp + c) : inp + c;
+        const prev = this._lemonadePrev.get(key);
+        if (prev) {
+          dOut += o >= prev.output ? o - prev.output : 0;
+          dPrompt += p >= prev.prompt ? p - prev.prompt : 0;
+          dComputed += inp >= prev.computed ? inp - prev.computed : 0;
+          dCached += c >= prev.cached ? c - prev.cached : 0;
+        } else {
+          // Newly loaded model after initial seed: count its fresh tokens without spiking on huge counters
+          dOut += o;
+          dPrompt += p;
+          dComputed += inp;
+          dCached += c;
+        }
+        this._lemonadePrev.set(key, { output: o, prompt: p, computed: inp, cached: c });
+      }
+      this._lemonadeTotals.output += dOut;
+      this._lemonadeTotals.prompt += dPrompt;
+      this._lemonadeTotals.computed += dComputed;
+      this._lemonadeTotals.cached += dCached;
+
+      if (dtSec > 0 && dtSec < 10) {
+        const perSec = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
+        this.generationTps = perSec(dOut);
+        this.prefillTps = perSec(inputMap.size > 0 ? dComputed : dPrompt);
+        this.uncachedPrefillTps = inputMap.size > 0 ? perSec(dComputed) : null;
+        this.cachedPrefillTps = sawCached ? perSec(dCached) : null;
+        this.decodeActive = this.generationTps > 0;
+        this.prefillActive = this.prefillTps > 0;
+        this.generationTpsSource = this.decodeActive ? "window" : null;
+      } else {
+        this.generationTps = 0;
+        this.prefillTps = 0;
+        this.uncachedPrefillTps = inputMap.size > 0 ? 0 : null;
+        this.cachedPrefillTps = sawCached ? 0 : null;
+        this.decodeActive = false;
+        this.prefillActive = false;
+        this.generationTpsSource = null;
+      }
+    }
+
+    this.totalOutputTokens = this._lemonadeTotals.output;
+    this.lastTokenCounts.output = this._lemonadeTotals.output;
+    if (sawPrompt) {
+      this.totalPromptTokens = this._lemonadeTotals.prompt;
+      this.lastTokenCounts.input = this._lemonadeTotals.prompt;
+    }
+    if (sawCached) {
+      this.totalCachedTokens = Math.min(this._lemonadeTotals.cached, this._lemonadeTotals.prompt);
+    }
     return true;
   }
 
