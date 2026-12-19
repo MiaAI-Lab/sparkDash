@@ -440,7 +440,6 @@
   "history.cachePoolMarkers": "虛線標記：重新啟動／重設、缺口或壓力（詳見下方）",
   "history.memAvailableTitle": "Linux MemAvailable · 僅限本節點",
   "history.memAvailableValidation": "先前驗證閾值 16 GiB",
-  "history.activeAverage": "使用中平均 {{value}}",
   "page.infernix": "infernix 預設連接埠",
   "roce.counters.rnrExceeded": "RNR 重試次數超限",
   "roce.counters.symbol": "符號錯誤",
@@ -547,5 +546,17 @@
     "inputVoltage": "輸入電壓",
     "batteryVoltage": "電池電壓",
     "lastTest": "上次自我測試"
-  }
+  },
+  "history.activeAvgTag": "活躍平均 {{value}}",
+  "history.avgTag": "平均",
+  "history.median": "中位數 {{value}}",
+  "history.medianTag": "中位數",
+  "history.windowAverage": "區間平均 {{value}}",
+  "page.collapseIdlePorts": "收合",
+  "page.expandIdlePorts": "展開",
+  "page.idlePortNoModel": "連接埠 {{port}} — 閒置，未載入模型",
+  "page.idlePortOffline": "連接埠 {{port}} — 離線",
+  "page.idlePortProtected": "連接埠 {{port}} — 需要驗證",
+  "page.idlePorts_one": "{{count}} 個閒置 LLM 連接埠",
+  "page.idlePorts_other": "{{count}} 個閒置 LLM 連接埠"
 }

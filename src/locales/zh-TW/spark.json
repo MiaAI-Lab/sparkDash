@@ -10,7 +10,9 @@
     "model": "型號",
     "cores": " · {{count}} 個核心",
     "unavailable": "無法使用",
-    "unavailableReason": "無法使用：{{reason}}"
+    "unavailableReason": "無法使用：{{reason}}",
+    "peakHold": "峰值 {{watts}} W（峰值保持，並非上限）",
+    "powerPeakScale": "此平台未提供 CPU 功耗上限，因此進度條依儀表板開啟以來觀察到的最高功耗縮放（{{peak}} W 峰值保持）。"
   },
   "ram": {
     "title": "RAM",
@@ -295,7 +297,8 @@
       "hours_other": "{{count}} 小時",
       "days_one": "{{count}} 天",
       "days_other": "{{count}} 天"
-    }
+    },
+    "idle": "閒置"
   },
   "llmTrend": {
     "title": "tok/s 歷史",

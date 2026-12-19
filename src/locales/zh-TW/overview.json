@@ -209,11 +209,13 @@
     "workerHeadCompletedDecode": " · {{value}} 已完成",
     "workerHeadCompletedPrefill": " · {{value}} 預填充（含快取）",
     "completedDecodeRate": "{{value}} tok/s · 已完成",
-    "macPower": "{{gpu}} W · 系統 {{system}} W",
     "cacheChip": "{{active}}% 使用中 · {{kept}}% 保留",
     "cacheChipTitle": "共用集區 {{capacity}} 個位置，每個請求 {{context}} 個，{{streams}} 個串流；快照儲存區 {{store}}",
     "cacheStoreBytes": "{{held}}／{{budget}} 位元組",
-    "cacheStoreUnreported": "未回報"
+    "cacheStoreUnreported": "未回報",
+    "peak": "峰值 {{watts}} W",
+    "powerPeakScale": "此平台未提供功耗上限，因此進度條依儀表板開啟以來觀察到的最高功耗縮放（{{peak}} W 峰值保持，並非上限）。",
+    "systemPower": "系統"
   },
   "launcher": {
     "modelsUnavailable": "模型無法使用",

@@ -10,7 +10,9 @@
     "model": "모델",
     "cores": " · {{count}}코어",
     "unavailable": "사용 불가",
-    "unavailableReason": "사용 불가: {{reason}}"
+    "unavailableReason": "사용 불가: {{reason}}",
+    "peakHold": "피크 {{watts}} W (피크 유지, 한도 아님)",
+    "powerPeakScale": "이 플랫폼은 CPU 전력 한도를 제공하지 않으므로 대시보드를 연 이후 관측된 최고 전력 기준으로 막대를 표시합니다({{peak}} W 피크 유지)."
   },
   "ram": {
     "title": "RAM",
@@ -344,7 +346,8 @@
       "hours_other": "{{count}}시간",
       "days_one": "{{count}}일",
       "days_other": "{{count}}일"
-    }
+    },
+    "idle": "유휴"
   },
   "llmTrend": {
     "title": "tok/s 이력",

@@ -303,7 +303,6 @@
   "history.maximum": "최대 {{value}}",
   "history.minimum": "최소 {{value}}",
   "history.windowSummary": "구간 요약",
-  "history.activeAverage": "활성 구간 평균 {{value}}",
   "history.average": "평균 {{value}}",
   "history.peak": "최고 {{value}}",
   "history.lowFromAverage": "가장 낮은 버킷 평균 — 실제 버킷별 최소값은 메모리 여유량에만 저장됩니다",
@@ -541,5 +540,17 @@
   "nasUps.powerNoteReported": "UPS에서 보고한 UPS 전체 출력, NAS 전용이 아님.",
   "nasUps.inputVoltage": "입력 전압",
   "nasUps.batteryVoltage": "배터리 전압",
-  "nasUps.lastTest": "마지막 자가 테스트"
+  "nasUps.lastTest": "마지막 자가 테스트",
+  "history.activeAvgTag": "활성 평균 {{value}}",
+  "history.avgTag": "평균",
+  "history.median": "중앙값 {{value}}",
+  "history.medianTag": "중앙값",
+  "history.windowAverage": "구간 평균 {{value}}",
+  "page.collapseIdlePorts": "접기",
+  "page.expandIdlePorts": "펼치기",
+  "page.idlePortNoModel": "포트 {{port}} — 유휴, 로드된 모델 없음",
+  "page.idlePortOffline": "포트 {{port}} — 오프라인",
+  "page.idlePortProtected": "포트 {{port}} — 인증 필요",
+  "page.idlePorts_one": "유휴 LLM 포트 {{count}}개",
+  "page.idlePorts_other": "유휴 LLM 포트 {{count}}개"
 }

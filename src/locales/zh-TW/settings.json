@@ -204,7 +204,9 @@
     "healthTempsOrder": "警告溫度必須低於嚴重溫度。",
     "invalidTimeZone": "「{{timeZone}}」不是已知的時區（例如 Europe/Paris），或請清空欄位以跟隨瀏覽器。",
     "invalidMqttUrl": "「{{url}}」不是 broker URL — 請使用 mqtt://host:1883（或 mqtts://、ws://、wss://），或清空欄位。",
-    "mqttCredentials": "請從 broker URL 中移除使用者名稱與密碼：把使用者名稱填入 MQTT 使用者名稱，密碼則放在 SPARKDASH_MQTT_PASSWORD 環境變數中。"
+    "mqttCredentials": "請從 broker URL 中移除使用者名稱與密碼：把使用者名稱填入 MQTT 使用者名稱，密碼則放在 SPARKDASH_MQTT_PASSWORD 環境變數中。",
+    "healthMemOrder": "統一記憶體警告閾值必須高於 {{critical}} GB 的嚴重閾值。",
+    "healthMemRange": "統一記憶體限制必須是介於 {{min}} 與 {{max}} GB 之間的數字。"
   },
   "mqtt": {
     "publishing": {
@@ -264,5 +266,16 @@
     "nothingCapped": "沒有任何變更 — {{total}} 個節點中有 0 個已設定上限{{skipped}}",
     "resultFull": "完整效能 — {{total}} 個節點中有 {{count}} 個{{skipped}}{{persistence}}",
     "resultCapped": "上限為 {{mhz}} MHz — {{total}} 個節點中有 {{count}} 個{{skipped}}{{persistence}}"
+  },
+  "healthMem": {
+    "help": "當可用統一記憶體低於此值（單位 GB）時發出健康警告。警示通知會使用相同閾值。預設為 3.0；警告閾值必須高於 1.5 GB 的嚴重閾值。",
+    "reset": "重設為預設值",
+    "resetAria": "將統一記憶體警示重設為預設值",
+    "title": "統一記憶體警示",
+    "warn": "警告閾值 (GB)"
+  },
+  "timeFormat": {
+    "help": "以 9:04 PM 格式顯示時間。關閉時維持 21:04 等 24 小時制。活動記錄、圖表、基準測試及其他時鐘皆會套用此設定。",
+    "title": "12 小時制"
   }
 }

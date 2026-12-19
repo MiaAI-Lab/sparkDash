@@ -209,11 +209,13 @@
     "workerHeadCompletedDecode": " · 완료 {{value}}",
     "workerHeadCompletedPrefill": " · 프리필 {{value}}, 캐시 포함",
     "completedDecodeRate": "{{value}} tok/s · 완료됨",
-    "macPower": "GPU {{gpu}} W · 시스템 {{system}} W",
     "cacheChip": "사용 중 {{active}}% · 보존 {{kept}}%",
     "cacheChipTitle": "공유 풀 {{capacity}}개 슬롯, 요청당 {{context}}, 스트림 {{streams}}개, 스냅샷 저장소 {{store}}",
     "cacheStoreBytes": "{{budget}}바이트 중 {{held}}바이트 사용",
-    "cacheStoreUnreported": "보고되지 않음"
+    "cacheStoreUnreported": "보고되지 않음",
+    "peak": "피크 {{watts}} W",
+    "powerPeakScale": "이 플랫폼은 전력 한도를 제공하지 않으므로 대시보드를 연 이후 관측된 최고 전력 기준으로 막대를 표시합니다({{peak}} W 피크 유지, 한도 아님).",
+    "systemPower": "시스템"
   },
   "launcher": {
     "modelsUnavailable": "모델을 사용할 수 없음",
