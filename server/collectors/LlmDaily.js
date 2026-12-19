@@ -139,7 +139,7 @@ export class LlmDailyStore {
   /**
    * @param {string} sparkId
    * @param {number} port
-   * @param {{ available?: boolean, generationTps?: number, prefillTps?: number, cachedPrefillTps?: number|null, uncachedPrefillTps?: number|null }} metrics
+   * @param {{ available?: boolean, generationTps?: number, completedDecodeTps?: number, prefillTps?: number, completedPrefillTps?: number, cachedPrefillTps?: number|null, uncachedPrefillTps?: number|null }} metrics
    * @param {Date} [now]
    */
   record(sparkId, port, metrics, now = new Date()) {
@@ -153,8 +153,8 @@ export class LlmDailyStore {
     const day = this._data[key][date];
 
     let changed = false;
-    changed = ingest(day, "decode", metrics.generationTps) || changed;
-    changed = ingest(day, "prefill", metrics.prefillTps) || changed;
+    changed = ingest(day, "decode", metrics.completedDecodeTps ?? metrics.generationTps) || changed;
+    changed = ingest(day, "prefill", metrics.completedPrefillTps ?? metrics.prefillTps) || changed;
     if (metrics.cachedPrefillTps != null || metrics.uncachedPrefillTps != null) {
       if (!day.hasSplit) {
         day.hasSplit = true;

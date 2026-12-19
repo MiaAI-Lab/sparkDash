@@ -34,7 +34,9 @@ export function fmtSeconds(n: number | null | undefined): string {
   if (n >= 3600) return `${(n / 3600).toFixed(1)} h`;
   if (n >= 120) return `${Math.round(n / 60)} min`;
   if (n >= 10) return `${n.toFixed(0)} s`;
-  return `${n.toFixed(1)} s`;
+  if (n >= 1) return `${n.toFixed(1)} s`;
+  // Sub-second latencies read as milliseconds: "0.0 s" hides a 7 ms inter-token gap.
+  return `${Math.round(n * 1000)} ms`;
 }
 
 export function fmtPct(n: number | null | undefined, digits = 0): string {

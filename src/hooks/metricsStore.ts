@@ -184,8 +184,8 @@ export function ingestSnapshots(sparks: SparkSnapshot[], at = Date.now()): void 
         const portKey = port != null ? `:${port}` : `:${i}`;
         // An unreadable poll is a gap in the trend, not a dip to zero.
         if (llm.measurementValid !== false) {
-          pushHistory(`${s.id}:llm${portKey}.tps`, llm.generationTps, at);
-          pushHistory(`${s.id}:llm${portKey}.prefill`, llm.prefillTps, at);
+          pushHistory(`${s.id}:llm${portKey}.tps`, llm.completedDecodeTps ?? llm.generationTps, at);
+          pushHistory(`${s.id}:llm${portKey}.prefill`, llm.completedPrefillTps ?? llm.prefillTps, at);
         }
         // TTFT is sparse: vLLM reports live TTFT only while serving. It is NOT
         // index-aligned with the tick-dense series above — that is fine because

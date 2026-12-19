@@ -702,8 +702,8 @@ export class SparkMonitor {
       const port = probes[i]?.port;
       if (port == null || !entry || typeof entry !== "object") return entry;
       ports.add(port);
-      const gen = Number(entry.generationTps);
-      const pre = Number(entry.prefillTps);
+      const gen = Number(entry.completedDecodeTps ?? entry.generationTps);
+      const pre = Number(entry.completedPrefillTps ?? entry.prefillTps);
       if (entry.available && (entry.decodeActive === true || entry.prefillActive === true ||
         (Number.isFinite(gen) && gen > 0) || (Number.isFinite(pre) && pre > 0))) {
         this._llmLastActiveAt.set(port, now);

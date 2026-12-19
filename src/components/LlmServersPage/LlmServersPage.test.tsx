@@ -1,3 +1,4 @@
+import { fmtSeconds } from "./LlmServerCharts";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n";
@@ -374,4 +375,9 @@ describe("LLM Servers view", () => {
     expect(container.textContent).toContain("Cache cold");
     expect(container.textContent).toContain("5 of 8 slots");
   });
+});
+
+it("shows sub-second latency in milliseconds", () => {
+  expect(fmtSeconds(0.007)).toBe("7 ms");
+  expect(fmtSeconds(1)).toBe("1.0 s");
 });

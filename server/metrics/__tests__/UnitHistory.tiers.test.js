@@ -801,3 +801,10 @@ test("a legacy rate bucket whose recorded min is an idle zero loads without a mi
   assert.deepEqual(point.genTps, { avg: 20, max: 50, p50: 40, activeSum: 60, activeCount: 1 });
   assert.equal(point.genTps.min, undefined);
 });
+
+test("unit history includes completed prefill when the live poll missed it", () => {
+  const snap = gb10Snapshot();
+  snap.metrics.llm = [{ available: true, generationTps: 0, completedDecodeTps: 400, prefillTps: 0, completedPrefillTps: 40000 }];
+  assert.equal(extractSample(snap)[llmKey(8888, "prefillTps")], 40000);
+  assert.equal(extractSample(snap)[llmKey(8888, "genTps")], 400);
+});
