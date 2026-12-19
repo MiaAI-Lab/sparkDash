@@ -215,6 +215,7 @@ export class LlmProbe {
     this.modelId = null;
     this.modelPath = null;
     this.models = [];
+    this.installedModels = null;
     /** Engine version reported by vLLM's GET /version; null until read. */
     this.engineVersion = null;
     this._engineVersionAt = 0;
@@ -238,6 +239,7 @@ export class LlmProbe {
     this.lastTokenCounts = { input: 0, output: 0 };
     /** Previous llama.cpp `/metrics` process-time counters, used for exact tok/s. */
     this._llamaCppSeconds = null;
+    this._llamaCppRouter = false;
     /** Last measured llama.cpp/halogen decode rate, republished while work is in flight. */
     this._llamaCppLastGenTps = 0;
     /** Last measured llama.cpp/halogen prefill rate, republished while work is in flight. */
@@ -673,6 +675,7 @@ export class LlmProbe {
   _noteFailure(message) {
     this._mlxServeLive = null;
     this.models = [];
+    this.installedModels = null;
     this.error = message;
     this._consecutiveFailures += 1;
     if (this._consecutiveFailures >= FAIL_RESET_THRESHOLD) {
@@ -719,6 +722,7 @@ export class LlmProbe {
     this.modelId = null;
     this.modelPath = null;
     this.models = [];
+    this.installedModels = null;
     this.engineVersion = null;
     this._engineVersionAt = 0;
     this.generationTps = 0;
@@ -785,6 +789,7 @@ export class LlmProbe {
     this._mlxServeLive = null;
     this.lastTokenCounts = { input: 0, output: 0 };
     this._llamaCppSeconds = null;
+    this._llamaCppRouter = false;
     this._llamaCppLastGenTps = 0;
     this._llamaCppLastPrefillTps = 0;
     this._llamaCppLastSplit = { cached: 0, uncached: 0 };
@@ -963,12 +968,14 @@ export class LlmProbe {
         this.serverIsOpenAI = true;
         let owned = null;
         let flareCard = false;
+        let llamaRouter = false;
         if (auth === "ok") {
           try {
             const modelsData = await modelRes.json();
             const records = Array.isArray(modelsData?.data) ? modelsData.data : [];
             owned = records.find((model) => typeof model?.id === "string" && model.id.trim().length > 0)?.owned_by;
             flareCard = LlmProbe._modelsLookLikeFlare(records);
+            llamaRouter = records.some((model) => typeof model?.status?.value === "string");
           } catch {
             /* body optional for detection */
           }
@@ -978,6 +985,7 @@ export class LlmProbe {
         if (typeof owned === "string" && /^llama\.?cpp$/i.test(owned)) {
           this.serverIsOpenAI = false;
           this.backendType = "llama.cpp";
+          if (llamaRouter) this._llamaCppRouter = true;
           return;
         }
         this.backendType = await this._classifyOpenAIBackend(owned, flareCard);
@@ -1340,6 +1348,7 @@ export class LlmProbe {
     let servedModelId = null;
     let decodeLanes = null;
     this.models = [];
+    this.installedModels = null;
     try {
       const modelsRes = await this._fetch(`${this.baseUrl}/v1/models`);
       const auth = this._noteAuthStatus(modelsRes.status);
@@ -5156,137 +5165,208 @@ export class LlmProbe {
     const dtSec = (now - this.lastProbeTime) / 1000;
     this.lastProbeTime = now;
 
-    // Slots
-    let slotsOk = false;
-    try {
-      const slotsRes = await this._fetch(`${this.baseUrl}/slots`);
-      const auth = this._noteAuthStatus(slotsRes.status);
-      if (auth === "auth") {
+    // Router mode (`llama-server --models-preset ...`) requires `?model=<id>` on
+    // /slots, /props and /metrics, and returns 400 for bare GET /slots (#528).
+    let routerModels = null; // null = single-model server; string[] = loaded router models
+    let slotsRes = null;
+    if (!this._llamaCppRouter) {
+      try {
+        slotsRes = await this._fetch(`${this.baseUrl}/slots`);
+        const auth = this._noteAuthStatus(slotsRes.status);
+        if (auth === "auth") return this._getSnapshot();
+        if (slotsRes.status === 400) {
+          this._llamaCppRouter = true;
+          slotsRes = null;
+        }
+      } catch {
+        slotsRes = null;
+      }
+    }
+
+    if (this._llamaCppRouter) {
+      try {
+        const modelsRes = await this._fetch(`${this.baseUrl}/v1/models`);
+        const auth = this._noteAuthStatus(modelsRes.status);
+        if (auth === "auth") return this._getSnapshot();
+        if (auth === "ok") {
+          const data = await modelsRes.json();
+          const records = Array.isArray(data?.data) ? data.data : [];
+          const allIds = records
+            .map((m) => (typeof m?.id === "string" ? m.id.trim() : ""))
+            .filter(Boolean);
+          const loadedIds = records
+            .filter((m) => m?.status?.value === "loaded" && typeof m?.id === "string" && m.id.trim())
+            .map((m) => m.id.trim());
+          this.installedModels = allIds;
+          this.models = loadedIds;
+          this.modelId = loadedIds[0] ?? null;
+          routerModels = loadedIds;
+        }
+      } catch {}
+
+      if (routerModels && routerModels.length === 0) {
+        // Router is reachable and idle (no preset currently loaded); keep available
+        // so benchmarks can target an installed preset and trigger on-demand loading.
+        this.slotsTotal = 0;
+        this.slotsActive = 0;
+        this.requestsRunning = 0;
+        this.requestsWaiting = null;
+        this.decodeActive = false;
+        this.prefillActive = false;
+        this.generationTps = 0;
+        this.prefillTps = 0;
+        this.perStreamTps = null;
+        this.generationTpsSource = null;
+        this.contextLength = 0;
+        this.backendType = "llama.cpp";
         return this._getSnapshot();
       }
-      if (auth === "ok") {
+    }
+
+    // Slots: single-model uses bare /slots; router mode queries /slots?model=<id> per loaded model.
+    const slotGroups = [];
+    if (routerModels && routerModels.length > 0) {
+      for (const model of routerModels) {
+        try {
+          const res = await this._fetch(`${this.baseUrl}/slots?model=${encodeURIComponent(model)}`);
+          const auth = this._noteAuthStatus(res.status);
+          if (auth === "auth") return this._getSnapshot();
+          if (auth === "ok") {
+            const slots = await res.json();
+            if (Array.isArray(slots)) slotGroups.push({ model, slots });
+          }
+        } catch {}
+      }
+    } else if (slotsRes && this._noteAuthStatus(slotsRes.status) === "ok") {
+      try {
         const slots = await slotsRes.json();
-        if (Array.isArray(slots)) {
-          slotsOk = true;
-          this.slotsTotal = slots.length;
-          // Some llama.cpp builds use is_processing instead of state
-          this.slotsActive = slots.filter((s) => s.is_processing || (s.state && s.state !== "idle")).length;
+        if (Array.isArray(slots)) slotGroups.push({ model: null, slots });
+      } catch {}
+    }
 
-          let totalGen = 0;
-          let totalPrefill = 0;
-          let totalDecoded = 0;
-          let promptedSum = 0;
-          let cachedSum = 0;
-          let sawCache = false;
-          let sawCounters = false;
-          // Live decode view: busy slots that already emitted tokens, and the per-slot
-          // rate of slots whose n_decoded advanced since the last poll.
-          let busySlots = 0;
-          let decodingSlots = 0;
-          let prefillingSlots = 0;
-          let streamRateSum = 0;
-          let streamRateN = 0;
+    const slotsOk = slotGroups.length > 0;
+    if (slotsOk) {
+      const allSlots = slotGroups.flatMap((g) => g.slots.map((slot) => ({ model: g.model, slot })));
+      this.slotsTotal = allSlots.length;
+      // Some llama.cpp builds use is_processing instead of state
+      this.slotsActive = allSlots.filter(({ slot: s }) => s.is_processing || (s.state && s.state !== "idle")).length;
 
-          for (const slot of slots) {
-            const slotId = slot.id ?? "default";
-            const decoded = this._getSlotDecoded(slot);
-            const prompted = this._getSlotPrefilled(slot);
-            const cached = this._getSlotCached(slot);
-            const hasCounters =
-              slot.n_decoded != null ||
-              (Array.isArray(slot.next_token) && slot.next_token[0]?.n_decoded != null) ||
-              slot.n_prompt_tokens_processed != null ||
-              slot.n_prompt_tokens != null ||
-              slot.n_prompt_tokens_cache != null;
-            if (hasCounters) sawCounters = true;
-            totalDecoded += decoded;
-            promptedSum += prompted;
-            if (cached != null) {
-              sawCache = true;
-              cachedSum += cached;
-            }
-            const prevState = this.slotState.get(slotId);
-            // A slot seen for the first time (e.g. after a dashboard restart) has no baseline:
-            // its whole n_decoded / n_prompt_tokens_processed is not one poll's progress.
-            const lastState = prevState || { decoded, prompted };
-            const dDecoded = decoded - lastState.decoded;
-            const dPrompted = prompted - lastState.prompted;
-            this.slotState.set(slotId, { decoded, prompted });
-            if (slot.is_processing || (slot.state && slot.state !== "idle")) {
-              busySlots++;
-              if (decoded > 0) decodingSlots++;
-              else prefillingSlots++;
-            }
-            if (dtSec > 0 && dtSec < 10) {
-              if (prevState && dDecoded > 0) {
-                streamRateSum += dDecoded / dtSec;
-                streamRateN++;
-              }
-              // Clamp per slot: a slot that begins a new request counts down
-              // (its counters restart) and must not cancel another slot's progress.
-              totalGen += Math.max(0, dDecoded) / dtSec;
-              totalPrefill += Math.max(0, dPrompted) / dtSec;
-            }
+      let totalGen = 0;
+      let totalPrefill = 0;
+      let totalDecoded = 0;
+      let promptedSum = 0;
+      let cachedSum = 0;
+      let sawCache = false;
+      let sawCounters = false;
+      // Live decode view: busy slots that already emitted tokens, and the per-slot
+      // rate of slots whose n_decoded advanced since the last poll.
+      let busySlots = 0;
+      let decodingSlots = 0;
+      let prefillingSlots = 0;
+      let streamRateSum = 0;
+      let streamRateN = 0;
+
+      for (const { model, slot } of allSlots) {
+        const rawId = slot.id ?? "default";
+        const slotId = model ? `${model}:${rawId}` : rawId;
+        const decoded = this._getSlotDecoded(slot);
+        const prompted = this._getSlotPrefilled(slot);
+        const cached = this._getSlotCached(slot);
+        const hasCounters =
+          slot.n_decoded != null ||
+          (Array.isArray(slot.next_token) && slot.next_token[0]?.n_decoded != null) ||
+          slot.n_prompt_tokens_processed != null ||
+          slot.n_prompt_tokens != null ||
+          slot.n_prompt_tokens_cache != null;
+        if (hasCounters) sawCounters = true;
+        totalDecoded += decoded;
+        promptedSum += prompted;
+        if (cached != null) {
+          sawCache = true;
+          cachedSum += cached;
+        }
+        const prevState = this.slotState.get(slotId);
+        // A slot seen for the first time (e.g. after a dashboard restart) has no baseline:
+        // its whole n_decoded / n_prompt_tokens_processed is not one poll's progress.
+        const lastState = prevState || { decoded, prompted };
+        const dDecoded = decoded - lastState.decoded;
+        const dPrompted = prompted - lastState.prompted;
+        this.slotState.set(slotId, { decoded, prompted });
+        if (slot.is_processing || (slot.state && slot.state !== "idle")) {
+          busySlots++;
+          if (decoded > 0) decodingSlots++;
+          else prefillingSlots++;
+        }
+        if (dtSec > 0 && dtSec < 10) {
+          if (prevState && dDecoded > 0) {
+            streamRateSum += dDecoded / dtSec;
+            streamRateN++;
           }
-
-          this.totalOutputTokens = totalDecoded;
-          this.totalPromptTokens = promptedSum;
-          if (sawCache) this.totalCachedTokens = cachedSum;
-          this.generationTps = Math.max(0, Math.round(totalGen * 100) / 100);
-          this._setPrefillTps(totalPrefill, totalGen > 0);
-          if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
-          // /slots says which slots are busy but never how many requests the
-          // engine has queued. Running follows the busy slots (each busy slot
-          // is one in-flight request) and the queue stays unknown rather than
-          // freezing at a stale value from an earlier /metrics poll. The
-          // /metrics path below overwrites these when slots carry no counters.
-          this.requestsRunning = sawCounters ? busySlots : this.slotsActive;
-          this.perStreamTps = streamRateN > 0 ? Math.round((streamRateSum / streamRateN) * 100) / 100 : null;
-          this.decodeActive = sawCounters ? (decodingSlots > 0 || this.generationTps > 0) : this.slotsActive > 0;
-          this.prefillActive = prefillingSlots > 0 || totalPrefill > 0;
-          this.generationTpsSource = sawCounters && this.decodeActive ? "slots" : null;
-          this.requestsWaiting = null;
-
-          // halogen-flash-server (and some llama.cpp builds) return only
-          // id/n_ctx from /slots; their counters live on /metrics.
-          if (!sawCounters) {
-            try {
-              const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
-              if (metricsRes.ok) {
-                const metricsTxt = await metricsRes.text();
-                if (!this._applyLlamaCppMetrics(metricsTxt, dtSec)) {
-                  this.measurementValid = false;
-                  this.measurementError = "llama.cpp /metrics has no token counters";
-                }
-              } else {
-                this.measurementValid = false;
-                this.measurementError = `llama.cpp /metrics returned ${metricsRes.status}`;
-              }
-            } catch (err) {
-              this.measurementValid = false;
-              this.measurementError = `llama.cpp /metrics failed: ${err.message}`;
-            }
-          }
+          // Clamp per slot: a slot that begins a new request counts down
+          // (its counters restart) and must not cancel another slot's progress.
+          totalGen += Math.max(0, dDecoded) / dtSec;
+          totalPrefill += Math.max(0, dPrompted) / dtSec;
         }
       }
-    } catch {}
+
+      this.totalOutputTokens = totalDecoded;
+      this.totalPromptTokens = promptedSum;
+      if (sawCache) this.totalCachedTokens = cachedSum;
+      this.generationTps = Math.max(0, Math.round(totalGen * 100) / 100);
+      this._setPrefillTps(totalPrefill, totalGen > 0);
+      if (sawCache) this._setPrefillSplitRates(cachedSum, promptedSum, dtSec);
+      // /slots says which slots are busy but never how many requests the
+      // engine has queued. Running follows the busy slots (each busy slot
+      // is one in-flight request) and the queue stays unknown rather than
+      // freezing at a stale value from an earlier /metrics poll. The
+      // /metrics path below overwrites these when slots carry no counters.
+      this.requestsRunning = sawCounters ? busySlots : this.slotsActive;
+      this.perStreamTps = streamRateN > 0 ? Math.round((streamRateSum / streamRateN) * 100) / 100 : null;
+      this.decodeActive = sawCounters ? (decodingSlots > 0 || this.generationTps > 0) : this.slotsActive > 0;
+      this.prefillActive = prefillingSlots > 0 || totalPrefill > 0;
+      this.generationTpsSource = sawCounters && this.decodeActive ? "slots" : null;
+      this.requestsWaiting = null;
+
+      // halogen-flash-server (and some llama.cpp builds) return only
+      // id/n_ctx from /slots; their counters live on /metrics.
+      if (!sawCounters) {
+        const metricsQuery = routerModels?.[0] ? `?model=${encodeURIComponent(routerModels[0])}` : "";
+        try {
+          const metricsRes = await this._fetch(`${this.baseUrl}/metrics${metricsQuery}`);
+          if (metricsRes.ok) {
+            const metricsTxt = await metricsRes.text();
+            if (!this._applyLlamaCppMetrics(metricsTxt, dtSec)) {
+              this.measurementValid = false;
+              this.measurementError = "llama.cpp /metrics has no token counters";
+            }
+          } else {
+            this.measurementValid = false;
+            this.measurementError = `llama.cpp /metrics returned ${metricsRes.status}`;
+          }
+        } catch (err) {
+          this.measurementValid = false;
+          this.measurementError = `llama.cpp /metrics failed: ${err.message}`;
+        }
+      }
+    }
 
     if (!slotsOk) {
       throw new Error("llama.cpp /slots unreachable");
     }
 
     // Props (model info)
+    const propsQuery = routerModels?.[0] ? `?model=${encodeURIComponent(routerModels[0])}` : "";
     try {
-      const propsRes = await this._fetch(`${this.baseUrl}/props`);
+      const propsRes = await this._fetch(`${this.baseUrl}/props${propsQuery}`);
       if (propsRes.ok) {
         const props = await propsRes.json();
-        const raw = props.model_alias || props.model_path || this.modelId;
+        const raw = routerModels?.[0] ? (props.model_alias || routerModels[0]) : (props.model_alias || props.model_path || this.modelId);
         if (props.model_path && !isHfHubCachePath(props.model_path)) {
           this.modelPath = props.model_path;
         } else if (isHfHubCachePath(props.model_path) || isHfHubCachePath(props.model_alias)) {
           this.modelPath = null;
         }
-        if (raw) this.modelId = normalizeModelId(raw);
+        if (raw && !routerModels?.[0]) this.modelId = normalizeModelId(raw);
         this.contextLength =
           props.total_context_length ||
           props.context_length ||
@@ -5663,7 +5743,7 @@ export class LlmProbe {
       available: metricsLive,
       via: this._tunnel ? "ssh-tunnel" : "direct",
       backend: this.backendType,
-      modelId: this.models.length > 1 ? this.models[0] : this.modelId || null,
+      modelId: this.modelId || (this.models.length > 0 ? this.models[0] : null),
       modelPath: this.modelPath || null,
       /**
        * Only vLLM, TensorFold, ignis, llama.cpp, basalt and rexl3 report a version we read today; other backends stay null.
@@ -5682,6 +5762,7 @@ export class LlmProbe {
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],
+      ...(metricsLive && Array.isArray(this.installedModels) ? { installedModels: [...this.installedModels] } : {}),
       // Strata advertises aliases for one loaded engine, sharing its native
       // context limit. Genuine multi-model routers still have no shared limit.
       contextLength: this.models.length > 1 && this.backendType !== "strata" ? null : this.contextLength,

@@ -694,6 +694,8 @@ export interface LlmMetrics {
   engineVersion?: string | null;
   /** Exact served request IDs from /v1/models, in response order. */
   models?: string[];
+  /** Full catalog of installed/preset models when `models` reports only currently loaded/resident models (Ollama, Lemonade, llama.cpp router). */
+  installedModels?: string[] | null;
   contextLength: number | null;
   /** GPU memory utilization for the LLM engine (0–1), e.g. 0.9. Only from vLLM internal info. */
   gpuMemoryUtilization: number | null;
