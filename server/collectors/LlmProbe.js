@@ -279,6 +279,8 @@ export class LlmProbe {
     this._lemonadePrev = new Map();
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
+    this._sglangModelInfoCache = null;
+    this._sglangServerInfoCache = null;
     /**
      * Average decode tok/s of ONE stream (TensorFold): 1 / mean seconds per
      * output token over the last poll window, from the server's own TPOT
@@ -472,6 +474,8 @@ export class LlmProbe {
      * @type {"server_info" | "prometheus" | null}
      */
     this._sglangTokenSource = null;
+    this._sglangModelInfoCache = null;
+    this._sglangServerInfoCache = null;
   }
 
   /**
@@ -570,9 +574,17 @@ export class LlmProbe {
     this.prefillActive = false;
     if (this.backendType === "strata") this._clearStrataRates();
     try {
+      const redetectTtl =
+        this.serverIsOpenAI !== null &&
+        this.backendType != null &&
+        this.backendType !== "vllm" &&
+        this._lastDetectAt > 0 &&
+        this._consecutiveFailures === 0
+          ? ENGINE_VERSION_TTL_MS
+          : REDETECT_INTERVAL_MS;
       const shouldDetect =
         this.serverIsOpenAI === null ||
-        Date.now() - this._lastDetectAt > REDETECT_INTERVAL_MS;
+        Date.now() - this._lastDetectAt > redetectTtl;
 
       if (shouldDetect) {
         await this._detectServerType();
@@ -825,6 +837,8 @@ export class LlmProbe {
     this._lemonadePrev = new Map();
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
+    this._sglangModelInfoCache = null;
+    this._sglangServerInfoCache = null;
     this.perStreamTps = null;
     this._tensorfoldTpotCount = null;
     this._tensorfoldTpotSum = null;
@@ -1668,9 +1682,87 @@ export class LlmProbe {
       if (this.backendType === "exl3") return this._getSnapshot();
     }
 
-    // SGLang: native info endpoints. Skip on known vLLM/ds4 to avoid 404 spam.
-    // Prefer /server_info — /get_server_info is a deprecated alias that logs every poll.
-    if (this.backendType === "sglang" || this.backendType == null) {
+    // SGLang: native info endpoints. Skip on known non-SGLang backends to avoid 404 spam.
+    // On known SGLang with Prometheus --enable-metrics, scrape /metrics first and reuse
+    // cached static /server_info and /model_info (skipping /v1/loads when /metrics already
+    // supplies running, queued and throughput) so steady-state polling takes 2 GETs instead of 5 (#454).
+    if (this.backendType === "sglang") {
+      this._sglangTotalsPolled = false;
+      this.kvCacheUsage = null;
+      let metricsTxt = null;
+      try {
+        const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
+        if (metricsRes.ok) metricsTxt = await metricsRes.text();
+      } catch {
+        /* metrics optional */
+      }
+
+      const nowMs = Date.now();
+      const siCache = this._sglangServerInfoCache;
+      const canReuseServerInfo =
+        metricsTxt != null &&
+        siCache != null &&
+        siCache.modelKey === (servedModelId || null) &&
+        !siCache.hasLegacyTotals &&
+        nowMs - siCache.at < ENGINE_VERSION_TTL_MS;
+
+      if (canReuseServerInfo) {
+        if (siCache.weightsGb != null) this.weightsGb = siCache.weightsGb;
+        if (siCache.kvCacheGb != null) this.kvCacheGb = siCache.kvCacheGb;
+        if (siCache.contextLength) this.contextLength = siCache.contextLength;
+        if (siCache.slotsTotal) this.slotsTotal = siCache.slotsTotal;
+        if (siCache.modelPath) this.modelPath = siCache.modelPath;
+        if (this.gpuMemoryUtilization == null) this.gpuMemoryUtilization = 1;
+        this._applySglangKvMetrics(metricsTxt);
+        const prom = this._applySglangMetrics(metricsTxt, dtSec);
+        if (!(prom.hasRunning && prom.hasWaiting && (prom.hasCounters || prom.hasGenGauge))) {
+          await this._probeSglangLoad();
+        }
+      } else {
+        const sgData = await this._fetchSglangJson(SGLANG_SERVER_INFO_PATHS);
+        if (sgData && SGLANG_INFO_FIELDS.some((f) => f in sgData)) {
+          const hasLegacyTotals =
+            sgData.total_input_tokens != null &&
+            sgData.total_output_tokens != null &&
+            Number.isFinite(Number(sgData.total_input_tokens)) &&
+            Number.isFinite(Number(sgData.total_output_tokens));
+          const prom = metricsTxt != null && !hasLegacyTotals ? this._applySglangMetrics(metricsTxt, dtSec) : null;
+          if (!prom || !(prom.hasRunning && prom.hasWaiting && (prom.hasCounters || prom.hasGenGauge))) {
+            await this._probeSglangLoad();
+          }
+          if (prom && (prom.hasCounters || prom.hasGenGauge)) {
+            this._applySglangServerInfoStatic(sgData);
+          } else {
+            this._applySglangServerInfo(sgData, dtSec);
+          }
+          if (this.gpuMemoryUtilization == null) this.gpuMemoryUtilization = 1;
+          this._sglangServerInfoCache = {
+            modelKey: servedModelId || null,
+            weightsGb: this.weightsGb,
+            kvCacheGb: this.kvCacheGb,
+            contextLength: this.contextLength,
+            slotsTotal: this.slotsTotal,
+            modelPath: this.modelPath,
+            hasLegacyTotals,
+            at: nowMs,
+          };
+        } else if (metricsTxt != null) {
+          this._applySglangMetrics(metricsTxt, dtSec);
+        }
+        if (metricsTxt != null) {
+          this._applySglangKvMetrics(metricsTxt);
+          if (this._sglangTotalsPolled) this._applySglangPrefillSplit(metricsTxt, dtSec);
+        }
+      }
+
+      await this._enrichSglangModelInfo(servedModelId);
+      // Native SGLang endpoints expose the storage path (often just `/model`).
+      // Keep that as modelPath, but show/use the client-facing served model ID.
+      if (servedModelId) this.modelId = servedModelId;
+      return this._getSnapshot();
+    }
+
+    if (this.backendType == null) {
       this._sglangTotalsPolled = false;
       const sgData = await this._fetchSglangJson(SGLANG_SERVER_INFO_PATHS);
       // Catch-all servers (LM Studio) answer 200 + {"error": …} on every path;
@@ -1680,37 +1772,23 @@ export class LlmProbe {
         // Load before last_gen_throughput so inflight can keep a steady rate live.
         await this._probeSglangLoad();
         this._applySglangServerInfo(sgData, dtSec);
-        // Engine tile: Active vs Sleeping. SGLang has no live sleep gauge
-        // (sleep_on_idle is a launch flag, not current state). A reachable
-        // server with weights resident is Active / ready.
         if (this.gpuMemoryUtilization == null) this.gpuMemoryUtilization = 1;
-      }
-    }
-
-    if (this.backendType === "sglang") {
-      // KV fill comes from /metrics only; unknown when that poll misses it.
-      this.kvCacheUsage = null;
-      // Prometheus is optional (--enable-metrics). Do not mix those counters
-      // into lastTokenCounts when this poll's server-info totals own them.
-      // Gate on which series answered, never on the displayed rates: a live
-      // rate keeps the split path selected forever, and the split path is not
-      // allowed to clear prefillTps — the value then latches (#99).
-      try {
-        const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
-        if (metricsRes.ok) {
-          const txt = await metricsRes.text();
-          this._applySglangKvMetrics(txt);
-          if (this._sglangTotalsPolled) this._applySglangPrefillSplit(txt, dtSec);
-          else this._applySglangMetrics(txt, dtSec);
+        this.kvCacheUsage = null;
+        try {
+          const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
+          if (metricsRes.ok) {
+            const txt = await metricsRes.text();
+            this._applySglangKvMetrics(txt);
+            if (this._sglangTotalsPolled) this._applySglangPrefillSplit(txt, dtSec);
+            else this._applySglangMetrics(txt, dtSec);
+          }
+        } catch {
+          /* metrics optional */
         }
-      } catch {
-        /* metrics optional */
+        await this._enrichSglangModelInfo(servedModelId);
+        if (servedModelId) this.modelId = servedModelId;
+        return this._getSnapshot();
       }
-      await this._enrichSglangModelInfo();
-      // Native SGLang endpoints expose the storage path (often just `/model`).
-      // Keep that as modelPath, but show/use the client-facing served model ID.
-      if (servedModelId) this.modelId = servedModelId;
-      return this._getSnapshot();
     }
 
     if (this.backendType === "locals") {
@@ -4743,7 +4821,8 @@ export class LlmProbe {
    * @param {Record<string, unknown>} sgData
    * @param {number} dtSec
    */
-  _applySglangServerInfo(sgData, dtSec) {
+  /** Static metadata from SGLang /server_info (memory layout, context, model path, slots). */
+  _applySglangServerInfoStatic(sgData) {
     this._clearKvPool();
     // Where the engine's memory went: model weights and the KV pool it
     // pre-allocated at start-up (GB, from the first scheduler that reports).
@@ -4774,6 +4853,10 @@ export class LlmProbe {
     if (Number.isFinite(maxRunning) && maxRunning > 0) {
       this.slotsTotal = Math.round(maxRunning);
     }
+  }
+
+  _applySglangServerInfo(sgData, dtSec) {
+    this._applySglangServerInfoStatic(sgData);
 
     const inTok = sgData.total_input_tokens;
     const outTok = sgData.total_output_tokens;
@@ -5071,16 +5154,28 @@ export class LlmProbe {
     const running =
       this._getPromMetric(txt, "sglang:num_running_reqs") ??
       this._getPromMetric(txt, "sglang_num_running_reqs");
+    const waiting =
+      this._getPromMetric(txt, "sglang:num_queue_reqs") ??
+      this._getPromMetric(txt, "sglang_num_queue_reqs");
     if (running != null) {
       this.requestsRunning = running;
       this.slotsActive = Math.round(running);
     }
+    if (waiting != null) {
+      this.requestsWaiting = waiting;
+    }
+    const gauge = this._sglangGenGauge(txt);
+    const flags = {
+      hasCounters: gen != null,
+      hasRunning: running != null,
+      hasWaiting: waiting != null,
+      hasGenGauge: gauge != null,
+    };
     if (gen == null) {
-      const gauge = this._sglangGenGauge(txt);
       if (gauge != null) {
         this.generationTps = Math.max(0, Math.round(gauge * 100) / 100);
       }
-      return;
+      return flags;
     }
 
     // Prefill accounting: the tile counts every prompt token taken in this
@@ -5144,6 +5239,7 @@ export class LlmProbe {
         this.prefillTps = Math.max(0, Math.round(total * 100) / 100);
       }
     }
+    return flags;
   }
 
   /**
@@ -5205,8 +5301,14 @@ export class LlmProbe {
     );
   }
 
-  /** Prefer SGLang /model_info (or deprecated /get_model_info) over raw HF cache paths. */
-  async _enrichSglangModelInfo() {
+  /** Prefer SGLang /model_info (or deprecated /get_model_info) over raw HF cache paths. Cached per model (#454). */
+  async _enrichSglangModelInfo(servedModelId = null) {
+    const modelKey = servedModelId || null;
+    const cached = this._sglangModelInfoCache;
+    if (cached && cached.modelKey === modelKey && Date.now() - cached.at < ENGINE_VERSION_TTL_MS) {
+      if (cached.raw) applyModelRef(this, cached.raw);
+      return;
+    }
     for (const path of SGLANG_MODEL_INFO_PATHS) {
       try {
         const res = await this._fetch(`${this.baseUrl}${path}`);
@@ -5214,12 +5316,14 @@ export class LlmProbe {
         const data = await res.json();
         const raw = data?.model_path || data?.tokenizer_path;
         if (!raw) continue;
+        this._sglangModelInfoCache = { modelKey, raw, at: Date.now() };
         applyModelRef(this, raw);
         return;
       } catch {
         /* try next */
       }
     }
+    this._sglangModelInfoCache = { modelKey, raw: null, at: Date.now() };
   }
 
   // ─── llama.cpp native path ────────────────────────────────
