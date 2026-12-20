@@ -441,7 +441,6 @@ export function KioskPage() {
       switch (id) {
         case "offline": return t("kiosk.alertOffline");
         case "disk": return t("kiosk.alertDisk");
-        case "llm": return t("kiosk.alertLlm");
         case "tailnet": return t("kiosk.alertTailnet");
         case "throttle": return label === "is thermal throttling" ? t("kiosk.alertThermalThrottle") : t("kiosk.alertHardwareSlowdown");
         default: return label;
@@ -493,9 +492,20 @@ export function KioskPage() {
     return alert.startsAt == null ? t("kiosk.alertSeen", { age }) : t("kiosk.alertDuration", { age });
   };
   const alertLabel = (alert: FleetAlert) => localizedAlertLabels.get(alert.key) ?? alert.label;
-  const alertsBand = alerts.ready && alerts.rows.length ? (
+  const activeAlerts = alerts.ready ? alerts.rows : [];
+  const isLlmAlert = (alert: FleetAlert) => alert.key === `${alert.unitId}:llm`;
+  const llmAlerts = activeAlerts.filter(isLlmAlert);
+  const nodeAlerts = activeAlerts.filter((alert) => !isLlmAlert(alert));
+  const allMonitoredLlmUnavailable = sparks.every((spark) => spark.llmMonitoring === false || spark.llmPorts?.length === 0
+    || llmAlerts.some((alert) => alert.unitId === spark.id));
+  const llmStatus = llmAlerts.length === 0 ? null
+    : allMonitoredLlmUnavailable ? t("kiosk.llmNotResponding")
+    : llmAlerts.length === 1 ? t("kiosk.llmNotRespondingOnNode", { node: llmAlerts[0].unitName })
+    : t("kiosk.llmNotRespondingOnNodes", { count: llmAlerts.length });
+  const llmStatusMessage = <div className="kiosk-llm-status" role="status">{llmStatus}</div>;
+  const alertsBand = nodeAlerts.length ? (
     <section className="kiosk-alerts" aria-label={t("kiosk.activeAlerts")}>
-      {alerts.rows.map((alert) => {
+      {nodeAlerts.map((alert) => {
         const hasNode = cardContext.has(alert.unitId);
         const Item = hasNode ? "button" : "span";
         return (
@@ -538,13 +548,14 @@ export function KioskPage() {
   return (
     <div className={`kiosk kiosk--${compact ? "compact" : options.fit}${cursorActive ? "" : " is-idle"}`}>
       <header className="kiosk-header">
-        <div className="kiosk-head">
+        <div className={`kiosk-head${llmStatus ? " has-llm-status" : ""}`}>
           <a href={idToPath(OVERVIEW_ID)} className="kiosk-brand" aria-label={`sparkDash · ${t("kiosk.back")}`} title={t("kiosk.back")}>
             <span className="brand__mark">
               <BoltIcon className="h-[17px] w-[17px]" />
             </span>
             {compact ? null : <span>spark<span className="brand__dash">Dash</span></span>}
           </a>
+          {compact ? llmStatusMessage : null}
           <div className="kiosk-head__metrics">
             <div className={`kiosk-inference${saturated ? " is-saturated" : ""}`} role="group" aria-label={t("kiosk.inferenceActivity")}>
               <HeadKpi value={rateText(totals.decodeTps)} label={t("kiosk.fleetDecode")} trace={fleetGen.values} onOpen={() => setPanel({ kind: "decode" })} />
@@ -562,6 +573,7 @@ export function KioskPage() {
             <div className="kiosk-clock__date">{date}</div>
           </div>
         </div>
+        {!compact && llmStatus ? llmStatusMessage : null}
         <FleetSummary stats={stats} stale={stale} onDaily={() => setPanel({ kind: "daily" })} />
       </header>
       {compact ? alertsBand : null}

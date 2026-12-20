@@ -115,7 +115,9 @@ describe("KioskPage", () => {
     expect(dialog()?.textContent).toMatch(/seen \d+s ago/);
   });
 
-  it("localizes known live server alerts while preserving raw unknown server labels", async () => {
+  it("localizes the LLM header status while preserving raw server alerts", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 600);
     const a = makeSpark("a");
     a.metrics.llm[0].available = false;
     sparks = [a];
@@ -127,11 +129,42 @@ describe("KioskPage", () => {
     await setLocale("zh-CN");
     const { container } = render(<KioskPage />);
     await flush();
+    const status = container.querySelector(".kiosk-head [role=status]")!;
+    expect(status.textContent).toBe("没有 LLM 服务器响应");
+    expect(status.previousElementSibling?.classList.contains("kiosk-brand")).toBe(true);
+    expect(status.closest("button, a")).toBeNull();
     const text = container.querySelector(".kiosk-alerts")!.textContent!;
     expect(text).toContain("Spark a");
-    expect(text).toContain("LLM 不可用");
+    expect(text).not.toContain("LLM");
     expect(text).toContain("Raw server finding <keep>");
     await act(async () => setLocale("en"));
+  });
+
+  it("scopes the header message to the affected node while other LLM servers respond", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 600);
+    const head = makeSpark("head");
+    head.metrics.llm[0].available = false;
+    const worker = makeSpark("worker");
+    worker.llmMonitoring = false;
+    worker.metrics.llm = [];
+    sparks = [head, worker];
+    const { container, root } = render(<KioskPage />);
+    await flush();
+
+    const status = () => container.querySelector(".kiosk-head [role=status]")?.textContent;
+    expect(status()).toBe("No LLM server is responding");
+    expect(container.querySelector(".kiosk-alerts")).toBeNull();
+
+    sparks = [head, worker, makeSpark("healthy")];
+    act(() => root.render(<KioskPage />));
+    await flush();
+    expect(status()).toBe("No LLM server is responding on Spark head");
+
+    sparks = [makeSpark("head"), ...sparks.slice(1)];
+    act(() => root.render(<KioskPage />));
+    await flush();
+    expect(status()).toBe("");
   });
 
   it("shows the served model in the wall header and its rate on the unit", async () => {
