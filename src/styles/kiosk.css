@@ -104,6 +104,9 @@ button.kiosk-kpi {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.kiosk-head__online .kiosk-kpi__value {
+  font-size: clamp(22px, min(52cqh, 3.1cqw), 140px);
+}
 .kiosk-kpi__value small {
   margin-left: 0.2em;
   font-size: 0.42em;
@@ -627,13 +630,59 @@ button.kiosk-kpi {
   font-variant-numeric: tabular-nums;
   opacity: 0.9;
 }
-.kiosk-trace__plot {
+.kiosk-trace__graph {
+  position: relative;
+  display: flex;
   flex: 1 1 0;
-  min-height: 12px;
+  min-height: min-content;
+}
+.kiosk-trace__layout {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(12px, 1fr) auto;
+  row-gap: 0.35em;
+}
+.kiosk-trace__layout.has-y-axis {
+  column-gap: 8px;
+}
+.kiosk-trace__plot {
+  position: relative;
+  grid-area: 1 / 2;
+  overflow: hidden;
   border-radius: 5px;
   background: var(--color-base);
   cursor: crosshair;
   touch-action: pan-y;
+}
+.kiosk-trace__plot svg {
+  position: absolute;
+  inset: 0;
+}
+.has-y-axis .kiosk-trace__plot svg {
+  /* Align the gridlines with the centers of the first and last tick labels. */
+  top: 0.5em;
+  height: calc(100% - 1em);
+}
+.kiosk-trace__gridline {
+  stroke: var(--color-border-strong);
+}
+.kiosk-trace__y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--color-muted-strong);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kiosk-trace__y-axis--left {
+  grid-area: 1 / 1;
+  text-align: end;
+}
+.kiosk-trace__y-axis--right {
+  grid-area: 1 / 3;
 }
 .kiosk-trace__cursor {
   stroke: var(--color-text-strong);
@@ -646,6 +695,11 @@ button.kiosk-kpi {
   color: var(--color-muted);
   font-size: 0.9em;
   font-variant-numeric: tabular-nums;
+}
+.kiosk-trace__axis {
+  grid-area: 2 / 2;
+  gap: 4px;
+  white-space: nowrap;
 }
 .kiosk-trace__meta {
   flex-wrap: wrap;
@@ -779,7 +833,7 @@ button.kiosk-kpi {
   letter-spacing: 0.03em;
 }
 .kiosk--compact .kiosk-head__online .kiosk-kpi__value {
-  font-size: 17px;
+  font-size: clamp(22px, 3vw, 30px);
 }
 .kiosk--compact .kiosk-kpi__update {
   font-size: 11px;
@@ -922,15 +976,19 @@ button.kiosk-kpi:active {
   backdrop-filter: none;
 }
 .kiosk-panel-overlay .kiosk-panel {
+  max-width: 80rem;
   max-height: 100%;
   border-bottom: 1px solid var(--color-border-strong);
   border-radius: 18px;
 }
 .kiosk-panel .kiosk-panel__header {
-  padding: 8px 14px;
+  flex-wrap: nowrap;
+  padding: 8px clamp(14px, 2.5vmin, 28px);
   gap: 8px;
 }
 .kiosk-panel .kiosk-panel__header h2 {
+  min-width: 0;
+  font-size: clamp(18px, 3vmin, 26px);
   overflow-wrap: anywhere;
 }
 .kiosk-panel .kiosk-panel__close {
@@ -952,7 +1010,10 @@ button.kiosk-kpi:active {
   font-size: 14px;
 }
 .kiosk-panel .kiosk-panel__body {
-  padding: 12px 14px;
+  padding: clamp(12px, 2.5vmin, 28px) clamp(14px, 2.5vmin, 28px);
+}
+.kiosk-node-panel {
+  min-height: 0;
 }
 .kiosk-node-panel__meta {
   display: flex;
@@ -970,15 +1031,38 @@ button.kiosk-kpi:active {
 }
 .kiosk-daily__stats {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 4px 0;
+}
+.kiosk-daily__stats .kiosk-stat {
+  gap: 4px;
+  padding: clamp(12px, 4vmin, 36px);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-base);
+}
+.kiosk-daily__stats .kiosk-stat__value {
+  font-size: clamp(26px, 6vmin, 52px);
 }
 .kiosk-panel .kiosk-card__trace {
   contain: none;
-  flex: none;
-  font-size: 12px;
+  flex: 0 1 auto;
+  gap: 6px;
+  font-size: clamp(12px, 2.2vmin, 16px);
 }
-.kiosk-panel .kiosk-trace__plot {
-  flex: 0 0 clamp(94px, 21dvh, 190px);
+.kiosk-panel .kiosk-trace__graph {
+  min-height: 116px;
+  flex-basis: min(34vh, 330px);
+}
+.kiosk-panel .kiosk-trace__layout {
+  /* Use the final flex height for grid tracks on older Qt WebEngine builds. */
+  position: absolute;
+  inset: 0;
+}
+.kiosk-panel .kiosk-decode-trace .kiosk-trace__graph {
+  min-height: 140px;
+  flex-basis: min(56vh, 520px);
+}
+.kiosk-panel .kiosk-trace__meta {
+  min-height: 1.5em;
 }
 .kiosk-panel__alert {
   display: flex;
@@ -999,5 +1083,8 @@ button.kiosk-kpi:active {
 @media (max-width: 420px) {
   .kiosk-panel .kiosk-card__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kiosk-panel .kiosk-trace__axis span:nth-child(2):not(:last-child) {
+    display: none;
   }
 }

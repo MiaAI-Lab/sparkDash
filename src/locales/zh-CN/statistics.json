@@ -211,7 +211,6 @@
     "dailyTokens": "输出 Token",
     "closePanel": "关闭",
     "online": "在线",
-    "updatedAgo": "{{age}}前",
     "stale": "数据过期 · {{time}}",
     "staleReadings": "读数已过期",
     "lowMemory": "内存不足 · {{free}}",

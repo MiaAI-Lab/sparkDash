@@ -211,7 +211,6 @@
     "dailyTokens": "Output tokens",
     "closePanel": "Close",
     "online": "online",
-    "updatedAgo": "{{age}} ago",
     "stale": "stale · {{time}}",
     "staleReadings": "Stale readings",
     "lowMemory": "Low memory · {{free}}",

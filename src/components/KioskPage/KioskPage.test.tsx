@@ -56,7 +56,11 @@ describe("KioskPage", () => {
     expect(container.querySelector(".kiosk-mem__legend")?.textContent).toContain("Model");
   });
 
-  it("shows fleet totals on the wall and reveals energy and tokens in the daily panel", async () => {
+  it("shows fleet totals, the full date, and the daily panel", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(new Date("2030-02-03T12:00:00Z"));
+    lastValidSnapshotAt = Date.now();
     const a = makeSpark("a");
     const b = makeSpark("b");
     sparks = [a, b];
@@ -69,7 +73,8 @@ describe("KioskPage", () => {
     const head = container.querySelector(".kiosk-head")!.textContent!;
     expect(head).toContain("40.0"); // 20 tok/s on each unit
     expect(head).not.toContain("7.9kWh");
-    expect(head).toContain("2/2");
+    expect(container.querySelector(".kiosk-head__online")?.textContent).toBe("2/2online");
+    expect(container.querySelector(".kiosk-clock__date")?.textContent).toContain("2030");
     act(() => container.querySelector<HTMLButtonElement>(".kiosk-daily")!.click());
     expect(dialog()?.textContent).toContain("7.9kWh");
     expect(dialog()?.textContent).toContain("Energy · est.");
@@ -217,6 +222,9 @@ describe("KioskPage", () => {
     document.head.append(style);
     onTestFinished(() => style.remove());
     expect(getComputedStyle(dialog()!.parentElement!).alignItems).toBe("center");
+    const plot = dialog()!.querySelector(".kiosk-trace__plot")!;
+    expect(getComputedStyle(plot).overflow).toBe("hidden");
+    expect(getComputedStyle(plot.querySelector("svg")!).position).toBe("absolute");
 
     const updated = makeSpark("a");
     updated.metrics.gpu!.usage = 73;
@@ -277,7 +285,7 @@ describe("KioskPage", () => {
     const { container } = render(<KioskPage />);
     await flush();
     const [fresh, stale] = container.querySelectorAll(".kiosk-card");
-    expect(container.querySelector(".kiosk-kpi__update")?.textContent).toMatch(/\ds ago/);
+    expect(container.querySelector(".kiosk-kpi__update")).toBeNull();
     expect(fresh.querySelector(".kiosk-stat.is-stale")).toBeNull();
     expect(stale.querySelector(".kiosk-card__notice")?.textContent).toBe("Stale readings");
     expect([...stale.querySelectorAll(".kiosk-stat.is-stale .kiosk-stat__label")].map((label) => label.textContent)).toEqual(["CPU", "CPU temp"]);

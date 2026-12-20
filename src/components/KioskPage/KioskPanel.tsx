@@ -22,7 +22,7 @@ export function KioskPanel({ title, onClose, children }: { title: string; onClos
 
   return createPortal(
     <div className="modal-overlay is-open kiosk-panel-overlay" {...overlayClose}>
-      <div ref={trapRef} className="modal-sheet modal-sheet--wide kiosk-panel" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={trapRef} className="modal-sheet kiosk-panel" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="modal-sheet__header kiosk-panel__header">
           <h2 className="modal-sheet__title" id={titleId}>{title}</h2>
           <button type="button" className="modal-sheet__close kiosk-panel__close" onClick={onClose} aria-label={t("kiosk.closePanel")}>

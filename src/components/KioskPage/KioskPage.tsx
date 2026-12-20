@@ -157,7 +157,7 @@ const KioskCardView = memo(function KioskCardView({
         {decode}
         {c.rates ? <Stat label={t("kiosk.prefill")} value={c.rates.prefill} unit={c.rates.prefill === t("kiosk.prefilling") ? undefined : t("kiosk.tokPerSec")} stale={llmStale} /> : null}
       </div>
-      <UnitTrace traces={traces} timeZone={timeZone} />
+      <UnitTrace traces={traces} timeZone={timeZone} showAxes={layout === "panel"} />
     </>
   );
   const offline = (
@@ -463,10 +463,10 @@ export function KioskPage() {
   const nowMs = now.getTime();
   const stale = lastValidSnapshotAt != null && (!connected || nowMs - lastValidSnapshotAt > staleAfterMs);
   const age = formatSince(lastValidSnapshotAt, nowMs);
-  const update = age == null ? t("kiosk.connecting") : stale ? t("kiosk.stale", { time: age }) : t("kiosk.updatedAgo", { age });
+  const update = age == null ? t("kiosk.connecting") : stale ? t("kiosk.stale", { time: age }) : undefined;
   const tz = activeTimeZone();
   const clock = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz });
-  const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", timeZone: tz });
+  const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: tz });
   const slotUsage = stats.running == null && stats.slotCapacity == null ? "—" : `${stats.running ?? "—"} / ${stats.slotCapacity ?? "—"}`;
   const saturated = !stale && stats.running != null && stats.slotCapacity != null && stats.running >= stats.slotCapacity && (stats.queued ?? 0) > 0;
   const selected = panel?.kind === "unit" ? sparks.find((s) => s.id === panel.id) : undefined;

@@ -98,4 +98,37 @@ describe("kiosk trace readouts", () => {
     expect(chart.querySelector(".kiosk-trace__sample")?.textContent).toContain(ticks[1].textContent);
     expect(plot.getAttribute("aria-valuenow")).toBe("1");
   });
+
+  it("labels the node panel's utilization and shared token rate scales", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 600);
+    sparks = [makeSpark("a")];
+    traces = { a: { timestamps, gpu: [0, 100], cpu: [30, 40], gen: [100, 139], prefill: [100, 620] } };
+    const { container } = render(<KioskPage />);
+    await flush();
+    act(() => container.querySelector<HTMLButtonElement>(".kiosk-card__summary")!.click());
+
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect([...dialog.querySelectorAll(".kiosk-trace__y-axis--left span")].map((tick) => tick.textContent))
+      .toEqual(["100%", "75%", "50%", "25%", "0%"]);
+    expect([...dialog.querySelectorAll(".kiosk-trace__y-axis--right span")].map((tick) => tick.textContent))
+      .toEqual(["700 tok/s", "525 tok/s", "350 tok/s", "175 tok/s", "0 tok/s"]);
+    const start = (key: string) => dialog.querySelector(`path.kiosk-trace__line--${key}`)?.getAttribute("d")?.split("C")[0];
+    expect(start("gen")).toBeTruthy();
+    expect(start("gen")).toBe(start("prefill"));
+  });
+
+  it("labels the fleet decode panel's tok/s scale", async () => {
+    sparks = [makeSpark("a")];
+    traces = { a: { timestamps, gpu: [0, 100], cpu: [30, 40], gen: [0, 139], prefill: [null, null] } };
+    const { container } = render(<KioskPage />);
+    await flush();
+    act(() => container.querySelector<HTMLButtonElement>("button.kiosk-kpi")!.click());
+
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect([...dialog.querySelectorAll(".kiosk-trace__y-axis--left span")].map((tick) => tick.textContent))
+      .toEqual(["200 tok/s", "150 tok/s", "100 tok/s", "50 tok/s", "0 tok/s"]);
+    expect(dialog.querySelector(".kiosk-trace__y-axis--right")).toBeNull();
+    expect(dialog.querySelectorAll(".kiosk-trace__gridline")).toHaveLength(5);
+  });
 });
