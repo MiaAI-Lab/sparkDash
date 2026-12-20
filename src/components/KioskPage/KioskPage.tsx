@@ -94,7 +94,9 @@ const KioskCardView = memo(function KioskCardView({
   const memoryStale = gpuStale || staleDomains.includes("memory");
   const llmStale = frameStale || staleDomains.includes("llm");
   const readingsStale = c.online && (frameStale || staleDomains.length > 0);
-  const lowMemory = c.online && !memoryStale && c.memory?.free != null && c.memory.tone !== "ok" ? c.memory : null;
+  const memory = c.memory;
+  const lowMemory = c.online && !memoryStale && memory?.free != null && memory.tone !== "ok" ? t("kiosk.lowMemory", { free: memory.free }) : null;
+  const lowMemoryNotice = layout === "compact" ? null : lowMemory;
   const role = c.role !== "standalone" ? (
     <span className="kiosk-card__role">{c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}</span>
   ) : null;
@@ -105,38 +107,42 @@ const KioskCardView = memo(function KioskCardView({
       {role}
     </>
   );
-  const notices = readingsStale || lowMemory ? (
+  const notices = readingsStale || lowMemoryNotice ? (
     <span className="kiosk-card__notices">
       {readingsStale ? <span className="kiosk-card__notice">{t("kiosk.staleReadings")}</span> : null}
-      {lowMemory ? <span className={`kiosk-card__notice${lowMemory.tone === "critical" ? " is-critical" : ""}`}>{t("kiosk.lowMemory", { free: lowMemory.free })}</span> : null}
+      {lowMemoryNotice ? <span className={`kiosk-card__notice${memory?.tone === "critical" ? " is-critical" : ""}`}>{lowMemoryNotice}</span> : null}
     </span>
   ) : null;
   const modelInHeader = c.model && !c.model.muted && c.model.text === commonModel?.text && (c.model.ctx == null || c.model.ctx === commonModel.ctx);
   const model = c.online && c.model && !modelInHeader ? <ModelPill {...c.model} /> : null;
   const ip = c.ip ? <span className="kiosk-card__ip">{c.ip}</span> : null;
-  const memoryBar = c.memory ? (
-    <>
+  const memoryDisplay = memory ? (
+    <span className={`kiosk-mem${memoryStale ? " is-stale" : ""}`}>
       <span className="kiosk-mem__row">
-        <span className="kiosk-mem__label">{c.memory.label}</span>
-        {c.memory.free ? <span className={`kiosk-mem__free ${headroomTextClass(c.memory.tone)}`}>{c.memory.free}</span> : null}
-      </span>
-      <span className="kiosk-mem__bar" aria-hidden="true">
-        {c.memory.segments.map((seg) => (
-          <span key={seg.key} className={`mem-seg-${seg.key}`} style={{ ["--pct" as string]: `${seg.pct}%` }} />
-        ))}
-      </span>
-    </>
-  ) : null;
-  const memoryLegend = c.memory && (c.memory.legend.length > 0 || c.memory.ram) ? (
-    <div className="kiosk-mem__legend">
-      {c.memory.legend.map((it) => (
-        <span key={it.key}>
-          <i className={`mem-seg-${it.key}`} />
-          {it.label} {it.gb} GB
+        <span className="kiosk-mem__label">{memory.label}</span>
+        <span className={`kiosk-mem__free ${headroomTextClass(memory.tone)}`}>
+          {layout === "compact" && lowMemory ? lowMemory : memory.free ?? "—"}
         </span>
-      ))}
-      {c.memory.ram ? <span>{t("kiosk.ram", { value: c.memory.ram })}</span> : null}
-    </div>
+      </span>
+      {layout !== "panel" && (memory.free != null || memory.segments.length > 0) ? (
+        <span className="kiosk-mem__bar" aria-hidden="true">
+          {memory.segments.map((seg) => (
+            <span key={seg.key} className={`mem-seg-${seg.key}`} style={{ ["--pct" as string]: `${seg.pct}%` }} />
+          ))}
+        </span>
+      ) : null}
+      {layout !== "compact" && (memory.legend.length > 0 || memory.ram) ? (
+        <span className="kiosk-mem__legend">
+          {memory.legend.map((it) => (
+            <span key={it.key}>
+              <i className={`mem-seg-${it.key}`} />
+              {it.label} {it.gb} GB
+            </span>
+          ))}
+          {memory.ram ? <span>{t("kiosk.ram", { value: memory.ram })}</span> : null}
+        </span>
+      ) : null}
+    </span>
   ) : null;
   const glanceStats = (
     <>
@@ -148,7 +154,7 @@ const KioskCardView = memo(function KioskCardView({
   const decode = c.rates ? <Stat label={t("kiosk.decode")} value={c.rates.decode} unit={t("kiosk.tokPerSec")} live={c.rates.decodeLive && !llmStale} stale={llmStale} /> : null;
   const details = (
     <>
-      {memoryBar ? <div className={`kiosk-mem${memoryStale ? " is-stale" : ""}`}>{memoryBar}{memoryLegend}</div> : null}
+      {memoryDisplay}
       <div className="kiosk-card__stats">
         {glanceStats}
         <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} stale={cpuStale} />
@@ -183,7 +189,12 @@ const KioskCardView = memo(function KioskCardView({
             {identity}
             <ChevronRightIcon className="kiosk-card__chevron" />
           </span>
-          {c.online ? <span className="kiosk-card__glance">{glanceStats}{decode}</span> : offline}
+          {c.online ? (
+            <>
+              <span className="kiosk-card__glance">{glanceStats}{decode}</span>
+              {memoryDisplay}
+            </>
+          ) : offline}
           {notices}
         </button>
       ) : (

@@ -860,16 +860,26 @@ button.kiosk-kpi {
 .kiosk-card__summary {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   width: 100%;
   min-height: 128px;
-  padding: 10px 12px;
+  padding: 7px 12px;
   border: 0;
   background: transparent;
   cursor: pointer;
   font-size: 14px;
   text-align: start;
   touch-action: manipulation;
+}
+.kiosk-card__summary .kiosk-mem {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.kiosk-card__summary .kiosk-mem__free {
+  font-size: 14px;
+}
+.kiosk-card__summary .kiosk-mem.is-stale .kiosk-mem__bar {
+  opacity: 0.55;
 }
 .kiosk-card__summary .kiosk-card__notices {
   margin-top: auto;
@@ -919,6 +929,7 @@ button.kiosk-kpi:active {
   overflow-wrap: anywhere;
 }
 .kiosk-fleet__memory .kiosk-mem__row,
+.kiosk-card__summary .kiosk-mem__row,
 .kiosk-panel .kiosk-mem__row {
   flex-wrap: wrap;
   gap: 2px 12px;

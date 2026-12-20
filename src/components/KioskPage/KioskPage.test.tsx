@@ -158,6 +158,7 @@ describe("KioskPage", () => {
     const memory = { total: 4096, used: 1024, gpuUsed: 1024, cpuUsed: 0, available: 3072, percentage: 25, oomRisk: null, bandwidth: { current: null, peak: 0 } };
     head.metrics.unifiedMemory = memory;
     worker.metrics.unifiedMemory = memory;
+    head.metrics.ram = worker.metrics.ram = { total: 4096, used: 1024, percentage: 25 };
     sparks = [head, worker];
     const { container } = render(<KioskPage />);
     await flush();
@@ -173,10 +174,14 @@ describe("KioskPage", () => {
     const card = container.querySelector(".kiosk-card:last-child")!;
     const summary = card.querySelector<HTMLButtonElement>(".kiosk-card__summary")!;
     expect(summary.querySelector(".kiosk-card__role")?.textContent).toBe("worker");
-    expect(summary.querySelector(".kiosk-card__notice")?.textContent).toContain("Low memory · 3.0 GB free");
-    expect(summary.querySelector(".kiosk-mem")).toBeNull();
+    expect(container.querySelectorAll(".kiosk-card .kiosk-mem__bar")).toHaveLength(2);
+    expect(summary.querySelector(".kiosk-mem__label")?.textContent).toBe("Unified memory");
+    expect(summary.querySelector(".kiosk-mem__free")?.textContent).toBe("Low memory · 3.0 GB free");
+    expect(summary.querySelector(".kiosk-mem__bar span")).not.toBeNull();
     act(() => summary.click());
+    expect(dialog()?.querySelector(".kiosk-mem__bar")).toBeNull();
     expect(dialog()?.querySelector(".kiosk-mem")?.textContent).toContain("3.0 GB free");
+    expect(dialog()?.querySelector(".kiosk-mem__legend")?.textContent).toContain("1.0 GB");
   });
 
   it("fits up to six units on one screen and scrolls by rows beyond that", async () => {
@@ -194,9 +199,11 @@ describe("KioskPage", () => {
   it("centers the 1024 × 600 node panel and keeps the grid in place as readings update", async ({ onTestFinished }) => {
     vi.stubGlobal("innerWidth", 1024);
     vi.stubGlobal("innerHeight", 600);
+    const unmeasured = makeSpark("c");
+    unmeasured.metrics.gpu!.metricAvailability = { vramUsed: false } as never;
     const offline = makeSpark("down", false);
     offline.offlineReason = "SSH timed out";
-    sparks = [makeSpark("a"), makeSpark("b"), makeSpark("c"), offline];
+    sparks = [makeSpark("a"), makeSpark("b"), unmeasured, offline];
     const { container, root } = render(<KioskPage />);
     await flush();
 
@@ -206,6 +213,8 @@ describe("KioskPage", () => {
     expect(frame.querySelectorAll(".kiosk-card")).toHaveLength(4);
     expect(frame.previousElementSibling?.className).toBe("kiosk-alerts");
     expect(frame.querySelector(".is-offline")?.textContent).toContain("SSH timed out");
+    expect(frame.querySelectorAll(".kiosk-mem__bar")).toHaveLength(2);
+    expect(frame.querySelector(".kiosk-card:nth-child(3) .kiosk-mem__free")?.textContent).toBe("—");
 
     const summary = frame.querySelector<HTMLButtonElement>(".kiosk-card__summary")!;
     expect(summary.textContent).toContain("42%");
