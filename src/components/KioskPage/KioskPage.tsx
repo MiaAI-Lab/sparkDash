@@ -260,7 +260,7 @@ function FleetSummary({ stats, stale, onDaily }: { stats: KioskFleetStats; stale
           ) : null}
         </div>
       ) : null}
-      <button type="button" className="kiosk-daily" onClick={onDaily} aria-haspopup="dialog">
+      <button type="button" className="btn btn--primary kiosk-daily" onClick={onDaily} aria-haspopup="dialog">
         <ChartIcon /> {t("kiosk.dailySummary")} <ChevronRightIcon />
       </button>
     </div>
@@ -529,9 +529,7 @@ export function KioskPage() {
             <span className="brand__mark">
               <BoltIcon className="h-[17px] w-[17px]" />
             </span>
-            <span>
-              spark<span className="brand__dash">Dash</span>
-            </span>
+            {compact ? null : <span>spark<span className="brand__dash">Dash</span></span>}
           </a>
           <div className="kiosk-head__metrics">
             <div className={`kiosk-inference${saturated ? " is-saturated" : ""}`} role="group" aria-label={t("kiosk.inferenceActivity")}>

@@ -225,7 +225,7 @@ describe("KioskPage", () => {
     expect(document.activeElement).toBe(summary);
   });
 
-  it("stacks cards on narrow screens and restores the wall layout on resize", async () => {
+  it("switches the cards and wordmark automatically as the viewport resizes", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     window.history.replaceState(null, "", "/kiosk?cols=2");
@@ -234,15 +234,25 @@ describe("KioskPage", () => {
     await flush();
 
     const grid = container.querySelector<HTMLElement>(".kiosk-grid")!;
+    const brand = container.querySelector<HTMLAnchorElement>(".kiosk-brand")!;
     expect(grid.style.getPropertyValue("--kiosk-cols")).toBe("1");
     expect(grid.querySelectorAll(".kiosk-card__summary")).toHaveLength(2);
+    expect(brand.textContent).toBe("");
+    expect(brand.querySelector("svg")).not.toBeNull();
+    expect(brand.getAttribute("aria-label")).toContain("Back to the dashboard");
 
-    vi.stubGlobal("innerWidth", 1920);
-    vi.stubGlobal("innerHeight", 1080);
+    vi.stubGlobal("innerWidth", 1280);
+    vi.stubGlobal("innerHeight", 720);
     act(() => window.dispatchEvent(new Event("resize")));
     expect(container.querySelector(".kiosk-frame.is-fit")).not.toBeNull();
     expect(grid.style.getPropertyValue("--kiosk-cols")).toBe("2");
     expect(grid.querySelectorAll(".kiosk-card__summary")).toHaveLength(0);
+    expect(brand.textContent).toBe("sparkDash");
+
+    vi.stubGlobal("innerHeight", 600);
+    act(() => window.dispatchEvent(new Event("resize")));
+    expect(grid.querySelectorAll(".kiosk-card__summary")).toHaveLength(2);
+    expect(brand.textContent).toBe("");
   });
 
   it("holds the last frame when telemetry stops, and says how old it is", async () => {

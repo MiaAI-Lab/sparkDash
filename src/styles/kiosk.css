@@ -248,22 +248,19 @@ button.kiosk-kpi {
 .kiosk-fleet__activity.is-queued {
   color: var(--color-warning);
 }
-.kiosk-daily {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.kiosk-fleet .kiosk-daily {
   min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 9px;
-  color: var(--color-text-strong);
+  font-size: inherit;
   touch-action: manipulation;
+}
+.kiosk-daily:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .kiosk-daily svg {
   flex: none;
-  width: 17px;
-  height: 17px;
-  color: var(--color-accent-text);
+  width: 1.25em;
+  height: 1.25em;
 }
 
 /* ── Unit grid: one cell per unit, at least two rows. Each card sizes its type from its own cell
@@ -728,11 +725,12 @@ button.kiosk-kpi {
 .kiosk--compact .kiosk-brand {
   grid-area: brand;
   justify-self: start;
-  gap: 8px;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   border-radius: 8px;
-  font-size: clamp(16px, 2.2vw, 20px);
+  font-size: 20px;
   touch-action: manipulation;
 }
 .kiosk--compact .kiosk-head__online {
@@ -824,7 +822,6 @@ button.kiosk-kpi {
 }
 .kiosk--compact .kiosk-brand:focus-visible,
 .kiosk-card__summary:focus-visible,
-.kiosk-daily:focus-visible,
 .kiosk-alert:focus-visible,
 .kiosk-kpi:focus-visible,
 .kiosk-trace__plot:focus-visible,
@@ -835,8 +832,7 @@ button.kiosk-kpi {
 }
 .kiosk-card__summary:active,
 button.kiosk-alert:active,
-button.kiosk-kpi:active,
-.kiosk-daily:active {
+button.kiosk-kpi:active {
   background: var(--color-surface-hover);
 }
 .kiosk-card__chevron {
