@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { makeSpark } from "../../testing/fixtures";
 import type { SparkSnapshot } from "../../api/types";
 import { vramContextFor } from "../../shared/vramBreakdown";
-import { kioskCard, kioskColumns, kioskFleetStats, parseKioskOptions, smoothPath, tracesFromHistory } from "./kioskModel";
+import { fleetDecodeHistory, kioskCard, kioskColumns, kioskFleetStats, parseKioskOptions, smoothPath, tracesFromHistory } from "./kioskModel";
 
 describe("parseKioskOptions", () => {
   it("defaults to one screen, automatic columns and the browser's theme", () => {
@@ -82,6 +82,13 @@ describe("kioskCard", () => {
     const s = makeSpark("a");
     s.metrics.llm[0].measurementValid = false;
     expect(kioskCard(s, null, null).rates).toEqual({ decode: "—", prefill: "—", decodeLive: false });
+  });
+
+  it("keeps an unavailable CPU reading unknown", () => {
+    const s = makeSpark("a");
+    s.metrics.cpu!.usage = 0;
+    s.metrics.cpu!.usageAvailable = false;
+    expect(kioskCard(s, null, null).cpuPct).toBeNull();
   });
 
   it("gives a worker its live head's model, and says why when the head has none", () => {
@@ -169,14 +176,24 @@ describe("kioskFleetStats", () => {
     a.metrics.llm[0].contextLength = 131_072;
     const b = makeSpark("b");
     b.metrics.llm[0].contextLength = 131_072;
-    expect(kioskFleetStats([a, b]).models).toEqual([{ text: "fixture-model", ctx: "128k ctx" }]);
+    expect(kioskFleetStats([a, b]).models).toMatchObject([{ text: "fixture-model", ctx: "128k ctx" }]);
 
     b.metrics.llm[0].contextLength = 65_536;
     const c = makeSpark("c");
     c.metrics.llm[0].modelId = "another-model";
-    expect(kioskFleetStats([a, b, c]).models).toEqual([
+    expect(kioskFleetStats([a, b, c]).models).toMatchObject([
       { text: "fixture-model", ctx: null }, { text: "another-model", ctx: null },
     ]);
+  });
+
+  it("takes a measured inference phase over a trailing rate and clears it for stale collectors", () => {
+    const a = makeSpark("a");
+    const llm = a.metrics.llm[0];
+    llm.slots = { total: 8, running: 0, waiting: 0, prefilling: false, decoding: false, idle: true };
+    expect(kioskFleetStats([a]).models[0]?.activity).toBe("idle");
+    llm.slots = { ...llm.slots, running: 1, idle: false, prefilling: true };
+    expect(kioskFleetStats([a]).models[0]?.activity).toBe("prefilling");
+    expect(kioskFleetStats([a], { a: ["llm"] }).models[0]?.activity).toBe("unknown");
   });
 
   it("totals measured unified pools and records missing nodes for the summary", () => {
@@ -241,6 +258,16 @@ describe("tracesFromHistory", () => {
     expect(t.gen).toEqual([null, null, null, null, 20]);
     expect(t.prefill).toEqual([null, null, null, null, 500]);
   });
+});
+
+it("keeps cached decode samples in their original minute in browsers without Array.at", () => {
+  const step = 60_000;
+  const sample = (t: number, avg: number) => ({ points: [{ t, genTps: { avg, max: avg } }] });
+  const cached = tracesFromHistory([], [sample(99 * step, 10)], step, 99 * step, 3);
+  const fresh = tracesFromHistory([], [sample(99 * step, 5), sample(100 * step, 20)], step, 100 * step, 3);
+  Object.defineProperty(cached.timestamps, "at", { value: undefined });
+  Object.defineProperty(fresh.timestamps, "at", { value: undefined });
+  expect(fleetDecodeHistory([cached, fresh])).toEqual({ timestamps: [98 * step, 99 * step, 100 * step], values: [null, 15, 20] });
 });
 
 describe("smoothPath", () => {

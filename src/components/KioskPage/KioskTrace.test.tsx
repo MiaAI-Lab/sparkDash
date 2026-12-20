@@ -2,7 +2,8 @@
  * The kiosk spark-card trace must be self-describing: each line prints its latest value,
  * and the tok/s lines (which share no scale with the % lines) name their auto peaks (#337).
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SparkSnapshot } from "../../api/types";
 import { makeSpark } from "../../testing/fixtures";
 import { cleanupRenders, flush, render } from "../../testing/render";
@@ -11,6 +12,7 @@ import type { KioskTraces } from "./kioskModel";
 
 let sparks: SparkSnapshot[] = [];
 let traces: Record<string, KioskTraces> = {};
+const timestamps = [Date.UTC(2026, 0, 10, 12), Date.UTC(2026, 0, 10, 12, 1)];
 
 vi.mock("../../hooks/useSnapshot", () => ({
   useSnapshot: () => ({
@@ -34,15 +36,20 @@ vi.mock("../../api/client", () => ({
 }));
 
 describe("kiosk trace readouts", () => {
+  beforeEach(() => {
+    vi.stubGlobal("innerWidth", 1920);
+    vi.stubGlobal("innerHeight", 1080);
+  });
   afterEach(() => {
     cleanupRenders();
+    vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/kiosk");
   });
 
   it("prints each line's latest value and names the tok/s auto peaks", async () => {
     sparks = [makeSpark("a")];
     traces = {
-      a: { gpu: [80, 87], cpu: [40, 41], gen: [100, 139], prefill: [0, 0] },
+      a: { timestamps, gpu: [80, 87], cpu: [40, 41], gen: [100, 139], prefill: [0, 0] },
     };
     window.history.replaceState(null, "", "/kiosk");
     const { container } = render(<KioskPage />);
@@ -61,7 +68,7 @@ describe("kiosk trace readouts", () => {
 
   it("omits the rate caption when the card has only % lines", async () => {
     sparks = [makeSpark("a")];
-    traces = { a: { gpu: [10, 20], cpu: [30, 40], gen: [null, null], prefill: [null, null] } };
+    traces = { a: { timestamps, gpu: [10, 20], cpu: [30, 40], gen: [null, null], prefill: [null, null] } };
     window.history.replaceState(null, "", "/kiosk");
     const { container } = render(<KioskPage />);
     await flush();
@@ -69,5 +76,26 @@ describe("kiosk trace readouts", () => {
     const legend = container.querySelector(".kiosk-card .kiosk-trace__legend")!;
     expect(legend.textContent).toContain("GPU20%");
     expect(container.querySelector(".kiosk-card .kiosk-trace__scale")).toBeNull();
+  });
+
+  it("inspects the measured minute at a tap or keyboard selection and preserves gaps", async () => {
+    sparks = [makeSpark("a")];
+    traces = { a: { timestamps, gpu: [42.75, 61], cpu: [null, 40], gen: [12.125, 20], prefill: [null, null] } };
+    const { container } = render(<KioskPage />);
+    await flush();
+
+    const chart = container.querySelector(".kiosk-card__trace")!;
+    const plot = chart.querySelector('[role="slider"]')!;
+    vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 200, 100));
+    const ticks = [...chart.querySelectorAll(".kiosk-trace__axis span")];
+    expect(ticks).toHaveLength(2);
+    act(() => plot.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 101 })));
+    expect(chart.querySelector(".kiosk-trace__sample")?.textContent).toContain(ticks[0].textContent);
+    expect(chart.querySelector(".kiosk-trace__legend")?.textContent).toContain("GPU42.75%CPU—gen tok/s12.125");
+    expect(plot.getAttribute("aria-valuenow")).toBe("0");
+
+    act(() => plot.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+    expect(chart.querySelector(".kiosk-trace__sample")?.textContent).toContain(ticks[1].textContent);
+    expect(plot.getAttribute("aria-valuenow")).toBe("1");
   });
 });

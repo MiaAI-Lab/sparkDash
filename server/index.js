@@ -77,7 +77,7 @@ import { FleetEnergyTracker } from "./energy/FleetEnergyTracker.js";
 import { EventLog } from "./events/EventLog.js";
 import { planListenRetry } from "./listenRetry.js";
 import { UnitHistory } from "./metrics/UnitHistory.js";
-import { createUnitHistoryRuntime, registerUnitHistoryRoutes } from "./metrics/UnitHistoryRuntime.js";
+import { createUnitHistoryRuntime, registerUnitHistoryRoutes, staleMonitorDomains } from "./metrics/UnitHistoryRuntime.js";
 import { HISTORY_RANGES } from "./metrics/historyTiers.js";
 import { computeLlmInsights } from "./metrics/llmInsights.js";
 import { CacheHistory } from "./metrics/CacheHistory.js";
@@ -2817,13 +2817,20 @@ let broadcastTimer = null;
 
 /** Build the snapshot payload string. Centralized so broadcast + refresh share it. */
 function buildSnapshotPayload(sparks = orderedSnapshots()) {
+  const generatedAt = Date.now();
   const payload = {
     type: "snapshot",
-    generatedAt: Date.now(),
+    generatedAt,
     // A head whose engine answers on its worker carries the hint; every other snapshot is untouched.
     sparks: movedEngineHints.size ? sparks.map(withMovedEngineHint) : sparks,
     refreshInterval: getSettings().pollIntervalMs,
   };
+  // Collector freshness belongs to this broadcast, independent of snapshot measurements and their cache.
+  const stale = sparks.flatMap(({ id, online }) => {
+    const domains = online ? staleMonitorDomains(monitors.get(id), generatedAt) : [];
+    return domains.length ? [[id, domains]] : [];
+  });
+  if (stale.length) payload.staleCollectors = Object.fromEntries(stale);
   // Only while alerts are on: the key's absence tells the UI to derive its own.
   const alerts = alertsRuntime.snapshotBlock();
   if (alerts) payload.alerts = alerts;

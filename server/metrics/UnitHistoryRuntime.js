@@ -44,6 +44,13 @@ export function monitorFreshness(monitor, atMs) {
   };
 }
 
+/** Fast collector readings that were previously measured and are now stale. */
+export function staleMonitorDomains(monitor, atMs) {
+  const collected = monitor?.lastSuccess() ?? {};
+  const isFresh = monitorFreshness(monitor, atMs);
+  return ["gpu", "cpu", "memory", "llm"].filter((domain) => Number.isFinite(collected[domain]) && !isFresh(domain));
+}
+
 /** Record the GPU raw series from one snapshot — exactly what the GPU chart has always recorded. */
 export function recordGpuSample(store, snap, atMs) {
   const gpu = snap?.metrics?.gpu;

@@ -1452,12 +1452,16 @@ export interface SparkSnapshot {
 }
 
 // ─── WebSocket envelope ───────────────────────────────────
+export type StaleCollectorDomain = "gpu" | "cpu" | "memory" | "llm";
+
 export interface WsSnapshot {
   type: "snapshot";
   /** Server generation time; optional while clients and servers roll independently. */
   generatedAt?: number;
   sparks: SparkSnapshot[];
   refreshInterval: number;
+  /** Previously measured fast collectors whose readings are stale, keyed by unit ID. */
+  staleCollectors?: Record<string, StaleCollectorDomain[]>;
   /** Alert notifications' firing set — present only while `alertsEnabled` is on. */
   alerts?: { active: AlertInstance[] };
 }

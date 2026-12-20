@@ -1,10 +1,11 @@
-import type { HistoryLlmPoint, HistoryPoint, SparkSnapshot } from "../../api/types";
+import type { HistoryLlmPoint, HistoryPoint, LlmMetrics, SparkSnapshot, StaleCollectorDomain } from "../../api/types";
 import { resolveSparkRole } from "../../api/sparkRole";
 import { formatMb } from "../../shared/formatBytes";
 import { usableHead } from "../../shared/sparkHead";
 import {
   computeVramBreakdown,
   gbNumber,
+  headroomTone,
   legendItems,
   memoryModelFor,
   type HeadroomTone,
@@ -70,6 +71,23 @@ export interface KioskServedModel {
   ctx: string | null;
 }
 
+const MODEL_ACTIVITY = ["unknown", "idle", "queued", "serving", "prefilling", "decoding"] as const;
+type ModelActivity = (typeof MODEL_ACTIVITY)[number];
+
+interface KioskFleetModel extends KioskServedModel {
+  activity: ModelActivity;
+}
+
+function modelActivity(llm: LlmMetrics, running: number | null, queued: number | null): ModelActivity {
+  if (llm.slots?.decoding || llm.decodeActive) return "decoding";
+  if (llm.slots?.prefilling || llm.prefillActive) return "prefilling";
+  if (llm.slots?.idle || (running === 0 && queued === 0)) return "idle";
+  if (running !== 0 && llm.generationTps > 0) return "decoding";
+  if ((running ?? 0) > 0) return "serving";
+  if ((queued ?? 0) > 0) return "queued";
+  return "unknown";
+}
+
 export interface KioskFleetStats {
   online: number;
   total: number;
@@ -80,17 +98,20 @@ export interface KioskFleetStats {
   /** A fleet slot count stays unknown if a measured endpoint does not report its share. */
   running: number | null;
   slotCapacity: number | null;
-  models: KioskServedModel[];
+  models: KioskFleetModel[];
   unifiedMemory: { usedMb: number; totalMb: number; reportingUnits: number; totalUnits: number } | null;
 }
 
 /** Header numbers the fleet KPIs do not already compute (pure). */
-export function kioskFleetStats(sparks: readonly SparkSnapshot[]): KioskFleetStats {
+export function kioskFleetStats(
+  sparks: readonly SparkSnapshot[],
+  staleCollectors: Readonly<Record<string, readonly StaleCollectorDomain[]>> = {},
+): KioskFleetStats {
   const s: KioskFleetStats = {
     online: 0, total: sparks.length, gpuTempMaxC: null, queued: null, running: null,
     slotCapacity: null, models: [], unifiedMemory: null,
   };
-  const models = new Map<string, string | null>();
+  const models = new Map<string, KioskFleetModel>();
   const unifiedMemory = { usedMb: 0, totalMb: 0, reportingUnits: 0, totalUnits: 0 };
   let runningUnknown = false;
   let capacityUnknown = false;
@@ -109,18 +130,27 @@ export function kioskFleetStats(sparks: readonly SparkSnapshot[]): KioskFleetSta
       unifiedMemory.usedMb += Math.min(memory.used, memory.total);
       unifiedMemory.reportingUnits += 1;
     }
+    const stale = staleCollectors[spark.id];
+    const llmStale = Array.isArray(stale) && stale.includes("llm");
     for (const llm of spark.metrics?.llm ?? []) {
       if (!llm.available) continue;
-      if (llm.modelId) {
-        const ctx = formatCtx(llm.contextLength);
-        models.set(llm.modelId, models.has(llm.modelId) && models.get(llm.modelId) !== ctx ? null : ctx);
-      }
-      if (llm.measurementValid === false) continue;
-      const queued = llm.slots?.waiting ?? llm.requestsWaiting;
-      if (queued != null) s.queued = (s.queued ?? 0) + queued;
+      const measured = llm.measurementValid !== false && !llmStale;
+      const queued = llm.slots?.waiting ?? llm.requestsWaiting ?? null;
       const capacity = llm.slots?.total ?? llm.slotsTotal;
       const legacyRunning = llm.slotsActive != null && (llm.slotsActive > 0 || capacity > 0) ? llm.slotsActive : null;
       const running = llm.slots?.running ?? llm.requestsRunning ?? legacyRunning;
+      if (llm.modelId) {
+        const ctx = formatCtx(llm.contextLength);
+        const previous = models.get(llm.modelId);
+        const activity = measured ? modelActivity(llm, running, queued) : "unknown";
+        models.set(llm.modelId, {
+          text: llm.modelId,
+          ctx: previous && previous.ctx !== ctx ? null : ctx,
+          activity: previous && MODEL_ACTIVITY.indexOf(previous.activity) > MODEL_ACTIVITY.indexOf(activity) ? previous.activity : activity,
+        });
+      }
+      if (!measured) continue;
+      if (queued != null) s.queued = (s.queued ?? 0) + queued;
       if (running != null && Number.isFinite(running) && running >= 0) s.running = (s.running ?? 0) + running;
       else runningUnknown = true;
       if (Number.isFinite(capacity) && capacity > 0) s.slotCapacity = (s.slotCapacity ?? 0) + capacity;
@@ -129,7 +159,7 @@ export function kioskFleetStats(sparks: readonly SparkSnapshot[]): KioskFleetSta
   }
   if (runningUnknown) s.running = null;
   if (capacityUnknown) s.slotCapacity = null;
-  s.models = Array.from(models, ([text, ctx]) => ({ text, ctx }));
+  s.models = [...models.values()];
   if (unifiedMemory.reportingUnits > 0) s.unifiedMemory = unifiedMemory;
   return s;
 }
@@ -234,14 +264,17 @@ export function kioskCard(
       memory.legend = [{ key: "gpu", label: tr("kiosk.inUse"), gb: gbNumber(um.used) }];
     }
   } else if (gpu || um) {
-    const total = gpu?.vram?.total ?? um?.total ?? 0;
-    const used = gpu?.vram?.used ?? um?.used ?? 0;
-    const avail = gpu?.vram?.available ?? um?.available ?? 0;
+    const unified = !discrete && memoryModelFor(spark.kind, spark.platform) === "unified" && um && um.total > 0 ? um : null;
+    const total = unified?.total ?? gpu?.vram?.total ?? 0;
+    const used = unified?.used ?? gpu?.vram?.used ?? null;
+    const avail = unified?.available ?? (discrete && used != null ? Math.max(0, total - used) : gpu?.vram?.available);
+    const measured = (unified != null || vramKnown) && Number.isFinite(total) && total > 0;
+    const free = measured && avail != null && Number.isFinite(avail) && avail >= 0 && avail <= total ? avail : null;
     memory = {
       label: tr(discrete ? "kiosk.vram" : "kiosk.unifiedMemory"),
-      free: vramKnown && total > 0 ? tr("kiosk.free", { value: formatMb(avail) }) : null,
-      tone: "ok",
-      segments: vramKnown && total > 0 ? [{ key: "gpu", pct: Math.min(100, (used / total) * 100) }] : [],
+      free: free == null ? null : tr("kiosk.free", { value: formatMb(free) }),
+      tone: free == null ? "ok" : headroomTone(free, discrete ? "discrete" : "unified"),
+      segments: measured && used != null && Number.isFinite(used) && used >= 0 ? [{ key: "gpu", pct: Math.min(100, (used / total) * 100) }] : [],
       legend: [],
       ram,
     };
@@ -301,7 +334,7 @@ export function kioskCard(
     gpuPct: gpu && availabilityOk(av?.usage) ? gpu.usage : null,
     gpuTempC: gpu && availabilityOk(av?.temperature) && gpu.temperature != null && gpu.temperature > 0 ? gpu.temperature : null,
     gpuW: gpu && availabilityOk(av?.powerDraw) ? gpu.power.draw : null,
-    cpuPct: m?.cpu ? m.cpu.usage : null,
+    cpuPct: m?.cpu && availabilityOk(m.cpu.usageAvailable) ? m.cpu.usage : null,
     cpuTempC: m?.cpu && m.cpu.temperature != null && Number.isFinite(m.cpu.temperature) && m.cpu.temperature > 0 ? m.cpu.temperature : null,
     diskFreeMb: rootDisk ? rootDisk.available : null,
     rates,
@@ -311,6 +344,7 @@ export function kioskCard(
 
 /** A unit's 30-minute traces, one value per minute; null where the unit reported nothing (a gap). */
 export interface KioskTraces {
+  timestamps: number[];
   gpu: Array<number | null>;
   cpu: Array<number | null>;
   gen: Array<number | null>;
@@ -336,7 +370,8 @@ export function tracesFromHistory(
   const start = end - (minutes - 1) * step;
   const slot = (t: number) => Math.round((t - start) / step);
   const blank = () => Array.from({ length: minutes }, () => null as number | null);
-  const out: KioskTraces = { gpu: blank(), cpu: blank(), gen: blank(), prefill: blank() };
+  const timestamps = Array.from({ length: minutes }, (_, i) => start + i * step);
+  const out: KioskTraces = { timestamps, gpu: blank(), cpu: blank(), gen: blank(), prefill: blank() };
   for (const p of points) {
     const i = slot(p.t);
     if (i < 0 || i >= minutes) continue;
@@ -352,6 +387,22 @@ export function tracesFromHistory(
     }
   }
   return out;
+}
+
+/** Add generation samples taken in the same minute, including after a history fetch failed. */
+export function fleetDecodeHistory(traces: readonly KioskTraces[]): { timestamps: number[]; values: Array<number | null> } {
+  let timestamps: number[] = [];
+  const totals = new Map<number, number>();
+  for (const trace of traces) {
+    const last = trace.timestamps[trace.timestamps.length - 1] ?? 0;
+    const latest = timestamps[timestamps.length - 1] ?? 0;
+    if (last > latest) timestamps = trace.timestamps;
+    trace.timestamps.forEach((at, i) => {
+      const value = trace.gen[i];
+      if (value != null) totals.set(at, (totals.get(at) ?? 0) + value);
+    });
+  }
+  return { timestamps, values: timestamps.map((at) => totals.get(at) ?? null) };
 }
 
 /**
