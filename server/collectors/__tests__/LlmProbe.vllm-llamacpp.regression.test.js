@@ -295,12 +295,77 @@ test("llama.cpp probe: slot deltas → tok/s; props for model", async (t) => {
   assert.equal(snap.contextLength, 32768);
   assert.equal(snap.slotsTotal, 1);
   assert.equal(snap.slotsActive, 1);
+  assert.equal(snap.requestsRunning, 1);
+  assert.equal(snap.requestsWaiting, null);
+  assert.equal(snap.decodeActive, true);
   assert.equal(snap.generationTps, 20); // (50-10)/2
   assert.equal(snap.prefillTps, 10); // (25-5)/2
   assert.equal(snap.totalOutputTokens, 50);
   assert.equal(snap.available, true);
   assert.equal(snap.cachedPrefillTps, null);
   assert.equal(snap.uncachedPrefillTps, null);
+});
+
+test("llama.cpp: running count and active flags follow busy slots, queue stays unknown", async (t) => {
+  const now = freezeProbeClock(t);
+  const probe = new LlmProbe({ lanIp: "10.0.0.1" }, 8080);
+  probe.serverIsOpenAI = false;
+  probe.backendType = "llama.cpp";
+  probe.authOpen = true;
+  probe._lastDetectAt = now;
+  probe.lastProbeTime = now - 2000;
+  // Stale values from an earlier /metrics poll must not survive a /slots poll.
+  probe.requestsRunning = 0;
+  probe.requestsWaiting = 0;
+  probe.decodeActive = false;
+  probe.slotState.set(0, { decoded: 100, prompted: 40 });
+  probe.slotState.set(1, { decoded: 90, prompted: 30 });
+  probe.slotState.set(2, { decoded: 5, prompted: 0 });
+  probe._fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/slots")) {
+      return jsonRes([
+        { id: 0, n_ctx: 262144, is_processing: true, n_decoded: 140, n_prompt_tokens_processed: 60 },
+        { id: 1, n_ctx: 262144, is_processing: true, n_decoded: 130, n_prompt_tokens_processed: 30 },
+        { id: 2, n_ctx: 262144, is_processing: false },
+        { id: 3, n_ctx: 262144, is_processing: false },
+      ]);
+    }
+    if (u.endsWith("/props")) return jsonRes({ model_alias: "medium", total_slots: 4 });
+    if (u.endsWith("/metrics")) {
+      assert.fail("slots carry counters; /metrics must not be consulted");
+    }
+    return jsonRes({}, 404);
+  };
+
+  const busy = await probe.probe();
+  assert.equal(busy.slotsTotal, 4);
+  assert.equal(busy.slotsActive, 2);
+  assert.equal(busy.requestsRunning, 2);
+  assert.equal(busy.requestsWaiting, null);
+  assert.equal(busy.decodeActive, true);
+  assert.equal(busy.prefillActive, true);
+
+  // Idle: every slot free → running decays to zero and the active flags clear.
+  probe.lastProbeTime = now - 2000;
+  probe._fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/slots")) {
+      return jsonRes([
+        { id: 0, n_ctx: 262144, is_processing: false },
+        { id: 1, n_ctx: 262144, is_processing: false },
+        { id: 2, n_ctx: 262144, is_processing: false },
+        { id: 3, n_ctx: 262144, is_processing: false },
+      ]);
+    }
+    if (u.endsWith("/props")) return jsonRes({ model_alias: "medium", total_slots: 4 });
+    return jsonRes({}, 404);
+  };
+  const idle = await probe.probe();
+  assert.equal(idle.slotsActive, 0);
+  assert.equal(idle.requestsRunning, 0);
+  assert.equal(idle.decodeActive, false);
+  assert.equal(idle.prefillActive, false);
 });
 
 test("llama.cpp/halogen: /slots without counters falls back to /metrics", async (t) => {

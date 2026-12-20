@@ -8,18 +8,22 @@ export const HARNESSES = Object.freeze([
     defaultCommand: "openclaw acp",
   },
   {
+    // OpenCode's ACP session list carries no provider or model, so it cannot
+    // place a row on a card. Its own store can, read-only, without message text.
     id: "opencode",
     label: "OpenCode",
-    transport: "acp",
-    commandEnv: "OPENCODE_ACP_COMMAND",
-    defaultCommand: "opencode acp",
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
   },
   {
     id: "omp",
     label: "oh-my-pi",
-    transport: "acp",
-    commandEnv: "OMP_ACP_COMMAND",
-    defaultCommand: "omp acp",
+    // ACP (`omp acp`) carries no native activity or endpoint placement;
+    // the native extension publishes content-free destination metadata.
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
   },
   {
     id: "hermes",
@@ -38,6 +42,14 @@ export const HARNESSES = Object.freeze([
   {
     id: "pi",
     label: "Pi",
+    transport: "native",
+    commandEnv: null,
+    defaultCommand: null,
+  },
+  {
+    // Prime Agent's own CLI is the listing source; it speaks no ACP session list.
+    id: "prime",
+    label: "Prime",
     transport: "native",
     commandEnv: null,
     defaultCommand: null,

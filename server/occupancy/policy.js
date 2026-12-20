@@ -2,10 +2,14 @@ import dns from "node:dns/promises";
 import { assertAllowedTarget } from "../validate.js";
 import { fetchPinned } from "./pinnedFetch.js";
 import { ACP_HARNESS_IDS, COVERAGE, HARNESS_IDS } from "./catalog.js";
-import { normalizePiRow } from "./piSchema.js";
+import { normalizeOmpRow, normalizePiRow } from "./piSchema.js";
+import { canonicalDestinationUrl } from "./destinationUrl.js";
 
 const ACP = new Set(ACP_HARNESS_IDS);
 const ROW_CAP = 500;
+// OpenCode's own session ids, which are not UUIDs.
+const OPENCODE_SESSION_ID = /^ses_[A-Za-z0-9_-]{1,96}$/;
+const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function helperAllowlist(env = process.env) {
   const allowed = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -132,17 +136,17 @@ function normalizeRow(raw, now = Date.now()) {
   if (!raw || typeof raw !== "object") return null;
   const harness = String(raw.harness || "");
   if (!HARNESS_IDS.includes(harness)) return null;
-  // Pi has its own pinned schema. Generic activity and origin fields are
-  // discarded rather than trusted, and an invalid Pi row is dropped.
-  if (harness === "pi") {
-    const pi = normalizePiRow(raw, now);
-    if (!pi) return null;
+  // Pi and oh-my-pi share the pinned metadata schema. Generic activity and
+  // origin fields are discarded rather than trusted, and invalid rows drop.
+  if (harness === "pi" || harness === "omp") {
+    const row = harness === "omp" ? normalizeOmpRow(raw, now) : normalizePiRow(raw, now);
+    if (!row) return null;
     return {
-      harness: "pi",
-      sessionId: pi.sessionId,
-      title: pi.title,
-      cwd: pi.cwd,
-      updatedAt: pi.updatedAt,
+      harness,
+      sessionId: row.sessionId,
+      title: row.title,
+      cwd: row.cwd,
+      updatedAt: row.updatedAt,
       activity: "unknown",
       activityProvenance: "none",
       origin: null,
@@ -151,17 +155,19 @@ function normalizeRow(raw, now = Date.now()) {
       contextWindow: null,
       contextApprox: false,
       agent: "",
-      publisherId: pi.publisherId,
-      sequence: pi.sequence,
-      selection: pi.selection,
-      requestDestination: pi.requestDestination,
-      destinationEvidence: pi.destinationEvidence,
-      phase: pi.phase,
-      requestOpen: pi.requestOpen,
-      lastDeltaAt: pi.lastDeltaAt,
-      lastSeenAt: pi.lastSeenAt,
+      publisherId: row.publisherId,
+      sequence: row.sequence,
+      selection: row.selection,
+      requestDestination: row.requestDestination,
+      destinationEvidence: row.destinationEvidence,
+      phase: row.phase,
+      requestOpen: row.requestOpen,
+      lastDeltaAt: row.lastDeltaAt,
+      lastSeenAt: row.lastSeenAt,
     };
   }
+  if (harness === "opencode") return normalizeDestinationRow(raw, harness, OPENCODE_SESSION_ID);
+  if (harness === "prime") return normalizeDestinationRow(raw, harness, SESSION_UUID);
   const sessionId = String(raw.sessionId || "").trim();
   if (!sessionId || sessionId.length > 200) return null;
   const title = typeof raw.title === "string" ? raw.title.trim().slice(0, 200) : "";
@@ -203,6 +209,46 @@ function normalizeRow(raw, now = Date.now()) {
     contextWindow,
     contextApprox: raw.contextApprox === true,
     agent: typeof raw.agent === "string" ? raw.agent.trim().slice(0, 120) : "",
+  };
+}
+
+/**
+ * A native harness row (Prime, OpenCode) carries its own address, which is
+ * what the alias table matches. A generator claim must be the harness's own,
+ * and an address that is not absolute makes the row unplaceable rather than
+ * guessed at. `sessionIdPattern` is the harness's own session id shape.
+ */
+function normalizeDestinationRow(raw, harness, sessionIdPattern) {
+  const sessionId = String(raw.sessionId || "").trim();
+  if (!sessionIdPattern.test(sessionId)) return null;
+  const updatedAt = typeof raw.updatedAt === "string" && Number.isFinite(Date.parse(raw.updatedAt))
+    ? raw.updatedAt
+    : "";
+  if (!updatedAt) return null;
+  const claimed = raw.activity === "generating" || raw.activity === "idle";
+  if (claimed && raw.activityProvenance !== "native") return null;
+  const baseUrl = raw.baseUrl == null ? null : canonicalDestinationUrl(raw.baseUrl);
+  if (raw.baseUrl != null && !baseUrl) return null;
+  const provider = typeof raw.provider === "string" ? raw.provider.trim().slice(0, 200) : "";
+  const model = typeof raw.model === "string" ? raw.model.trim().slice(0, 200) : "";
+  if (baseUrl && (!provider || !model)) return null;
+  return {
+    harness,
+    sessionId,
+    title: "",
+    cwd: typeof raw.cwd === "string" ? raw.cwd.trim().slice(0, 200) : "",
+    updatedAt,
+    activity: claimed ? raw.activity : "unknown",
+    activityProvenance: claimed ? "native" : "none",
+    origin: null,
+    originProvenance: "none",
+    contextUsed: null,
+    contextWindow: null,
+    contextApprox: false,
+    agent: typeof raw.agent === "string" ? raw.agent.trim().slice(0, 120) : "",
+    baseUrl,
+    provider,
+    model,
   };
 }
 

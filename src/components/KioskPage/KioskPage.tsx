@@ -12,6 +12,7 @@ import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { formatSince } from "../../shared/formatSince";
 import { makeHeadResolver } from "../../shared/sparkHead";
 import { formatTokensCompact } from "../../shared/tokenFormat";
+import { formatDateTime, publishHour12, useHour12 } from "../../shared/timeFormat";
 import { activeTimeZone, setConfiguredTimeZone } from "../../shared/timeZone";
 import { vramContextFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
 import { computeFleetTotals } from "../OverviewPage/fleetStats";
@@ -358,6 +359,7 @@ export function KioskPage() {
   const now = useClock();
   const cursorActive = useCursorActive();
   useWakeLock();
+  useHour12();
 
   useEffect(() => {
     if (options.theme) document.documentElement.setAttribute("data-theme", options.theme);
@@ -390,6 +392,7 @@ export function KioskPage() {
         .then((s) => {
           if (cancelled) return;
           setConfiguredTimeZone(s.timeZone);
+          publishHour12(s.hour12);
           setSettings(s);
         })
         .catch(() => {
@@ -477,7 +480,7 @@ export function KioskPage() {
   const age = formatSince(lastValidSnapshotAt, nowMs);
   const update = age == null ? t("kiosk.connecting") : stale ? t("kiosk.stale", { time: age }) : undefined;
   const tz = activeTimeZone();
-  const clock = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz });
+  const clock = formatDateTime(now, { hour: "numeric", minute: "2-digit", timeZone: tz });
   const date = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: tz });
   const slotUsage = stats.running == null && stats.slotCapacity == null ? "—" : `${stats.running ?? "—"} / ${stats.slotCapacity ?? "—"}`;
   const saturated = !stale && stats.running != null && stats.slotCapacity != null && stats.running >= stats.slotCapacity && (stats.queued ?? 0) > 0;

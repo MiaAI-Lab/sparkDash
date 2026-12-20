@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { formatDateTime, useHour12 } from "../../shared/timeFormat";
 import { smoothPath, type KioskTraces } from "./kioskModel";
 
 interface Series {
@@ -64,13 +65,14 @@ function KioskTrace({
   rightAxis?: Axis;
 }) {
   const { t, i18n } = useTranslation("statistics");
+  useHour12();
   const [selectedAt, setSelectedAt] = useState<number | null>(null);
   const count = timestamps?.length ?? 0;
   // A refresh may shift the window. Keep the selected timestamp rather than its former position.
   const selected = selectedAt == null ? -1 : timestamps?.indexOf(selectedAt) ?? -1;
   const current = selected >= 0 ? selected : count - 1;
-  const time = (at: number) => new Date(at).toLocaleTimeString(i18n.resolvedLanguage, { hour: "numeric", minute: "2-digit", timeZone });
-  const stamp = (at: number) => new Date(at).toLocaleString(i18n.resolvedLanguage, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
+  const time = (at: number) => formatDateTime(at, { locale: i18n.resolvedLanguage, hour: "numeric", minute: "2-digit", timeZone });
+  const stamp = (at: number) => formatDateTime(at, { locale: i18n.resolvedLanguage, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
   const sample = (s: Series, index: number) => s.values[index] == null ? "—" : `${s.values[index]}${s.unit ?? ""}`;
   const ticks = count ? [...new Set([0, Math.floor((count - 1) / 2), count - 1])] : [];
 

@@ -358,6 +358,8 @@ export interface GpuMetrics {
     percentage: number;
     /** MemAvailable in MB — the real free memory in the shared pool. */
     available: number;
+    /** Shared/GTT GPU memory spilled beyond the dedicated BIOS carveout (MB), when reported. */
+    sharedUsed?: number | null;
   };
   /** Top GPU processes by VRAM usage (sorted descending, max 5). */
   processes?: Array<{ pid: number; name: string; vramMB: number }>;
@@ -443,6 +445,7 @@ export interface MacPhysicalMemory {
   free: number;
   other: number;
 }
+
 
 export interface RamMetrics {
   used: number;
@@ -561,6 +564,8 @@ export interface UnifiedMemoryMetrics {
   available: number;
   percentage: number;
   oomRisk: "low" | "medium" | "high" | null;
+  /** Server-side classification: an APU/iGPU shares the system pool. */
+  memoryModel?: "unified" | "discrete";
   memoryPressure?: MacMemoryPressure;
   physical?: MacPhysicalMemory | null;
   swap?: { total: number; used: number; free: number };
@@ -682,7 +687,7 @@ export interface LlmMetrics {
   measurementValid?: boolean;
   /** Why the last poll's stats could not be read; null while they can. */
   measurementError?: string | null;
-  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "llama-swap" | null;
+  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "lemonade" | "llama-swap" | null;
   /** How the monitor reaches the engine: its own address, or an SSH forward when only SSH gets there. */
   via?: "direct" | "ssh-tunnel";
   modelId: string | null;
@@ -691,6 +696,8 @@ export interface LlmMetrics {
   engineVersion?: string | null;
   /** Exact served request IDs from /v1/models, in response order. */
   models?: string[];
+  /** Full catalog of installed/preset models when `models` reports only currently loaded/resident models (Ollama, Lemonade, llama.cpp router). */
+  installedModels?: string[] | null;
   contextLength: number | null;
   /** GPU memory utilization for the LLM engine (0–1), e.g. 0.9. Only from vLLM internal info. */
   gpuMemoryUtilization: number | null;
@@ -699,6 +706,8 @@ export interface LlmMetrics {
   slotsTotal: number;
   slots?: LlmSlots | null;
   generationTps: number;
+  /** History-only output tokens per second of completed request decode time. */
+  completedDecodeTps?: number;
   /** How generationTps was measured when a backend exposes a fallback. */
   generationTpsSource?: "window" | "slot-mean" | "probe-sample" | "dashboard-stream" | null;
   /**
@@ -716,6 +725,8 @@ export interface LlmMetrics {
   /** TensorFold: live throughput or a held, cache-inclusive completed-request window. */
   prefillTpsSource?: "live" | "completed-effective" | "completed-split" | null;
   prefillTps: number;
+  /** History-only rate for prompt work missed between live samples, excluding cache hits. */
+  completedPrefillTps?: number;
   /** A prompt is being processed right now. With no live rate available (TensorFold reports totals only for finished requests) the UI says "prefilling" instead of 0. */
   prefillActive?: boolean;
   /** A request is generating right now, even when the backend has no live rate. */
@@ -1722,6 +1733,8 @@ export interface Settings {
   benchShareImage: boolean;
   /** IANA time zone for the Tokens, Energy and Activity charts; "" follows the browser. */
   timeZone?: string;
+  /** 12-hour clock ("9:04 PM"). Off (default) keeps 24-hour times. */
+  hour12?: boolean;
   /** Electricity price per kWh for cost estimates on the energy page; null = not set. */
   energyPricePerKwh: number | null;
   /** Currency symbol shown with cost estimates. */
@@ -1773,11 +1786,17 @@ export interface Settings {
    */
   healthTempWarnC: number;
   healthTempCriticalC: number;
+  /**
+   * Available unified memory (GB) below which the Health finding warns.
+   * Default 3.0; must be higher than the fixed 1.5 GB critical threshold.
+   * Alerts reuse the finding.
+   */
+  healthMemWarnGb: number;
   /** Stream-sample engines without gauges (Pico): measured from one tiny streamed completion every 15 s. Off by default. */
   llmStreamSample?: boolean;
 }
 
-export type OccupancyBadge = "unknown" | "generating" | "stalled";
+export type OccupancyBadge = "unknown" | "generating" | "stalled" | "idle";
 
 export interface ConversationRow {
   id: string;
@@ -1845,6 +1864,12 @@ export interface HistoryStat {
   avg: number;
   max: number;
   min?: number;
+  /**
+   * Median of the bucket's samples — active samples only for the rate series
+   * (genTps/prefillTps, matching activeSum/activeCount). Absent on legacy
+   * buckets and on derived series; the chart line falls back to `avg`.
+   */
+  p50?: number;
   /** Samples behind the bucket; only the insights endpoint asks for it. */
   n?: number;
   activeSum?: number;

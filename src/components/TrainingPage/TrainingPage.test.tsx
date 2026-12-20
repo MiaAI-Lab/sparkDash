@@ -1,7 +1,9 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fetchTrainingProgress, type TrainingProgress } from "../../api/trainingClient";
-import { setLocale } from "../../i18n";
+import { i18n, setLocale } from "../../i18n";
+import { formatDateTime, setHour12 } from "../../shared/timeFormat";
+import { setConfiguredTimeZone } from "../../shared/timeZone";
 import { flush, render } from "../../testing/render";
 import { TrainingPage } from "./TrainingPage";
 
@@ -31,7 +33,36 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  setHour12(false);
+  setConfiguredTimeZone(null);
   await act(async () => setLocale("en"));
+});
+
+it("formats the reported-at clock with the shared formatter so 12-hour time applies", async () => {
+  setConfiguredTimeZone("UTC");
+  const reportedAt = Date.UTC(2026, 0, 1, 21, 4, 9);
+  const data = report();
+  data.runs[0].sources[0].reportedAt = reportedAt;
+  vi.mocked(fetchTrainingProgress).mockResolvedValue(data);
+  await act(async () => setLocale("zh-CN"));
+  const locale = i18n.resolvedLanguage;
+  const zone = "UTC" as const;
+
+  const off = render(<TrainingPage />);
+  await flush();
+  const offText = off.container.querySelector(".training-reported")?.textContent ?? "";
+  expect(offText).toContain(`报告时间：${new Date(reportedAt).toLocaleString(locale, { timeZone: zone })}`);
+  expect(offText).toContain("21:04:09");
+  off.root.unmount();
+
+  setHour12(true);
+  const on = render(<TrainingPage />);
+  await flush();
+  const onClock = formatDateTime(reportedAt, { locale, timeZone: zone });
+  const onText = on.container.querySelector(".training-reported")?.textContent ?? "";
+  expect(onClock).toContain("下午9:04:09");
+  expect(onText).toContain(`报告时间：${onClock}`);
+  expect(onText).not.toContain("21:04");
 });
 
 it("renders only reported counters, units, metrics and ETA, preserving zero and unknown", async () => {

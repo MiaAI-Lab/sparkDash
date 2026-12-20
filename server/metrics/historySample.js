@@ -148,8 +148,8 @@ export function extractSample(snapshot, isFresh = () => true) {
       if (!Number.isInteger(port) || !ports.includes(port) || entry?.available !== true) return;
       // The endpoint answered but its stats could not be read: a gap, not a zero rate.
       if (entry.measurementValid === false) return;
-      set(llmKey(port, "genTps"), entry.generationTps);
-      set(llmKey(port, "prefillTps"), entry.prefillTps);
+      set(llmKey(port, "genTps"), entry.completedDecodeTps ?? entry.generationTps);
+      set(llmKey(port, "prefillTps"), entry.completedPrefillTps ?? entry.prefillTps);
       if (finite(entry.kvCacheUsage)) {
         set(llmKey(port, "kvUsage"), Math.min(1, Math.max(0, entry.kvCacheUsage)));
       }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchTrainingProgress, type TrainingProgress, type TrainingStage } from "../../api/trainingClient";
+import { formatDateTime } from "../../shared/timeFormat";
 import { activeTimeZone } from "../../shared/timeZone";
 import "../../styles/training.css";
 
@@ -51,7 +52,7 @@ export function TrainingPage() {
     { id: "evaluation", label: t("groups.evaluation") },
   ] as const;
   const number = (value: number | null) => value == null ? t("unknown") : new Intl.NumberFormat(i18n.resolvedLanguage, { maximumSignificantDigits: 21 }).format(value);
-  const reportedTime = (value: number | null) => value == null ? t("unknown") : new Date(value).toLocaleString(i18n.resolvedLanguage, { timeZone: activeTimeZone() });
+  const reportedTime = (value: number | null) => value == null ? t("unknown") : formatDateTime(value, { locale: i18n.resolvedLanguage, timeZone: activeTimeZone() });
 
   return (
     <div className="training-page">

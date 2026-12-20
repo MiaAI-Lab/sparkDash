@@ -37,6 +37,7 @@ const settings = {
   occupancyMaxAgeMs: 12 * 60 * 60 * 1000,
   healthTempWarnC: 85,
   healthTempCriticalC: 90,
+  healthMemWarnGb: 3,
   mqttEnabled: false,
   mqttUrl: "",
   mqttUsername: "",

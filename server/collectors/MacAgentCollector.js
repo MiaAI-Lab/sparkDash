@@ -16,7 +16,7 @@
  */
 
 import { Agent, fetch as undiciFetch } from "undici";
-import { MacSystemCollector, macGpuAvailability } from "./MacSystemCollector.js";
+import { MacSystemCollector, macGpuAvailability, macThermalThrottling } from "./MacSystemCollector.js";
 import { tagCollectionResult } from "./SystemCollector.js";
 import { isAllowedTargetHost, assertAllowedTarget, pinnedLookup } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
@@ -260,15 +260,20 @@ export class MacAgentCollector extends MacSystemCollector {
     const gpu = snapshot.gpu || {};
     const read = gpu.powermetrics === "ok";
     const base = this._defaultGpu();
-    const thermal = gpu.thermalPressure && gpu.thermalPressure !== "Nominal";
+    const thermal =
+      macThermalThrottling(gpu.thermalPressure) ||
+      macThermalThrottling(snapshot.thermal?.pressureState);
     // Unread privileged fields stay null; a zero here is indistinguishable
     // from a measured 0 W / 0% and drags fleet energy down as if measured.
     const usage = read && Number.isFinite(gpu.activePercent) ? Math.round(gpu.activePercent) : null;
     const draw = read && Number.isFinite(gpu.powerW) ? gpu.powerW : null;
     const systemDraw = read && Number.isFinite(gpu.combinedPowerW) ? gpu.combinedPowerW : null;
+    const gpuTemp = finiteTemperature(gpu.temperature) ? gpu.temperature : null;
+    const gpuTempSource = gpuTemp != null && typeof gpu.temperatureSource === "string" && gpu.temperatureSource ? gpu.temperatureSource : null;
     return tagCollectionResult({
       ...base,
-      temperature: finiteTemperature(gpu.temperature) ? gpu.temperature : null,
+      temperature: gpuTemp,
+      temperatureSource: gpuTempSource,
       usage,
       power: { draw, limit: 0, systemDraw },
       vram: {
@@ -287,7 +292,7 @@ export class MacAgentCollector extends MacSystemCollector {
         usage: gpu.activePercent ?? null,
         powerDraw: gpu.powerW ?? null,
         memory: mem.total ?? 0,
-        temperature: finiteTemperature(gpu.temperature) ? gpu.temperature : null,
+        temperature: gpuTemp,
       }),
       unavailable: this._agentEntries(snapshot),
     }, Number(mem.total) > 0);
@@ -300,11 +305,15 @@ export class MacAgentCollector extends MacSystemCollector {
     const valid = typeof value === "number" && Number.isFinite(value) && !isUnavailable(snapshot.unavailable, "cpu.usage");
     const usage = valid ? value : null;
     this.lastCpuUsagePct = usage;
+    const cpuTemp = finiteTemperature(snapshot.cpu?.temperature) ? snapshot.cpu.temperature : null;
+    const cpuTempSource = cpuTemp != null && typeof snapshot.cpu?.temperatureSource === "string" && snapshot.cpu.temperatureSource ? snapshot.cpu.temperatureSource : null;
     return tagCollectionResult({
       usage,
       usageAvailable: valid,
       unavailable: this._agentEntries(snapshot),
-      temperature: finiteTemperature(snapshot.cpu?.temperature) ? snapshot.cpu.temperature : null,
+      temperature: cpuTemp,
+      temperatureLabel: cpuTemp != null ? "CPU" : null,
+      temperatureSource: cpuTempSource,
       draw: snapshot.gpu?.powermetrics === "ok" && Number.isFinite(snapshot.gpu?.cpuW) ? snapshot.gpu.cpuW : null,
       tdp: 0,
     }, valid);

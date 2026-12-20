@@ -98,4 +98,25 @@ describe("HarnessWizard", () => {
     await act(async () => button("Remove")!.click());
     expect(deleteOccupancyHelper).toHaveBeenCalledWith("mac");
   });
+
+  it("treats oh-my-pi as destination-placed with no folder route", async () => {
+    render(<HarnessWizard open sparks={sparks} sparkId="mama" onClose={vi.fn()} />);
+    await flush();
+    act(() => (document.querySelector('[aria-label="oh-my-pi"]') as HTMLInputElement).click());
+    act(() => button("Next")!.click());
+    setValue("Helper URL", "http://127.0.0.1:8790/occupancy");
+    act(() => button("Next")!.click());
+    expect(document.querySelector('[aria-label="Spark for omp"]')).toBeNull();
+    expect(document.body.textContent).toContain("oh-my-pi is placed by the endpoint each session calls");
+    act(() => button("Next")!.click());
+    act(() => button("Next")!.click());
+    expect(document.querySelector(".harness-snippet")?.textContent).toContain("OCCUPANCY_ADAPTERS=omp");
+    await act(async () => button("Save")!.click());
+    expect(saveOccupancyHelpers).toHaveBeenCalledWith([
+      expect.objectContaining({
+        harnesses: ["omp"],
+        routes: [],
+      }),
+    ]);
+  });
 });

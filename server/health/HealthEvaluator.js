@@ -28,8 +28,8 @@ export const LOW_POWER_PROGRESS_MS = 60 * 1000;
 export const KERNEL_FINDING_TTL_MS = 60 * 60 * 1000;
 
 const DEFAULT_TEMP_THRESHOLDS = Object.freeze({ warnC: 85, criticalC: 90 });
-const MEM_AVAIL_WARN_MB = 3072;
-const MEM_AVAIL_CRITICAL_MB = 1536;
+export const MEM_AVAIL_WARN_MB = 3072;
+export const MEM_AVAIL_CRITICAL_MB = 1536;
 const LOW_POWER_UTIL = 90;
 /**
  * The draw below which "busy" is not credible. Anchored to idle draw rather
@@ -41,6 +41,24 @@ const LOW_POWER_UTIL = 90;
  */
 const LOW_POWER_WATTS = 11;
 const LINK_MIN_MBPS = 1000;
+/**
+ * Two backends can share a large unified pool without either being at risk: a
+ * 512 GB Mac Studio serving two models with 135 GB still free is not running
+ * out of memory. The finding keeps the original line (70 % in use) but only
+ * while the absolute headroom is also small (under 64 GB), or fires on its own
+ * once headroom drops under 15 % of the pool. On a 128 GB Spark 70 % already
+ * means under 64 GB free, so smaller units are judged exactly as before. Sizes
+ * are MB, the unit every collector reports total and available in.
+ */
+const CONCURRENCY_PCT = 70;
+const CONCURRENCY_FREE_FRACTION = 0.15;
+const CONCURRENCY_FREE_FLOOR_MB = 64 * 1024;
+/**
+ * A percentage is only used when a collector reported no usable total/available
+ * pair: 85 % is the point where a large pool is down to a few percent of
+ * headroom in practice, and it keeps older snapshots judged the same way.
+ */
+const CONCURRENCY_FALLBACK_PCT = 85;
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -115,9 +133,10 @@ function nvidiaView(gpu) {
 
 export class HealthEvaluator {
   /**
-   * @param {{ now?: () => number, thresholds?: () => { warnC: number, criticalC: number } }} [opts]
+   * @param {{ now?: () => number, thresholds?: () => { warnC: number, criticalC: number, memWarnMb?: number } }} [opts]
    *   `thresholds` is read on every evaluation, so a settings change applies
-   *   on the next sample without rebuilding the evaluator.
+   *   on the next sample without rebuilding the evaluator. `memWarnMb` is the
+   *   available-memory warning floor in MB; omitting it keeps the 3 GB default.
    */
   constructor({ now = Date.now, thresholds = () => DEFAULT_TEMP_THRESHOLDS } = {}) {
     this._now = now;
@@ -255,7 +274,9 @@ export class HealthEvaluator {
     const avail = num(mem?.available);
     const total = num(mem?.total);
     if (avail == null || total == null || total <= 0) return;
-    if (avail >= MEM_AVAIL_WARN_MB) return;
+    let warnMb = num(this._thresholds()?.memWarnMb);
+    if (warnMb == null || warnMb <= MEM_AVAIL_CRITICAL_MB) warnMb = MEM_AVAIL_WARN_MB;
+    if (avail >= warnMb) return;
     const critical = avail < MEM_AVAIL_CRITICAL_MB;
     out.push({
       id: "memory",
@@ -309,13 +330,32 @@ export class HealthEvaluator {
     const serving = llm.filter((l) => l && l.available && l.modelId);
     const ids = new Set(serving.map((l) => l.modelId));
     if (ids.size < 2) return;
+    const avail = num(mem?.available);
+    const total = num(mem?.total);
     const pct = num(mem?.percentage);
-    if (pct == null || pct < 70) return;
+    // Judge the free headroom where the collector reports it. A percentage alone
+    // cannot tell a 512 GB pool with 135 GB free from a 128 GB pool with 30 GB
+    // left, and the first is not a problem; the absolute pair can.
+    let tight;
+    if (avail != null && total != null && total > 0) {
+      const usedPct = pct != null ? pct : ((total - avail) / total) * 100;
+      tight =
+        (usedPct >= CONCURRENCY_PCT && avail < CONCURRENCY_FREE_FLOOR_MB) ||
+        avail < total * CONCURRENCY_FREE_FRACTION;
+    } else if (pct != null) {
+      tight = pct >= CONCURRENCY_FALLBACK_PCT;
+    } else {
+      return;
+    }
+    if (!tight) return;
+    // The detail keeps its one translatable shape (see server/i18n/messages.js);
+    // derive the percentage when an older snapshot carried only the pair.
+    const usedPct = pct != null ? Math.round(pct) : Math.round(((total - avail) / total) * 100);
     out.push({
       id: "concurrency",
       severity: "warn",
       title: "Several models are loaded on this node",
-      detail: `${ids.size} different models are serving while ${Math.round(pct)}% of memory is in use.`,
+      detail: `${ids.size} different models are serving while ${usedPct}% of memory is in use.`,
       hint: "Heavy backends compete for the same unified memory. Stop the ones you are not using to avoid out-of-memory kills.",
     });
   }

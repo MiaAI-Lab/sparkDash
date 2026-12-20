@@ -56,3 +56,38 @@ test("a limit changed in Settings applies to the next sample of a running monito
   assert.equal(hot.length, 1);
   assert.match(hot[0].message, /warns at 75°C, critical at 90°C/);
 });
+
+function memoryMonitor() {
+  const monitor = new SparkMonitor({ id: "spark-test", name: "Spark Test", lanIp: "127.0.0.1", isLocal: true, llmMonitoring: false, comfyMonitoring: false });
+  const events = [];
+  monitor._onEvent = (e) => events.push(e);
+  monitor._healthNow = () => 1_000_000;
+  const reading = (available) => {
+    monitor._metrics.unifiedMemory = { total: 124000, available, percentage: 97 };
+    monitor._updateHealth();
+  };
+  return { events, reading, monitor };
+}
+
+test("the unified memory warning follows the configured threshold", () => {
+  loadSettings();
+  updateSettings({ healthMemWarnGb: 2.5 });
+  const { events, reading } = memoryMonitor();
+  reading(8000); // baseline
+  reading(2800); // above 2.5 GB, below the default 3 GB
+  assert.equal(events.filter((e) => e.type === "health.memory").length, 0);
+  reading(2400);
+  assert.equal(events.filter((e) => e.type === "health.memory").length, 1);
+});
+
+test("a memory threshold changed in Settings applies to the next sample of a running monitor", () => {
+  loadSettings();
+  updateSettings({ healthMemWarnGb: 3 });
+  const { events, reading } = memoryMonitor();
+  reading(8000);
+  reading(3500);
+  assert.equal(events.filter((e) => e.type === "health.memory").length, 0);
+  updateSettings({ healthMemWarnGb: 4 });
+  reading(3500);
+  assert.equal(events.filter((e) => e.type === "health.memory").length, 1);
+});

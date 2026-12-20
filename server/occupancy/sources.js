@@ -75,9 +75,9 @@ function normalizeStored(raw) {
     url,
     enabled: raw.enabled !== false,
     harnesses: uniqueHarnesses(raw.harnesses),
-    // Pi is placed by its request destination, never by a saved route. A file
-    // written by an older build must not fail unrelated edits.
-    routes: normalizeRoutes(raw.routes).filter((route) => route.harness !== "pi"),
+    // Pi and oh-my-pi are placed by their request destination, never by a saved
+    // route. A file written by an older build must not fail unrelated edits.
+    routes: normalizeRoutes(raw.routes).filter((route) => route.harness !== "pi" && route.harness !== "omp"),
     // Address-to-card aliases are validated on write; a hand-edited file is
     // validated again on read, where a bad entry is reported instead of thrown.
     aliases: Array.isArray(raw.aliases) ? raw.aliases : null,
@@ -176,6 +176,7 @@ function normalizeReplacement(input, current, sparks) {
     if (harnesses.length === 0) throw status(400, "Pick at least one harness");
     const routes = normalizeRoutes(raw.routes ?? [], { strict: true, harnesses, sparkIds, sparkPorts });
     if (routes.some((route) => route.harness === "pi")) throw status(400, "Pi routes are not supported");
+    if (routes.some((route) => route.harness === "omp")) throw status(400, "oh-my-pi routes are not supported");
     const label = typeof raw.label === "string" ? raw.label.trim().slice(0, 80) : previous?.label || "";
     const requestedAliases = Object.hasOwn(raw, "aliases") ? raw.aliases : previous?.aliases ?? null;
     const aliases = normalizeAliases(requestedAliases, { sparks });

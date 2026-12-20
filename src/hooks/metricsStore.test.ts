@@ -57,6 +57,15 @@ describe("metricsStore timestamp contract", () => {
     expect(getMetricHistorySamples(spark.id, "gpu.powerPct")).toEqual([]);
   });
 
+  it("includes recovered prompt work in the prefill trend", () => {
+    const spark = makeSpark();
+    spark.llmPorts = [8888];
+    Object.assign(spark.metrics.llm[0], { generationTps: 0, completedDecodeTps: 400, prefillTps: 0, completedPrefillTps: 40000 });
+    ingestSnapshots([spark], 1_000);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.prefill")).toEqual([{ at: 1_000, value: 40000 }]);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.tps")).toEqual([{ at: 1_000, value: 400 }]);
+  });
+
   it("leaves a gap, not a zero, for an LLM poll whose stats could not be read", () => {
     const spark = makeSpark();
     spark.llmPorts = [8888];

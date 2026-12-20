@@ -35,8 +35,18 @@ export const HEADROOM_THRESHOLDS_MB: Readonly<
 /** The engine's own KV pool is nearly full at this fill: requests queue or get preempted. */
 export const KV_NEARLY_FULL = 0.9;
 
-/** A Spark's memory is unified; so is a Mac host's (Apple silicon). Other hosts have a discrete card. */
-export function memoryModelFor(kind: string | null | undefined, platform?: string | null): MemoryModel {
+/**
+ * A Spark's memory is unified; so is a Mac host's (Apple silicon) and an APU host,
+ * whose server-side probe marks `unifiedMemory.memoryModel`. Other hosts have a
+ * discrete card.
+ */
+export function memoryModelFor(
+  kind: string | null | undefined,
+  platform?: string | null,
+  unifiedMemory?: Pick<UnifiedMemoryLike, "memoryModel"> | null,
+): MemoryModel {
+  const explicit = unifiedMemory?.memoryModel;
+  if (explicit === "unified" || explicit === "discrete") return explicit;
   return kind === "host" && platform !== "darwin" ? "discrete" : "unified";
 }
 
@@ -146,12 +156,16 @@ export interface UnifiedMemoryLike {
   gpuUsed: number;
   cpuUsed: number;
   available: number;
+  /** Server-side classification: an APU/iGPU shares the system pool. */
+  memoryModel?: MemoryModel;
 }
 
 export interface VramLike {
   used: number;
   total: number;
   available: number;
+  /** Shared/GTT GPU memory spilled beyond a dedicated BIOS carveout (MB), when reported. */
+  sharedUsed?: number | null;
 }
 
 /** What a breakdown needs beyond the GPU numbers: computed once per unit. */
@@ -170,7 +184,7 @@ export function vramContextFor(
   /** Pass `makeHeadResolver(fleet)` when building contexts for a whole fleet (avoids rescans). */
   resolveHead?: HeadResolver<ServingUnitLike>,
 ): VramBreakdownContext {
-  const model = memoryModelFor(unit.kind, unit.platform);
+  const model = memoryModelFor(unit.kind, unit.platform, unit.metrics?.unifiedMemory);
   return {
     model,
     unified: model === "unified" ? unit.metrics?.unifiedMemory ?? null : null,
@@ -265,8 +279,9 @@ export function computeVramBreakdown(
     if (totalMB <= 0) return null;
     gpuUsedMB = Math.max(0, finite(vram?.used) ?? 0);
     systemMB = null;
+    const hasSharedSpill = (finite(vram?.sharedUsed) ?? 0) > 0 && finite(vram?.available) != null;
     freeMB =
-      ctx.model === "unified"
+      ctx.model === "unified" || hasSharedSpill
         ? Math.max(0, finite(vram?.available) ?? totalMB - gpuUsedMB)
         : Math.max(0, totalMB - gpuUsedMB);
   }
@@ -277,7 +292,10 @@ export function computeVramBreakdown(
     : null;
   // Serving, but no process list to name the engine (a worker's shard, a container): the
   // GPU memory is still the model's, so colour it as such instead of as anonymous "GPU".
-  const wholeGpuIsModel = ctx.serving && gpuUsedMB > 0 && !engine && !hasProcesses(processes);
+  // When multiple models are resident on the endpoint without per-process attribution,
+  // keep the whole-pool bar labelled "GPU" rather than claiming it belongs to one model (#480).
+  const multiModelPool = (ctx.endpoint?.models?.length ?? 0) > 1;
+  const wholeGpuIsModel = ctx.serving && gpuUsedMB > 0 && !engine && !hasProcesses(processes) && !multiModelPool;
   const otherMB = Math.max(0, gpuUsedMB - (engine?.mb ?? 0));
 
   const segments: VramSegment[] = [];

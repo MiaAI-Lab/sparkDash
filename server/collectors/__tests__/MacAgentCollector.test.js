@@ -644,3 +644,57 @@ test("agent targets reject unsafe URLs and forbidden DNS answers", async () => {
   const { assertMacAgentTarget } = await import("../MacAgentCollector.js");
   await assert.rejects(() => assertMacAgentTarget("http://fixture.example", { lookup: async () => [{ address: "169.254.169.254" }] }), /forbidden/);
 });
+
+test("MacAgentCollector ignores Moderate GPU pressure and flags Heavy or pmset slow throttling", async () => {
+  const makeSnapshot = (gpuPressure, pmsetState = "nominal") => ({
+    ...snapshot,
+    gpu: {
+      powermetrics: "ok",
+      activePercent: 100,
+      freqMHz: 1620,
+      powerW: 103,
+      cpuW: 6,
+      combinedPowerW: 109,
+      thermalPressure: gpuPressure,
+      temperature: 66.5,
+    },
+    thermal: { pressureState: pmsetState, lastRecordedEvents: [], source: "pmset -g therm" },
+  });
+  const read = async (data) => {
+    const { collector } = collectorWith("ok", {
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => data }),
+    });
+    return collector.collectGpu();
+  };
+
+  const moderate = await read(makeSnapshot("Moderate", "nominal"));
+  assert.equal(moderate.throttle.active, false);
+  assert.equal(moderate.throttle.thermal, false);
+  assert.equal(moderate.throttle.smClockMHz, 1620);
+
+  const heavy = await read(makeSnapshot("Heavy", "nominal"));
+  assert.equal(heavy.throttle.active, true);
+  assert.equal(heavy.throttle.reason, "thermal");
+
+  const pmsetSlow = await read(makeSnapshot("Nominal", "slow"));
+  assert.equal(pmsetSlow.throttle.active, true);
+  assert.equal(pmsetSlow.throttle.reason, "thermal");
+});
+
+test("MacAgentCollector forwards temperatureSource and CPU temperatureLabel from the agent (#383)", async () => {
+  const data = {
+    schema: "sparkdash.mac-agent/1",
+    cpu: { usagePercent: 12, temperature: 41.5, temperatureSource: "smc" },
+    gpu: { powermetrics: "ok", activePercent: 20, powerW: 15, cpuW: 4, combinedPowerW: 19, temperature: 39.2, temperatureSource: "smc" },
+    memory: { total: 65536, used: 30000, available: 35536, percentage: 46 },
+  };
+  const { collector } = collectorWith("ok", {
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => data }),
+  });
+  const [cpu, gpu] = await Promise.all([collector.collectCpu(), collector.collectGpu()]);
+  assert.equal(cpu.temperature, 41.5);
+  assert.equal(cpu.temperatureLabel, "CPU");
+  assert.equal(cpu.temperatureSource, "smc");
+  assert.equal(gpu.temperature, 39.2);
+  assert.equal(gpu.temperatureSource, "smc");
+});

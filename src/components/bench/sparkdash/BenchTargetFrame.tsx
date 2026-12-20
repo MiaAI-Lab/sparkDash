@@ -136,7 +136,7 @@ export function BenchTargetFrame({
     sparkId: spark.id,
     sparkName: spark.name,
     llmPort,
-    modelId: useRemote ? null : (llm?.modelId ?? null),
+    modelId: useRemote ? null : (llm?.modelId ?? llm?.installedModels?.[0] ?? null),
     contextLength: useRemote ? null : (llm?.contextLength ?? null),
     remoteTarget: useRemote ? remote.target : null,
     engine: useRemote ? null : (llm?.backend ?? null),

@@ -12,13 +12,14 @@ let lastValidSnapshotAt: number | null = Date.now();
 let serverAlerts: AlertInstance[] | null = null;
 let staleCollectors: Record<string, StaleCollectorDomain[]> = {};
 let alertsEnabled = false;
+let hour12 = false;
 
 vi.mock("../../hooks/useSnapshot", () => ({
   useSnapshot: () => ({ sparks, connected: true, lastValidSnapshotAt, refreshInterval: 2_000, serverAlerts, staleCollectors }),
 }));
 
 vi.mock("../../api/client", () => ({
-  fetchSettings: () => Promise.resolve({ temperatureUnit: "celsius", alertsEnabled, hideWorkers: false, timeZone: null }),
+  fetchSettings: () => Promise.resolve({ temperatureUnit: "celsius", alertsEnabled, hideWorkers: false, timeZone: null, hour12 }),
   fetchFleetEnergy: () => Promise.resolve({ estimated: true, energy24hKwh: 7.86, outputTokens24h: 951_451 }),
   getUnitHistory: () => Promise.resolve({ enabled: false }),
 }));
@@ -33,6 +34,7 @@ describe("KioskPage", () => {
     serverAlerts = null;
     staleCollectors = {};
     alertsEnabled = false;
+    hour12 = false;
   });
   afterEach(() => {
     cleanupRenders();
@@ -59,7 +61,9 @@ describe("KioskPage", () => {
   it("shows fleet totals, the full date, and the daily panel", async ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => { vi.useRealTimers(); });
-    vi.setSystemTime(new Date("2030-02-03T12:00:00Z"));
+    const now = new Date("2030-02-03T12:00:00Z");
+    vi.setSystemTime(now);
+    hour12 = true;
     lastValidSnapshotAt = Date.now();
     const a = makeSpark("a");
     const b = makeSpark("b");
@@ -74,6 +78,8 @@ describe("KioskPage", () => {
     expect(head).toContain("40.0"); // 20 tok/s on each unit
     expect(head).not.toContain("7.9kWh");
     expect(container.querySelector(".kiosk-head__online")?.textContent).toBe("2/2online");
+    expect(container.querySelector(".kiosk-clock__time")?.textContent)
+      .toBe(now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hourCycle: "h12" }));
     expect(container.querySelector(".kiosk-clock__date")?.textContent).toContain("2030");
     act(() => container.querySelector<HTMLButtonElement>(".kiosk-daily")!.click());
     expect(dialog()?.textContent).toContain("7.9kWh");

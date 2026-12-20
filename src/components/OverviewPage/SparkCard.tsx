@@ -8,6 +8,7 @@ import { resolveSparkRole } from "../../api/sparkRole";
 import { usableHead } from "../../shared/sparkHead";
 import { wakeSpark } from "../../api/client";
 import { backendLabel } from "../../shared/llmBackends";
+import { measuredGenerationTps } from "../../shared/llmRate";
 import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { shortProcessName } from "../../shared/processName";
 import { shortGpuName } from "../../shared/gpuName";
@@ -19,6 +20,8 @@ import { idToPath } from "../../constants";
 import { VramBreakdownBar } from "../ui/VramBreakdownBar";
 import { MacPhysicalMemoryBar } from "../ui/MacPhysicalMemoryBar";
 import { HEADROOM_THRESHOLDS_MB, computeVramBreakdown, memoryModelFor, type VramBreakdownContext } from "../../shared/vramBreakdown";
+import { formatPeakWatts, powerPeakPercent } from "../../shared/powerPeak";
+import { usePowerPeak } from "../../hooks/usePowerPeak";
 import { ImageIcon, PowerOnIcon } from "../ui/icons";
 import { formatCtx } from "./fleetStats";
 import { ModelLauncher } from "./ModelLauncher";
@@ -135,12 +138,23 @@ function SparkCardImpl({
   const { t, i18n } = useTranslation("overview");
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
+  const memoryModel = memoryModelFor(spark.kind, spark.platform, um);
   const online = spark.online;
   // A NAS has no GPU: its card shows RAM/CPU instead of the VRAM/GPU rows.
   const isNas = spark.kind === "nas";
   const role = resolveSparkRole(spark);
   const llmList = Array.isArray(spark.metrics.llm) ? spark.metrics.llm : [];
-  const llmIdx = llmList.findIndex((l) => l.available);
+  // Several independent LLM ports can be live on one host: show the busiest available one, else the first.
+  let llmIdx = llmList.findIndex((l) => l.available);
+  let bestTps = 0;
+  llmList.forEach((l, i) => {
+    if (!l.available) return;
+    const tps = measuredGenerationTps(l) ?? 0;
+    if (tps > bestTps) {
+      bestTps = tps;
+      llmIdx = i;
+    }
+  });
   const llm = llmIdx >= 0 ? llmList[llmIdx] : null;
   const [wakeMsg, setWakeMsg] = useState<WakeMessage>(null);
   const [waking, setWaking] = useState(false);
@@ -151,10 +165,14 @@ function SparkCardImpl({
   const fmtTemp = (c: number) => `${temperatureUnit === "fahrenheit" ? toF(c) : Math.round(c)}${unitSuffix}`;
   const tempMax = temperatureUnit === "fahrenheit" ? 212 : 100;
   const tempVal = temperatureUnit === "fahrenheit" ? toF(tempRaw) : tempRaw;
-  const memPct = gpu?.vram?.percentage ?? um?.percentage ?? 0;
-  const memUsed = gpu?.vram?.used ?? um?.used ?? 0;
-  const memTotal = gpu?.vram?.total ?? um?.total ?? 0;
-  const memAvail = gpu?.vram?.available ?? um?.available ?? 0;
+  // The pool view only replaces the driver view on unified-memory *hosts* (an AMD APU
+  // carve-out would otherwise read as a 1 GB VRAM bar). Spark and Mac units keep the
+  // gpu.vram reading in the single-bar fallback; the server stamps memoryModel.
+  const unified = memoryModel === "unified" && spark.kind === "host" && um && um.total > 0 ? um : null;
+  const memPct = unified?.percentage ?? gpu?.vram?.percentage ?? um?.percentage ?? 0;
+  const memUsed = unified?.used ?? gpu?.vram?.used ?? um?.used ?? 0;
+  const memTotal = unified?.total ?? gpu?.vram?.total ?? um?.total ?? 0;
+  const memAvail = unified?.available ?? gpu?.vram?.available ?? um?.available ?? 0;
   const vramAvailable = gpu?.metricAvailability?.vramUsed !== false && gpu?.metricAvailability?.vramTotal !== false;
   const breakdown = gpu && vramAvailable && vramContext ? computeVramBreakdown(gpu.vram, gpu.processes, vramContext) : null;
   const throttle = gpu?.throttle;
@@ -174,6 +192,11 @@ function SparkCardImpl({
   const cpuPower = cpuMetrics && (cpuMetrics.draw > 0 || cpuMetrics.tdp > 0) ? { draw: cpuMetrics.draw, tdp: cpuMetrics.tdp } : null;
   const cpuPowerPct = cpuPower && cpuPower.tdp > 0 ? (cpuPower.draw / cpuPower.tdp) * 100 : 0;
   const power = gpu?.power;
+  // Apple publishes no power limits, so a Mac's bars scale to the highest draw
+  // seen instead (see shared/powerPeak.ts). NVIDIA hosts keep draw / limit.
+  const macGpuPower = spark.kind === "mac" ? (power?.draw ?? 0) : 0;
+  const gpuPeak = usePowerPeak(spark.id, "gpu", macGpuPower);
+  const cpuPeak = usePowerPeak(spark.id, "cpu", cpuMetrics?.draw ?? 0);
   // Mac units: a metric the node cannot measure (powermetrics needs root) is a
   // declared gap, never a 0.
   const macNoPowermetrics = spark.kind === "mac" && gpu?.powermetricsAvailable === false;
@@ -188,10 +211,11 @@ function SparkCardImpl({
       : null;
   const macPower =
     spark.kind === "mac"
-      ? honestValue(spark, "gpu.power", t("card.macPower", { gpu: power?.draw ?? 0, system: power?.systemDraw ?? 0 }), {
+      ? honestValue(spark, "gpu.power", `${power?.draw ?? 0} W`, {
           fallbackForNonDgx: macNoPowermetrics,
         })
       : null;
+  const macSystemPower = spark.kind === "mac" ? power?.systemDraw ?? 0 : 0;
   const powerPct = power && power.limit > 0 ? (power.draw / power.limit) * 100 : 0;
   // A multi-card host gets one bar per card (its VRAM, with load, temperature and power under it) in place of
   // the GPU rows: the aggregate is the busiest card's usage and the summed VRAM, which hides a model split
@@ -512,7 +536,7 @@ function SparkCardImpl({
                 />
               ) : gpu ? (
                 <Bar
-                  label={gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
+                  label={unified ? t("memory.unifiedMemory") : gpu.vram?.total ? t("memory.vram") : t("memory.unifiedMemory")}
                   caption={vramAvailable && memTotal > 0 ? `${fmtStorage(memUsed, false)} / ${fmtStorage(memTotal, true)}` : "—"}
                   pct={vramAvailable ? memPct : 0}
                   color={memColor}
@@ -528,7 +552,7 @@ function SparkCardImpl({
                   color={ringColor}
                 />
               )}
-              {(spark.kind === "host" || isNas) && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
+              {(spark.kind === "host" || isNas) && !unified && um?.memoryPressure === undefined && spark.metrics.ram?.total ? (
                 <Bar
                   label={t("card.ram")}
                   caption={`${fmtStorage(spark.metrics.ram.used, false)} / ${fmtStorage(spark.metrics.ram.total, true)}`}
@@ -546,8 +570,27 @@ function SparkCardImpl({
                     color={tempColor}
                   />
                   {spark.kind === "mac" ? (
-                    // A Mac has no power limit to fill a bar against; show draw, or the declared gap.
-                    <Bar label={t("card.gpuPower")} caption={macPower!.text} title={macPower!.title} pct={0} color="var(--color-violet)" />
+                    // No power limit exists on a Mac: fill against the highest
+                    // draw seen, and keep system power as its own line rather
+                    // than glued to the GPU figure.
+                    <Bar
+                      label={t("card.gpuPower")}
+                      caption={
+                        macPower!.muted
+                          ? macPower!.text
+                          : gpuPeak > 0
+                            ? `${macPower!.text} · ${t("card.peak", { watts: Math.round(gpuPeak) })}`
+                            : macPower!.text
+                      }
+                      title={macPower!.muted ? macPower!.title : t("card.powerPeakScale", { peak: Math.round(gpuPeak) })}
+                      pct={macPower!.muted ? 0 : powerPeakPercent(power?.draw ?? 0, gpuPeak)}
+                      color="var(--color-violet)"
+                      sub={
+                        !macPower!.muted && macSystemPower > 0
+                          ? { label: t("card.systemPower"), value: `${Math.round(macSystemPower)} W` }
+                          : null
+                      }
+                    />
                   ) : (
                     <Bar
                       label={t("card.gpuPower")}
@@ -568,17 +611,25 @@ function SparkCardImpl({
                 />
               ) : null}
               {cpuPower ? (
-                // No TDP (a Mac) means no limit to fill against: show the draw alone, not "/ 0 W".
+                // A Mac publishes no CPU TDP: fill against the highest draw seen,
+                // the same peak hold as the GPU bar, rather than pct 0.
                 <Bar
                   label={t("card.cpuPower")}
-                  caption={cpuPower.tdp > 0 ? `${cpuPower.draw} / ${cpuPower.tdp} W` : `${cpuPower.draw} W`}
-                  pct={cpuPowerPct}
+                  caption={
+                    cpuPower.tdp > 0
+                      ? `${cpuPower.draw} / ${cpuPower.tdp} W`
+                      : cpuPeak > 0
+                        ? `${cpuPower.draw} W · ${t("card.peak", { watts: formatPeakWatts(cpuPeak) })}`
+                        : `${cpuPower.draw} W`
+                  }
+                  title={cpuPower.tdp > 0 ? undefined : t("card.powerPeakScale", { peak: formatPeakWatts(cpuPeak) })}
+                  pct={cpuPower.tdp > 0 ? cpuPowerPct : powerPeakPercent(cpuPower.draw, cpuPeak)}
                   color="var(--color-violet)"
                 />
               ) : null}
             </div>
           </div>
-          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModelFor(spark.kind, spark.platform)].low} /> : null}
+          {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModel].low} /> : null}
           {role === "worker" ? (
             <div className="ov-launch ov-launch--worker">
               <div className="eyebrow">{t("card.workerOfLabel")}</div>

@@ -511,13 +511,16 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
   // other tile stays null-gated, so a build without counters shows only what it measured.
   const isPicoCounters = isPico && llm?.requestsRunning != null;
-  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters;
+  // Basalt's openmetrics carries TTFT/e2e/TPOT histograms, cache-hit and MTP counters
+  // and the request gauges; KV occupancy and preemptions stay null-gated.
+  const isBasalt = llm?.backend === "basalt";
+  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters || isBasalt;
   const kvTone =
     llm?.kvCacheUsage == null
       ? ""
@@ -1056,7 +1059,7 @@ export function LlmPanel({
         sparkId={sparkId}
         llmPort={llmPort}
         modelId={remoteTarget ? null : llm?.modelId ?? null}
-        models={remoteTarget || (available && llm?.backend === "llama.cpp") ? undefined : llm?.models}
+        models={remoteTarget ? undefined : (llm?.installedModels?.length ? llm.installedModels : (available && llm?.backend === "llama.cpp") ? undefined : llm?.models)}
         remoteTarget={remoteTarget}
         shareImage={shareImage}
         sparkName={sparkName ?? null}

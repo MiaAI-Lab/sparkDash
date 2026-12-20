@@ -78,6 +78,19 @@ it("translates the Mac thermal heading and missing state while preserving record
   expect(container.textContent).toContain("热压力（最近记录）raw pressure state");
 });
 
+it("shows Mac GPU power and system power as separate values", () => {
+  const gpu = {
+    ...makeSpark("mac").metrics.gpu!,
+    power: { draw: 108, limit: 0, systemDraw: 112 },
+    powermetricsAvailable: true,
+  };
+  const { container } = render(<GpuPanel gpu={gpu} mac sparkId="mac" temperatureUnit="celsius" />);
+  const powerStat = [...container.querySelectorAll(".sp-stat")].find((s) => s.textContent?.includes("Power draw"))!;
+  expect(powerStat.querySelector(".big-num")?.textContent).toBe("108W");
+  expect(powerStat.textContent).toContain("System ≈ 112 W");
+  expect(container.textContent).not.toContain("system 112W");
+});
+
 it("translates per-card states without changing physical identities or unavailable measurements", async () => {
   const gpu: GpuMetrics = {
     ...makeSpark().metrics.gpu!, temperature: 70,

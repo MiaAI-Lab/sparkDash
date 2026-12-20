@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { HOST_PATHS, SPARKS_JSON_PATH } from "./config.js";
-import { allowOpenRemote } from "./auth.js";
+import { allowOpenRemote, configuredToken } from "./auth.js";
 
 export function isLoopbackHost(host) {
   return host === "localhost" || host === "::1" || /^127\./.test(host || "");
@@ -64,7 +64,7 @@ export function inspectStartupPreflight(bindHost) {
   }
   return evaluateStartupPreflight({
     bindHost,
-    tokenConfigured: Boolean(process.env.SPARKDASH_TOKEN || process.env.DASHBOARD_TOKEN),
+    tokenConfigured: Boolean(configuredToken()),
     allowOpenRemote: allowOpenRemote(),
     configWritable: pathWritable(configDir),
     secretsKey: {

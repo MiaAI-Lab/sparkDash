@@ -5,6 +5,8 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SparkSnapshot } from "../../api/types";
+import { publishHour12, setHour12 } from "../../shared/timeFormat";
+import { activeTimeZone } from "../../shared/timeZone";
 import { makeSpark } from "../../testing/fixtures";
 import { cleanupRenders, flush, render } from "../../testing/render";
 import { KioskPage } from "./KioskPage";
@@ -42,6 +44,7 @@ describe("kiosk trace readouts", () => {
   });
   afterEach(() => {
     cleanupRenders();
+    setHour12(false);
     vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/kiosk");
   });
@@ -95,6 +98,13 @@ describe("kiosk trace readouts", () => {
     expect(plot.getAttribute("aria-valuenow")).toBe("0");
 
     act(() => plot.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+    expect(chart.querySelector(".kiosk-trace__sample")?.textContent).toContain(ticks[1].textContent);
+    expect(plot.getAttribute("aria-valuenow")).toBe("1");
+
+    act(() => publishHour12(true));
+    expect(ticks[1].textContent).toBe(new Date(timestamps[1]).toLocaleTimeString("en", {
+      hour: "numeric", minute: "2-digit", hourCycle: "h12", timeZone: activeTimeZone(),
+    }));
     expect(chart.querySelector(".kiosk-trace__sample")?.textContent).toContain(ticks[1].textContent);
     expect(plot.getAttribute("aria-valuenow")).toBe("1");
   });
