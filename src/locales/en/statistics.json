@@ -213,7 +213,7 @@
     "online": "online",
     "stale": "stale · {{time}}",
     "staleReadings": "Stale readings",
-    "lowMemory": "Low memory · {{free}}",
+    "lowMemory": "Memory running low",
     "connecting": "connecting…",
     "activeAlerts": "Active alerts",
     "alertDuration": "active for {{age}}",

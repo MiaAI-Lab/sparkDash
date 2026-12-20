@@ -176,12 +176,17 @@ describe("KioskPage", () => {
     expect(summary.querySelector(".kiosk-card__role")?.textContent).toBe("worker");
     expect(container.querySelectorAll(".kiosk-card .kiosk-mem__bar")).toHaveLength(2);
     expect(summary.querySelector(".kiosk-mem__label")?.textContent).toBe("Unified memory");
-    expect(summary.querySelector(".kiosk-mem__free")?.textContent).toBe("Low memory · 3.0 GB free");
+    expect(summary.querySelector(".kiosk-mem__free")?.textContent).toBe("3.0 GB free");
+    expect(summary.querySelector(".kiosk-mem__legend")?.textContent).toContain("1.0 GB");
+    expect(summary.querySelector(".kiosk-mem + .kiosk-card__notices")?.textContent).toBe("Memory running low");
     expect(summary.querySelector(".kiosk-mem__bar span")).not.toBeNull();
+    const headStats = container.querySelector(".kiosk-card:first-child .kiosk-card__glance")!;
+    expect([...headStats.querySelectorAll(".kiosk-stat__label")].map((label) => label.textContent))
+      .toEqual(["GPU", "CPU", "GPU temp", "CPU temp", "Decode"]);
+    expect(headStats.textContent).toContain("45°C");
     act(() => summary.click());
-    expect(dialog()?.querySelector(".kiosk-mem__bar")).toBeNull();
-    expect(dialog()?.querySelector(".kiosk-mem")?.textContent).toContain("3.0 GB free");
-    expect(dialog()?.querySelector(".kiosk-mem__legend")?.textContent).toContain("1.0 GB");
+    expect(dialog()?.querySelector(".kiosk-mem")).toBeNull();
+    expect(dialog()?.textContent).not.toContain("Memory running low");
   });
 
   it("fits up to six units on one screen and scrolls by rows beyond that", async () => {
@@ -230,6 +235,7 @@ describe("KioskPage", () => {
     style.textContent = kioskStyles;
     document.head.append(style);
     onTestFinished(() => style.remove());
+    expect(getComputedStyle(summary).alignItems).toBe("stretch");
     expect(getComputedStyle(dialog()!.parentElement!).alignItems).toBe("center");
     const plot = dialog()!.querySelector(".kiosk-trace__plot")!;
     expect(getComputedStyle(plot).overflow).toBe("hidden");
@@ -252,7 +258,9 @@ describe("KioskPage", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     window.history.replaceState(null, "", "/kiosk?cols=2");
-    sparks = [makeSpark("a"), makeSpark("b")];
+    const head = makeSpark("a");
+    head.role = "head";
+    sparks = [head, makeSpark("b")];
     const { container } = render(<KioskPage />);
     await flush();
 
@@ -260,6 +268,9 @@ describe("KioskPage", () => {
     const brand = container.querySelector<HTMLAnchorElement>(".kiosk-brand")!;
     expect(grid.style.getPropertyValue("--kiosk-cols")).toBe("1");
     expect(grid.querySelectorAll(".kiosk-card__summary")).toHaveLength(2);
+    expect([...grid.querySelectorAll(".kiosk-card:first-child .kiosk-card__glance .kiosk-stat__label")].map((label) => label.textContent))
+      .toEqual(["GPU", "CPU", "GPU temp", "CPU temp"]);
+    expect(container.querySelector("button.kiosk-kpi")?.textContent).toContain("tok/s fleet decode");
     expect(brand.textContent).toBe("");
     expect(brand.querySelector("svg")).not.toBeNull();
     expect(brand.getAttribute("aria-label")).toContain("Back to the dashboard");
@@ -275,6 +286,7 @@ describe("KioskPage", () => {
     vi.stubGlobal("innerHeight", 600);
     act(() => window.dispatchEvent(new Event("resize")));
     expect(grid.querySelectorAll(".kiosk-card__summary")).toHaveLength(2);
+    expect(grid.querySelector(".kiosk-card:first-child .kiosk-card__glance")?.textContent).toContain("Decode");
     expect(brand.textContent).toBe("");
   });
 

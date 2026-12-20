@@ -213,7 +213,7 @@
     "online": "在线",
     "stale": "数据过期 · {{time}}",
     "staleReadings": "读数已过期",
-    "lowMemory": "内存不足 · {{free}}",
+    "lowMemory": "内存不足",
     "connecting": "正在连接…",
     "activeAlerts": "活动告警",
     "alertDuration": "已持续 {{age}}",

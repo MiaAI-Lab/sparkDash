@@ -10,7 +10,6 @@ import { useFleetAlerts } from "../../hooks/useFleetAlerts";
 import { fleetExceptions, formatTemperature } from "../../shared/fleetExceptions";
 import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { formatSince } from "../../shared/formatSince";
-import { headroomTextClass } from "../../shared/vramBreakdown";
 import { makeHeadResolver } from "../../shared/sparkHead";
 import { formatTokensCompact } from "../../shared/tokenFormat";
 import { activeTimeZone, setConfiguredTimeZone } from "../../shared/timeZone";
@@ -32,6 +31,7 @@ const CURSOR_IDLE_MS = 3_000;
 const COMPACT_MAX_WIDTH = 1100;
 const COMPACT_MAX_HEIGHT = 650;
 const COMPACT_COLUMN_WIDTH = 380;
+const COMPACT_DECODE_COLUMN_WIDTH = 480;
 /** Cards on one screen (3 × 2 on a 16:9 wall); a larger fleet keeps their size and scrolls. */
 const SCREEN_UNITS = 6;
 const NO_STALE_DOMAINS: readonly StaleCollectorDomain[] = [];
@@ -68,6 +68,7 @@ const KioskCardView = memo(function KioskCardView({
   traces,
   tempUnit,
   layout,
+  showCompactDecode,
   commonModel,
   timeZone,
   frameStale,
@@ -80,6 +81,7 @@ const KioskCardView = memo(function KioskCardView({
   traces: KioskTraces | undefined;
   tempUnit: TempUnit;
   layout: "wall" | "compact" | "panel";
+  showCompactDecode: boolean;
   commonModel: KioskServedModel | null;
   timeZone: string;
   frameStale: boolean;
@@ -95,8 +97,7 @@ const KioskCardView = memo(function KioskCardView({
   const llmStale = frameStale || staleDomains.includes("llm");
   const readingsStale = c.online && (frameStale || staleDomains.length > 0);
   const memory = c.memory;
-  const lowMemory = c.online && !memoryStale && memory?.free != null && memory.tone !== "ok" ? t("kiosk.lowMemory", { free: memory.free }) : null;
-  const lowMemoryNotice = layout === "compact" ? null : lowMemory;
+  const lowMemory = layout !== "panel" && c.online && !memoryStale && memory?.free != null && memory.tone !== "ok";
   const role = c.role !== "standalone" ? (
     <span className="kiosk-card__role">{c.role === "head" ? t("kiosk.roleHead") : t("kiosk.roleWorker")}</span>
   ) : null;
@@ -107,31 +108,31 @@ const KioskCardView = memo(function KioskCardView({
       {role}
     </>
   );
-  const notices = readingsStale || lowMemoryNotice ? (
+  const notices = readingsStale || lowMemory ? (
     <span className="kiosk-card__notices">
       {readingsStale ? <span className="kiosk-card__notice">{t("kiosk.staleReadings")}</span> : null}
-      {lowMemoryNotice ? <span className={`kiosk-card__notice${memory?.tone === "critical" ? " is-critical" : ""}`}>{lowMemoryNotice}</span> : null}
+      {lowMemory ? <span className={`kiosk-card__notice${memory.tone === "critical" ? " is-critical" : ""}`}>{t("kiosk.lowMemory")}</span> : null}
     </span>
   ) : null;
   const modelInHeader = c.model && !c.model.muted && c.model.text === commonModel?.text && (c.model.ctx == null || c.model.ctx === commonModel.ctx);
   const model = c.online && c.model && !modelInHeader ? <ModelPill {...c.model} /> : null;
   const ip = c.ip ? <span className="kiosk-card__ip">{c.ip}</span> : null;
-  const memoryDisplay = memory ? (
+  const memoryDisplay = layout !== "panel" && memory ? (
     <span className={`kiosk-mem${memoryStale ? " is-stale" : ""}`}>
       <span className="kiosk-mem__row">
         <span className="kiosk-mem__label">{memory.label}</span>
-        <span className={`kiosk-mem__free ${headroomTextClass(memory.tone)}`}>
-          {layout === "compact" && lowMemory ? lowMemory : memory.free ?? "—"}
+        <span className="kiosk-mem__free" data-headroom={memory.tone}>
+          {memory.free ?? "—"}
         </span>
       </span>
-      {layout !== "panel" && (memory.free != null || memory.segments.length > 0) ? (
+      {memory.free != null || memory.segments.length > 0 ? (
         <span className="kiosk-mem__bar" aria-hidden="true">
           {memory.segments.map((seg) => (
             <span key={seg.key} className={`mem-seg-${seg.key}`} style={{ ["--pct" as string]: `${seg.pct}%` }} />
           ))}
         </span>
       ) : null}
-      {layout !== "compact" && (memory.legend.length > 0 || memory.ram) ? (
+      {memory.legend.length > 0 || memory.ram ? (
         <span className="kiosk-mem__legend">
           {memory.legend.map((it) => (
             <span key={it.key}>
@@ -149,15 +150,15 @@ const KioskCardView = memo(function KioskCardView({
       <Stat label={t("kiosk.gpu")} value={pctText(c.gpuPct)} stale={gpuStale} />
       <Stat label={t("kiosk.cpu")} value={pctText(c.cpuPct)} stale={cpuStale} />
       <Stat label={t("kiosk.gpuTemp")} value={temp(c.gpuTempC)} stale={gpuStale} />
+      <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} stale={cpuStale} />
     </>
   );
   const decode = c.rates ? <Stat label={t("kiosk.decode")} value={c.rates.decode} unit={t("kiosk.tokPerSec")} live={c.rates.decodeLive && !llmStale} stale={llmStale} /> : null;
+  const glanceDecode = showCompactDecode ? decode : null;
   const details = (
     <>
-      {memoryDisplay}
       <div className="kiosk-card__stats">
         {glanceStats}
-        <Stat label={t("kiosk.cpuTemp")} value={temp(c.cpuTempC)} stale={cpuStale} />
         <Stat label={t("kiosk.gpuPower")} value={c.gpuW == null ? "—" : `${Math.round(c.gpuW)} W`} stale={gpuStale} />
         <Stat label={t("kiosk.diskFree")} value={c.diskFreeMb == null ? "—" : formatDiskSize(c.diskFreeMb)} stale={frameStale} />
         {decode}
@@ -191,7 +192,7 @@ const KioskCardView = memo(function KioskCardView({
           </span>
           {c.online ? (
             <>
-              <span className="kiosk-card__glance">{glanceStats}{decode}</span>
+              <span className={`kiosk-card__glance${glanceDecode ? " has-decode" : ""}`}>{glanceStats}{glanceDecode}</span>
               {memoryDisplay}
             </>
           ) : offline}
@@ -205,7 +206,7 @@ const KioskCardView = memo(function KioskCardView({
             {ip}
           </header>
           {notices}
-          {c.online ? details : offline}
+          {c.online ? <>{memoryDisplay}{details}</> : offline}
         </div>
       )}
     </article>
@@ -468,6 +469,7 @@ export function KioskPage() {
   const cols = compact
     ? Math.max(1, Math.min(options.cols || 2, shown.length, Math.floor(size.w / COMPACT_COLUMN_WIDTH)))
     : options.cols || kioskColumns(perScreen, size.w, size.h * 0.82);
+  const showCompactDecode = size.w >= cols * COMPACT_DECODE_COLUMN_WIDTH;
   const rowsOnScreen = Math.max(1, Math.ceil(perScreen / cols));
   const scrolls = fitScreen && shown.length > cols * rowsOnScreen;
   const staleAfterMs = Math.max(10_000, 3 * (refreshInterval ?? 2_000));
@@ -523,6 +525,7 @@ export function KioskPage() {
         traces={traces[spark.id]}
         tempUnit={tempUnit}
         layout={layout}
+        showCompactDecode={showCompactDecode}
         commonModel={commonModel}
         timeZone={tz}
         frameStale={stale}
