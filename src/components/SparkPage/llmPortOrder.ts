@@ -49,7 +49,7 @@ export function isLlmPortActive(llm: LlmMetrics | null | undefined): boolean {
     llm.prefillActive === true ||
     llm.decodeActive === true ||
     (Number.isFinite(llm.generationTps) && llm.generationTps > 0) ||
-    (Number.isFinite(llm.prefillTps) && llm.prefillTps > 0)
+    (typeof llm.prefillTps === "number" && Number.isFinite(llm.prefillTps) && llm.prefillTps > 0)
   );
 }
 

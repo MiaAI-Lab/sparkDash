@@ -151,6 +151,10 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
         /^vllm:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
       if (vllm != null) return vllm;
+      const tessera = fromSeries(
+        /^tessera:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
+      );
+      if (tessera != null) return tessera;
       const sglang =
         fromSeries(
           /^sglang:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm

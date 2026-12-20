@@ -66,6 +66,21 @@ describe("metricsStore timestamp contract", () => {
     expect(getMetricHistorySamples(spark.id, "llm:8888.tps")).toEqual([{ at: 1_000, value: 400 }]);
   });
 
+  it("leaves unsupported prefill out of history instead of recording zero", () => {
+    const spark = makeSpark();
+    spark.llmPorts = [8888];
+    Object.assign(spark.metrics.llm[0], {
+      backend: "tessera",
+      prefillTps: null,
+      measurementValid: true,
+    });
+    ingestSnapshots([spark], 1_000);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.prefill")).toEqual([]);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.tps")).toEqual([
+      { at: 1_000, value: 20 },
+    ]);
+  });
+
   it("leaves a gap, not a zero, for an LLM poll whose stats could not be read", () => {
     const spark = makeSpark();
     spark.llmPorts = [8888];

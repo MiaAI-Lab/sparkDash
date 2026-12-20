@@ -91,6 +91,26 @@ test("engineRecordFromModels reads TensorFold's build object", () => {
   assert.equal(engineRecordLine(rec), "tensorfold 1.1.9 · exl3 4-bit glm53_routed_experts_only · KV fp8 · TP 2 · spec DFlash2 · ckpt 8be9949d8f6a");
 });
 
+test("probeEngine recognizes Tessera and reads its served version", async () => {
+  const calls = [];
+  const { record: rec } = await probeEngine("http://x", {
+    backend: "tessera",
+    logprobs: false,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.endsWith("/v1/models")) {
+        return jsonResponse(200, { data: [{ id: "Mistral-5-NemoChonk-Nano", owned_by: "tessera", max_model_len: 1024 }] });
+      }
+      if (url.endsWith("/version")) return jsonResponse(200, { version: "0.8.10" });
+      return jsonResponse(404, {});
+    },
+  });
+  assert.equal(rec.backend, "tessera");
+  assert.equal(rec.engineVersion, "0.8.10");
+  assert.equal(rec.contextLength, 1024);
+  assert.ok(calls.some((url) => url.endsWith("/version")));
+});
+
 test("engineRecordFromModels: a plain vLLM/llama.cpp entry keeps the model and context, nothing invented", () => {
   const rec = engineRecordFromModels(
     { data: [{ id: "Qwen3-8B", owned_by: "vllm", max_model_len: 32768 }] },
