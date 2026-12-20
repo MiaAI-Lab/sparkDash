@@ -916,13 +916,15 @@ button.kiosk-kpi:active {
 
 /* Touch panels keep the grid in place and scroll their own content. */
 .modal-overlay.kiosk-panel-overlay {
-  align-items: flex-end;
-  padding: 0;
+  align-items: center;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   backdrop-filter: none;
 }
 .kiosk-panel-overlay .kiosk-panel {
-  max-height: 92dvh;
-  border-radius: 18px 18px 0 0;
+  max-height: 100%;
+  border-bottom: 1px solid var(--color-border-strong);
+  border-radius: 18px;
 }
 .kiosk-panel .kiosk-panel__header {
   padding: 8px 14px;
@@ -950,7 +952,7 @@ button.kiosk-kpi:active {
   font-size: 14px;
 }
 .kiosk-panel .kiosk-panel__body {
-  padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  padding: 12px 14px;
 }
 .kiosk-node-panel__meta {
   display: flex;

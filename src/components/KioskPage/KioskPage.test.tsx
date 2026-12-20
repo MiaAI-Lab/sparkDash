@@ -2,6 +2,7 @@ import { act } from "react";
 import { setLocale } from "../../i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertInstance, SparkSnapshot, StaleCollectorDomain } from "../../api/types";
+import kioskStyles from "../../styles/kiosk.css?raw";
 import { makeSpark } from "../../testing/fixtures";
 import { cleanupRenders, flush, render } from "../../testing/render";
 import { KioskPage } from "./KioskPage";
@@ -185,7 +186,7 @@ describe("KioskPage", () => {
     expect(seven.container.querySelectorAll(".kiosk-card")).toHaveLength(7);
   });
 
-  it("keeps the 1024 × 600 grid in place and updates the node panel until it closes", async () => {
+  it("centers the 1024 × 600 node panel and keeps the grid in place as readings update", async ({ onTestFinished }) => {
     vi.stubGlobal("innerWidth", 1024);
     vi.stubGlobal("innerHeight", 600);
     const offline = makeSpark("down", false);
@@ -211,6 +212,11 @@ describe("KioskPage", () => {
     expect(dialog()?.textContent).toContain("Disk free");
     expect(dialog()?.querySelector(".kiosk-card__trace")).not.toBeNull();
     expect(frame.contains(dialog())).toBe(false);
+    const style = document.createElement("style");
+    style.textContent = kioskStyles;
+    document.head.append(style);
+    onTestFinished(() => style.remove());
+    expect(getComputedStyle(dialog()!.parentElement!).alignItems).toBe("center");
 
     const updated = makeSpark("a");
     updated.metrics.gpu!.usage = 73;
