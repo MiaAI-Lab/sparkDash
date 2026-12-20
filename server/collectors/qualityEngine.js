@@ -24,7 +24,7 @@ const CAP_LADDER = [128, 20, 5];
 
 /** owned_by values that name the engine itself (mirrors LlmProbe's set). */
 const OWNED_BY_ENGINES = new Set([
-  "locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "vllm",
+  "locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "dgpp", "vllm",
 ]);
 
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : null);
