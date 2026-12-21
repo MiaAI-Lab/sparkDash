@@ -9,6 +9,7 @@ import { classifyHostScope } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
 import { openSshLlmTunnel } from "./llmTunnel.js";
 import { applyThinkingFlags } from "./LlmStreaming.js";
+import { createRequestWindow, vllmRequestCounters } from "./requestWindow.js";
 
 const FAIL_RESET_THRESHOLD = 3;
 /** Direct failures in a row before the probe tries an SSH tunnel to the unit's loopback. */
@@ -417,6 +418,8 @@ export class LlmProbe {
     /** Speculative/MTP acceptance rate 0–1 (accepted/drafted). */
     this.mtpAcceptanceRate = null;
 
+    /** Finished requests/s and 24 h ok/failed counts (requestWindow.js); null when the engine has no request counter. */
+    this._requestWindow = createRequestWindow();
     // Raw cumulative counters; the history sampler differences them per bucket.
     this.prefillSecondsTotal = null;
     this.prefillCountTotal = null;
@@ -428,6 +431,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -717,6 +721,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -782,6 +787,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -5000,6 +5006,9 @@ export class LlmProbe {
     cumulative("tpotSecondsTotal", "request_time_per_output_token_seconds_sum");
     cumulative("tpotCountTotal", "request_time_per_output_token_seconds_count");
 
+    const requests = vllmRequestCounters(txt, this._getVllmMetric.bind(this), this._getVllmMetricLabeled.bind(this));
+    this.requestStats = this._requestWindow.record(requests?.ok, requests?.failed, Date.now());
+
     const mtpAccepted = this._getVllmMetric(txt, "spec_decode_num_accepted_tokens_total");
     const mtpDrafted = this._getVllmMetric(txt, "spec_decode_num_draft_tokens_total");
     this.mtpAcceptanceRate =
@@ -6009,6 +6018,10 @@ export class LlmProbe {
     return this._getPromMetric(body, `vllm:${name}`);
   }
 
+  _getVllmMetricLabeled(body, name, labelKey, labelValue) {
+    return this._getPromMetricLabeled(body, `vllm:${name}`, labelKey, labelValue);
+  }
+
   /**
    * Sum a numeric Prometheus label across every series of `name`.
    * vLLM publishes the KV pool on the info series `vllm:cache_config_info`
@@ -6350,6 +6363,9 @@ export class LlmProbe {
       ttftCountTotal: this.ttftCountTotal,
       latencySecondsTotal: this.latencySecondsTotal,
       latencyCountTotal: this.latencyCountTotal,
+      requestsPerSec: this.requestStats?.perSec ?? null,
+      requestsOk24h: this.requestStats?.ok24h ?? null,
+      requestsFailed24h: this.requestStats?.failed24h ?? null,
       tpotSecondsTotal: this.tpotSecondsTotal,
       tpotCountTotal: this.tpotCountTotal,
       decodeRoundsTotal: this.decodeRoundsTotal,
@@ -6434,6 +6450,9 @@ export class LlmProbe {
       ttftCountTotal: null,
       latencySecondsTotal: null,
       latencyCountTotal: null,
+      requestsPerSec: null,
+      requestsOk24h: null,
+      requestsFailed24h: null,
       tpotSecondsTotal: null,
       tpotCountTotal: null,
       decodeRoundsTotal: null,
