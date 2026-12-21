@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 import { getGpuHistory, type GpuHistoryResponse } from "../../api/client";
 import type { SparkSnapshot } from "../../api/types";
 import { seriesSegments, type Pt } from "../SparkPage/chartMath";
+import { computeFleetTotals } from "../OverviewPage/fleetStats";
 import {
   TEMPS_RANGES,
+  fleetAverageTemps,
   parseTempsRange,
   tempSeriesOf,
   tempsAxisLabels,
@@ -91,6 +93,11 @@ export function TempsPage({ sparks, onSelectSpark }: { sparks: SparkSnapshot[]; 
   };
 
   const withData = sparks.filter((s) => data[s.id]?.t.length);
+  const fleet = useMemo(() => {
+    const resps = sparks.map((s) => data[s.id]).filter((r) => r?.t.length);
+    return resps.length > 1 ? fleetAverageTemps(resps) : null;
+  }, [data, sparks]);
+  const fleetNow = computeFleetTotals(sparks).gpuTempC;
 
   return (
     <div className="tp">
@@ -128,6 +135,7 @@ export function TempsPage({ sparks, onSelectSpark }: { sparks: SparkSnapshot[]; 
         </section>
       ) : (
         <div className="tp-grid">
+          {fleet && <FleetTempCard series={fleet} nowC={fleetNow} rangeMs={rangeMs} />}
           {withData.map((s, i) => (
             <TempCard key={s.id} spark={s} resp={data[s.id]} rangeMs={rangeMs} color={FLEET_COLORS[i % FLEET_COLORS.length]} onSelectSpark={onSelectSpark} />
           ))}
@@ -200,6 +208,26 @@ function TempCard({
             </span>
           ))}
         </div>
+      )}
+    </section>
+  );
+}
+
+/** The fleet-average line, from every unit that had a reading (only drawn for two or more units). */
+function FleetTempCard({ series, nowC, rangeMs }: { series: { t: number[]; c: Array<number | null> }; nowC: number | null; rangeMs: number }) {
+  const { t } = useTranslation("statistics");
+  const endAt = series.t.length ? series.t[series.t.length - 1] : 0;
+  const segs = useMemo(() => seriesSegments(toPoints(series.t, series.c), rangeMs, endAt, MAX_POINTS), [series, rangeMs, endAt]);
+  return (
+    <section className="panel tp-card">
+      <div className="tp-card__head">
+        <span className="tp-card__name">{t("temps.fleetAverage")}</span>
+        <span className="tp-card__now">{nowC != null ? t("temps.now", { temperature: Math.round(nowC) }) : ""}</span>
+      </div>
+      {segs.some((seg) => seg.length > 1) ? (
+        <TempSvg lines={[{ label: t("temps.fleetAverage"), color: "var(--color-text)", segs }]} endAt={endAt} rangeMs={rangeMs} axis={tempsAxisLabels(rangeMs)} />
+      ) : (
+        <p className="tp-card__empty">{t("temps.noSamples")}</p>
       )}
     </section>
   );

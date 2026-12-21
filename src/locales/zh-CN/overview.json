@@ -291,6 +291,7 @@
     "fleetDecode": "集群解码",
     "fleetPower": "集群功耗",
     "memoryInUse": "已用内存",
+    "fleetTemp": "集群温度",
     "tokensLast24Hours": "过去 24 小时 Token",
     "generatedPrefill": "已生成 · {{prompt}} 预填充",
     "online": "在线",

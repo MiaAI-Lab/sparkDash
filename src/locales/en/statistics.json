@@ -175,6 +175,7 @@
     "offline": "offline",
     "noSamples": "No temperature samples in this range.",
     "chartAria": "GPU temperature history",
+    "fleetAverage": "Fleet average",
     "nowAxis": "now"
   },
   "kiosk": {

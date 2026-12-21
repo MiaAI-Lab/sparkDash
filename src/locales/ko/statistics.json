@@ -169,6 +169,7 @@
     "offline": "오프라인",
     "noSamples": "이 기간에 온도 샘플이 없습니다.",
     "chartAria": "GPU 온도 기록",
+    "fleetAverage": "전체 장비 평균",
     "nowAxis": "현재"
   },
   "kiosk": {

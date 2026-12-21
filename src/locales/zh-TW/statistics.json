@@ -169,6 +169,7 @@
     "offline": "離線",
     "noSamples": "此範圍內沒有溫度取樣。",
     "chartAria": "GPU 溫度歷史",
+    "fleetAverage": "機群平均",
     "nowAxis": "現在"
   },
   "kiosk": {

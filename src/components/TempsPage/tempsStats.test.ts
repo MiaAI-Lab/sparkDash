@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   TEMPS_RANGES,
+  fleetAverageTemps,
   parseTempsRange,
   tempSeriesOf,
   tempsAxisLabels,
@@ -50,6 +51,26 @@ describe("tempSeriesOf", () => {
   it("keeps the aggregate when gpus has a single card (it already is the aggregate)", () => {
     const resp = { t: [1], u: [2], c: [61], p: [null], gpus: [{ index: 0, name: "X", u: [2], c: [61], p: [null] }] };
     expect(tempSeriesOf(resp)).toEqual([{ key: "agg", label: "GPU temperature", c: [61] }]);
+  });
+});
+
+describe("fleetAverageTemps", () => {
+  const h = (t: number[], c: Array<number | null>) => ({ t, u: t.map(() => null), c, p: t.map(() => null) });
+
+  it("averages the units that have a reading in each minute, aligning their own clocks", () => {
+    const a = h([60_000, 120_000, 180_000], [60, 62, 64]);
+    const b = h([61_500, 121_500, 181_500], [40, null, 44]);
+    expect(fleetAverageTemps([a, b])).toEqual({ t: [60_000, 120_000, 180_000], c: [50, 62, 54] });
+  });
+
+  it("leaves out a unit that was offline (no samples) and keeps null when no unit had a reading", () => {
+    const a = h([60_000, 120_000], [null, 70]);
+    const offline = h([], []);
+    expect(fleetAverageTemps([a, offline])).toEqual({ t: [60_000, 120_000], c: [null, 70] });
+  });
+
+  it("returns empty series for no units", () => {
+    expect(fleetAverageTemps([])).toEqual({ t: [], c: [] });
   });
 });
 

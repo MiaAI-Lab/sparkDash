@@ -27,6 +27,18 @@ describe("fleetStats", () => {
     ).toBe(55);
   });
 
+  it("averages GPU temperature over online units that report one, null when none does", () => {
+    const t = computeFleetTotals([
+      spark({ metrics: { llm: [], gpu: { temperature: 60 } } }),
+      spark({ id: "b", metrics: { llm: [], gpu: { temperature: 50 } } }),
+      spark({ id: "c", metrics: { llm: [], gpu: { temperature: 0, metricAvailability: { temperature: false } } } }),
+      spark({ id: "d", online: false, metrics: { llm: [], gpu: { temperature: 90 } } }),
+      spark({ id: "e", metrics: { llm: [], gpu: { temperature: null } } }),
+    ]);
+    expect(t.gpuTempC).toBe(55);
+    expect(computeFleetTotals([spark({ metrics: { llm: [], gpu: null } })]).gpuTempC).toBeNull();
+  });
+
   it("leaves out an engine whose stats could not be read", () => {
     const t = computeFleetTotals([
       spark({ metrics: { llm: [{ available: true, generationTps: 40 }, { available: true, measurementValid: false, generationTps: 7 }] } }),

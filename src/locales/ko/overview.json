@@ -290,6 +290,7 @@
     "fleetDecode": "플릿 디코드",
     "fleetPower": "플릿 전력",
     "memoryInUse": "사용 중인 메모리",
+    "fleetTemp": "플릿 온도",
     "tokensLast24Hours": "최근 24시간 토큰",
     "generatedPrefill": "생성됨 · 프리필 {{prompt}}",
     "online": "온라인",
