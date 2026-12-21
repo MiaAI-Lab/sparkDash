@@ -385,6 +385,28 @@ describe("QualityBenchDialog", () => {
     await act(async () => second.root.unmount());
   });
 
+  it("zh-CN labels the tracked-people grade as 人物", async () => {
+    const job = run("b-zh-track", "track grade", [true, true, true, true, true], "t");
+    job.config.categories = ["track"];
+    job.results.categories.track = {
+      passed: 1, total: 1, scored: 1, pct: 100, errors: 0, meanCompletionTokens: 12, hitMaxTokens: 0,
+      gradeCorrect: 5, gradeTotal: 5, gradePct: 100,
+    };
+    vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: job, history: [job], defaults });
+    vi.mocked(getQualityBench).mockResolvedValue(job);
+    const { root } = render(
+      <QualityBenchDialog open sparkId="s1" llmPort={8888} modelId="test-model" contextLength={32768} onClose={() => {}} />
+    );
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("people 5/5 = 100.0%");
+    await act(() => setLocale("zh-CN"));
+    expect(dialog.textContent).toContain("人物 5/5 = 100.0%");
+    expect(dialog.textContent).not.toContain("人数");
+    await act(() => setLocale("en"));
+    await act(async () => root.unmount());
+  });
+
   it("shows the last run's score and compares with a previous run", async () => {
     const current = run("b2", "fp4 KV", [true, true, true, false], "a");
     const previous = run("b1", "bf16 KV", [true, false, true, true], "b");

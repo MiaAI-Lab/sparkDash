@@ -106,7 +106,7 @@
       "keys": "线索 {{found}}/{{total}}",
       "stale": "{{value}} 个旧值",
       "steps": "步骤",
-      "people": "人数",
+      "people": "人物",
       "graded": "评分项",
       "coverage": "覆盖率 {{value}}%",
       "budgeted": "按预算计 {{value}}%",
