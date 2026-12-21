@@ -30,11 +30,12 @@ const DEFAULTS = Object.freeze({
   showOverviewSearch: false,
   /** Overview LLM token totals card (cumulative tokens per model). On by default. */
   showLlmTokenTotals: true,
-  /** Overview KPI tiles (Fleet decode, Fleet power, Memory in use, Tokens in last 24 hours) and the Recent activity card. On by default. */
+  /** Overview KPI tiles (Fleet decode, Fleet power, Memory in use, Fleet temp, Tokens in last 24 hours) and the Recent activity card. On by default. */
   showKpiDecode: true,
   showKpiPower: true,
   showKpiMemory: true,
   showKpiTokens: true,
+  showKpiTemp: true,
   showActivityFeed: true,
   /**
    * Benchmark dialogs offer the share-card format. On by default: the extra
@@ -318,6 +319,7 @@ function _clampSettings(settings) {
   s.showKpiPower = Boolean(s.showKpiPower);
   s.showKpiMemory = Boolean(s.showKpiMemory);
   s.showKpiTokens = Boolean(s.showKpiTokens);
+  s.showKpiTemp = Boolean(s.showKpiTemp);
   s.showActivityFeed = Boolean(s.showActivityFeed);
   // Electricity price: a non-negative finite number, otherwise "not set".
   s.energyPricePerKwh = energyPriceValue(s.energyPricePerKwh);

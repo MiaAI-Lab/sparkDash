@@ -726,6 +726,7 @@ function DashboardApp() {
                     power: settings?.showKpiPower ?? true,
                     memory: settings?.showKpiMemory ?? true,
                     tokens: settings?.showKpiTokens ?? true,
+                    temp: settings?.showKpiTemp ?? true,
                   }}
                   showVramBreakdown={settings?.showVramBreakdown ?? true}
                   temperatureUnit={settings?.temperatureUnit ?? "celsius"}

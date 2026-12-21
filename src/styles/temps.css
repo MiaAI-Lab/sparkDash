@@ -58,7 +58,7 @@
   color: var(--color-text-strong);
   cursor: pointer;
 }
-.tp .tp-card__name:hover {
+.tp button.tp-card__name:hover {
   color: var(--color-accent);
   text-decoration: underline;
 }
