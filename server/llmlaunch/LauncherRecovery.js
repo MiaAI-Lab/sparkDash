@@ -251,17 +251,15 @@ export class LauncherRecovery {
       return;
     }
     const signal = this.abort.signal;
-    if (this.blockedElsewhere(target)) {
+    if (!target.witness) {
+      // Arming is read-only; concurrent inference only blocks an automatic restart.
+      if (await health(deployment, signal) === "ready") target.witness = await this.readyWitness(target, deployment);
+      return;
+    }
+    if (this.blockedElsewhere(target) || await health(deployment, signal) !== "down") {
       target.downSince = undefined;
       return;
     }
-    const status = await health(deployment, signal);
-    if (status !== "down") {
-      target.downSince = undefined;
-      if (!target.witness && status === "ready") target.witness = await this.readyWitness(target, deployment);
-      return;
-    }
-    if (!target.witness) return;
     if (target.lastDown === undefined || at - target.lastDown > 2 * POLL_MS) target.downSince = at;
     target.lastDown = at;
     target.downSince ??= at;

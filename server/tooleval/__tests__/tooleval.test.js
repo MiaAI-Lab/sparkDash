@@ -256,6 +256,24 @@ test("pipeline: closing the watcher leaves the run going; refresh then settles i
   assert.notEqual(store.get(id).status, "running");
 });
 
+test("Stop releases a detached run reservation after reading its remote exit result", async () => {
+  const home = tmp("te-stop-reservation-");
+  try {
+    const { mgr, store } = realManager(home);
+    const id = "te-20261007-100000-ffff";
+    store.add({ id, sparkId: spark.id, type: "tool-eval", status: "running" });
+    const runDir = path.join(home, ".cache/sparkdash/tooleval", id);
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, "exit"), "-1\n");
+    const stopped = await mgr.stopRun(spark, id);
+    assert.equal(stopped.ok, true, stopped.output);
+    assert.equal(store.get(id).status, "stopped");
+    assert.equal(store.hasRunningRun(), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("pipeline: a second run is refused while one is running; status, probe and dry-run work", async () => {
   const home = tmp("te-home-");
   installFakeTool(home);

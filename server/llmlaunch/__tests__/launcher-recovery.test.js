@@ -26,6 +26,7 @@ for (const stream of ["truncated", "unterminated done", "reasoning only", "wrong
     let streams = 0;
     let down = false;
     let clock = 0;
+    let benchActive = true;
     const server = createServer((req, res) => {
       if (req.url === "/health") return res.writeHead(down ? 503 : 200).end();
       if (req.url === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "model", owned_by: "vllm" }] }));
@@ -61,7 +62,7 @@ for (const stream of ["truncated", "unterminated done", "reasoning only", "wrong
           return { ok: true, job };
         },
       },
-      getUnit: () => unit, apiKey: () => null, blocked: () => false, record: (event) => events.push(event),
+      getUnit: () => unit, apiKey: () => null, blocked: () => benchActive, record: (event) => events.push(event),
       now: () => clock,
     });
     t.after(() => recovery.stop());
@@ -69,7 +70,11 @@ for (const stream of ["truncated", "unterminated done", "reasoning only", "wrong
       ? [{ state: "crashed", identity: run }] : [{ state: "healthy", identity: run }];
     recovery.onAction(unit, launcher, "start");
     await recovery.tick();
+    clock += 21 * 60_000;
     down = true;
+    for (let i = 0; i < 5; i++) { clock += 15_000; await recovery.tick(); }
+    assert.deepEqual(actions, [], "a bench blocks restart but not read-only arming");
+    benchActive = false;
     for (let i = 0; i < 5; i++) { clock += 15_000; await recovery.tick(); }
     if (stream !== "valid reply") {
       down = true;

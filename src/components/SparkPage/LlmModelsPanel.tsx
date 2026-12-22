@@ -187,7 +187,11 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
   const [queuedStart, setQueuedStart] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { job, lines, partial, truncated, error: jobError, follow, cancel } = useLauncherJob(sparkId);
-  const adoptedRef = useRef(false);
+  const followedJob = useRef<LauncherJob | null>(null);
+  const followJob = useCallback((next: LauncherJob) => {
+    followedJob.current = next;
+    follow(next);
+  }, [follow]);
   // Saves of a new order still in flight: a refresh that lands meanwhile must not put the old order back.
   const savingOrderRef = useRef(0);
   const sensors = useSensors(
@@ -200,7 +204,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
   const online = spark.online;
 
   const refresh = useCallback(
-    async (force = false) => {
+    async (force = false, initial = false) => {
       try {
         // Shared with the Overview cards: at most one SSH-backed request per Spark per few seconds.
         const res = await fetchLaunchersCached(sparkId, { force });
@@ -208,6 +212,13 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
         if (res.statuses) setStatuses(res.statuses);
         setLoadError(null);
         setLoaded(true);
+        const next = res.job;
+        const previous = followedJob.current;
+        if (next && (initial || next.automatic) && next.id !== previous?.id &&
+            (!previous || next.startedAt > previous.startedAt)) {
+          followJob(next);
+          if (initial && next.status === "running") setTermOpen(true);
+        }
         return res;
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -215,20 +226,13 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
         return null;
       }
     },
-    [sparkId]
+    [sparkId, followJob]
   );
 
-  // First load: also adopt a job the server is still running (e.g. after a page reload).
+  // First load also adopts manual jobs; later refreshes only adopt new automatic stops.
   useEffect(() => {
-    adoptedRef.current = false;
-    void refresh(true).then((res) => {
-      if (res?.job && !adoptedRef.current) {
-        adoptedRef.current = true;
-        follow(res.job);
-        if (res.job.status === "running") setTermOpen(true);
-      }
-    });
-  }, [sparkId, refresh, follow]);
+    void refresh(true, true);
+  }, [refresh]);
 
   // Keep running/stopped fresh while the page is open.
   useEffect(() => {
@@ -262,7 +266,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
     setConfirm(null);
     try {
       const res = await runLauncher(sparkId, launcherId, action);
-      follow(res.job);
+      followJob(res.job);
       if (action === "start" || action === "attach") {
         patchCachedStatus(sparkId, launcherId, "running");
         setStatuses((s) => ({ ...s, [launcherId]: "running" }));
