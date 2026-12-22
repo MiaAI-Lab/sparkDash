@@ -1,0 +1,335 @@
+@@PLATFORM
+hw_version=""
+qnap_model="TS-832PX"
+os_NAME="QTS"
+os_VERSION="5.2.11 (20261114)"
+os_ID=qts
+os_PRETTY_NAME="QTS 5.2.11 (20261114)"
+os_VERSION_ID="5.2.11"
+@@MDSTAT
+Personalities : [linear] [raid0] [raid1] [raid10] [raid6] [raid5] [raid4] [multipath] 
+md1 : active raid6 sda3[4] sdc3[3] sdd3[2] sde3[1] sdf3[0]
+      58565598720 blocks super 1.0 level 6, 512k chunk, algorithm 2 [5/5] [UUUUU]
+      [=============>.......]  resync = 65.7% (12834382848/19521866240) finish=592.5min speed=188112K/sec
+      bitmap: 8/10 pages [512KB], 65536KB chunk
+
+md322 : active raid1 sda5[4](S) sdc5[3](S) sdd5[2](S) sde5[1] sdf5[0]
+      6702656 blocks super 1.0 [2/2] [UU]
+      bitmap: 0/1 pages [0KB], 65536KB chunk
+
+md256 : active raid1 sda2[4](S) sdc2[3](S) sdd2[2](S) sde2[1] sdf2[0]
+      530112 blocks super 1.0 [2/2] [UU]
+      bitmap: 0/1 pages [0KB], 65536KB chunk
+
+md13 : active raid1 sdf4[0] sda4[5] sdc4[3] sdd4[2] sde4[1]
+      458880 blocks super 1.0 [128/5] [UUUU_U__________________________________________________________________________________________________________________________]
+      bitmap: 1/1 pages [64KB], 65536KB chunk
+
+md9 : active raid1 sdf1[0] sda1[5] sdc1[3] sdd1[2] sde1[1]
+      530048 blocks super 1.0 [128/5] [UUUU_U__________________________________________________________________________________________________________________________]
+      bitmap: 1/1 pages [64KB], 65536KB chunk
+
+unused devices: <none>
+@@MDSYS
+md1|resync|active|vg1-tp1_tmeta,vg1-tp1_tierdata_2_fcorig
+md13|idle|clean|
+md256|idle|clean|
+md322|idle|clean|
+md9|idle|clean|
+@@VOLUMES
+@@DMMAP
+dm-0	vg1-tp1_tmeta	md1 
+dm-1	vg1-tp1_tierdata_0	
+dm-2	vg1-tp1_tierdata_1	
+dm-3	vg1-tp1_tierdata_2	dm-6 
+dm-4	vg1-tp1-tpool	dm-0 dm-1 dm-2 dm-3 
+dm-5	vg1-tp1	dm-4 
+dm-6	vg1-tp1_tierdata_2_fcorig	md1 
+dm-7	vg1-lv1	dm-4 
+dm-8	cachedev1	dm-7 
+@@SYNODISKS
+@@QNAPDISKS
+[Index]
+pd_bitmap = 0x178
+pd_sysid_sg5 = 3
+pd_sysid_sdf = 3
+pd_sysid_sg4 = 4
+pd_sysid_sde = 4
+pd_sysid_sg3 = 5
+pd_sysid_sdd = 5
+pd_sysid_sg2 = 6
+pd_sysid_sdc = 6
+pd_sysid_sg0 = 8
+pd_sysid_sda = 8
+
+[PhysicalDisk_3]
+port_id = 3
+att_phy_id = -1
+pd_sys_id = sg5
+enc_sys_id = root
+pd_sys_name = /dev/sdf
+pd_ctrl_name = /dev/sg5
+pd_bus_name = 5:0:0:0
+pd_driver_name = ahci
+bsg_name = 
+wwn = 5000000000000003
+real_wwn = 5000000000000003
+type = 0
+form = 2
+vendor = WDC
+model = WD202KFGX-68CKWN0
+serial_no = QTSSERIAL03
+status = 0
+capabilities = 67316055
+ext_capabilities = 0
+tcg_type = 0
+tcg_initialized = 0
+tcg_locked = 0
+tcg_align = 0
+tcg_granularity = 0
+tcg_logical_block_size = 0
+tcg_lowest_aligned_LBA = 0
+tcg_range_crossing = 0
+tcg_MBRAbsent = 0
+sector_size = 512
+capacity = 39063650304
+revision = 83.00A83
+protocol_ver = 721052
+link_speed = 9
+max_link_speed = 9
+pd_max_link_speed = 0
+read_speed = 260.27 MB/sec
+read_iops = none
+write_speed = none
+write_iops = none
+rotation_speed = 7200
+
+[PhysicalDisk_4]
+port_id = 4
+att_phy_id = -1
+pd_sys_id = sg4
+enc_sys_id = root
+pd_sys_name = /dev/sde
+pd_ctrl_name = /dev/sg4
+pd_bus_name = 4:0:0:0
+pd_driver_name = ahci
+bsg_name = 
+wwn = 5000000000000004
+real_wwn = 5000000000000004
+type = 0
+form = 2
+vendor = WDC
+model = WD202KFGX-68CKWN0
+serial_no = QTSSERIAL04
+status = 0
+capabilities = 67316055
+ext_capabilities = 0
+tcg_type = 0
+tcg_initialized = 0
+tcg_locked = 0
+tcg_align = 0
+tcg_granularity = 0
+tcg_logical_block_size = 0
+tcg_lowest_aligned_LBA = 0
+tcg_range_crossing = 0
+tcg_MBRAbsent = 0
+sector_size = 512
+capacity = 39063650304
+revision = 83.00A83
+protocol_ver = 721052
+link_speed = 9
+max_link_speed = 9
+pd_max_link_speed = 0
+read_speed = 255.72 MB/sec
+read_iops = none
+write_speed = none
+write_iops = none
+rotation_speed = 7200
+
+[PhysicalDisk_5]
+port_id = 5
+att_phy_id = -1
+pd_sys_id = sg3
+enc_sys_id = root
+pd_sys_name = /dev/sdd
+pd_ctrl_name = /dev/sg3
+pd_bus_name = 3:0:0:0
+pd_driver_name = ahci
+bsg_name = 
+wwn = 5000000000000005
+real_wwn = 5000000000000005
+type = 0
+form = 2
+vendor = WDC
+model = WD202KFGX-68CKWN0
+serial_no = QTSSERIAL05
+status = 0
+capabilities = 67316055
+ext_capabilities = 0
+tcg_type = 0
+tcg_initialized = 0
+tcg_locked = 0
+tcg_align = 0
+tcg_granularity = 0
+tcg_logical_block_size = 0
+tcg_lowest_aligned_LBA = 0
+tcg_range_crossing = 0
+tcg_MBRAbsent = 0
+sector_size = 512
+capacity = 39063650304
+revision = 83.00A83
+protocol_ver = 721052
+link_speed = 9
+max_link_speed = 9
+pd_max_link_speed = 0
+read_speed = 257.20 MB/sec
+read_iops = none
+write_speed = none
+write_iops = none
+rotation_speed = 7200
+
+[PhysicalDisk_6]
+port_id = 6
+att_phy_id = -1
+pd_sys_id = sg2
+enc_sys_id = root
+pd_sys_name = /dev/sdc
+pd_ctrl_name = /dev/sg2
+pd_bus_name = 2:0:0:0
+pd_driver_name = ahci
+bsg_name = 
+wwn = 5000000000000006
+real_wwn = 5000000000000006
+type = 0
+form = 2
+vendor = WDC
+model = WD202KFGX-68CKWN0
+serial_no = QTSSERIAL06
+status = 0
+capabilities = 67316055
+ext_capabilities = 0
+tcg_type = 0
+tcg_initialized = 0
+tcg_locked = 0
+tcg_align = 0
+tcg_granularity = 0
+tcg_logical_block_size = 0
+tcg_lowest_aligned_LBA = 0
+tcg_range_crossing = 0
+tcg_MBRAbsent = 0
+sector_size = 512
+capacity = 39063650304
+revision = 83.00A83
+protocol_ver = 721052
+link_speed = 9
+max_link_speed = 9
+pd_max_link_speed = 0
+read_speed = 261.34 MB/sec
+read_iops = none
+write_speed = none
+write_iops = none
+rotation_speed = 7200
+
+[PhysicalDisk_8]
+port_id = 8
+att_phy_id = -1
+pd_sys_id = sg0
+enc_sys_id = root
+pd_sys_name = /dev/sda
+pd_ctrl_name = /dev/sg0
+pd_bus_name = 0:0:0:0
+pd_driver_name = ahci
+bsg_name = 
+wwn = 5000000000000008
+real_wwn = 5000000000000008
+type = 0
+form = 2
+vendor = WDC
+model = WD202KFGX-68CKWN0
+serial_no = QTSSERIAL08
+status = 0
+capabilities = 67316055
+ext_capabilities = 0
+tcg_type = 0
+tcg_initialized = 0
+tcg_locked = 0
+tcg_align = 0
+tcg_granularity = 0
+tcg_logical_block_size = 0
+tcg_lowest_aligned_LBA = 0
+tcg_range_crossing = 0
+tcg_MBRAbsent = 0
+sector_size = 512
+capacity = 39063650304
+revision = 83.00A83
+protocol_ver = 721052
+link_speed = 9
+max_link_speed = 9
+pd_max_link_speed = 0
+read_speed = 257.05 MB/sec
+read_iops = none
+write_speed = none
+write_iops = none
+rotation_speed = 7200
+
+@@QNAPVOLUMES
+[Global]
+volBitmap = 0x02
+pd_00000003_3_Vol_Bitmap = 0x2
+pd_00000004_3_Vol_Bitmap = 0x2
+pd_00000005_3_Vol_Bitmap = 0x2
+pd_00000006_3_Vol_Bitmap = 0x2
+pd_00000008_3_Vol_Bitmap = 0x2
+
+[Default_Share]
+
+[VOL_1]
+volId = 1
+volName = DataVol1
+raidId = 1
+raidName = /dev/md1
+encryption = no
+ssdCache = no
+unclean = no
+need_rehash = no
+creating = no
+mappingName = /dev/mapper/cachedev1
+qnapResize = no
+delayAlloc = yes
+privilege = no
+readOnly = no
+securityReadOnly = no
+writeCache = yes
+invisible = no
+raidLevel = 6
+partNo = 3
+status = 0
+filesystem = 9
+internal = 1
+inodeRatio = 65536
+fsFeature = 0x3
+time = Thu Jan  1 00:00:00 1970
+volType = 1
+baseId = 1
+baseName = /dev/mapper/cachedev1
+inodeCount = 728465408
+uuid = 00000000-0000-0000-0000-000000000001
+
+@@QNAPMOUNTS
+/dev/loop0 /usr
+/dev/md9 /mnt/HDA_ROOT
+/dev/loop1 /home
+/dev/md13 /mnt/ext
+/dev/mapper/cachedev1 /share/CACHEDEV1_DATA
+/dev/loop2 /mnt/ext/opt/FileStation5
+@@BLOCK
+sda	39063650304	1	WD202KFGX-68CKWN 		83.0
+sdc	39063650304	1	WD202KFGX-68CKWN 		83.0
+sdd	39063650304	1	WD202KFGX-68CKWN 		83.0
+sde	39063650304	1	WD202KFGX-68CKWN 		83.0
+sdf	39063650304	1	WD202KFGX-68CKWN 		83.0
+@@HWMON
+@@SMARTCTL
+no
+@@UPS
+@@END

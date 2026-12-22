@@ -17,7 +17,7 @@ export interface SparkConfig {
    *   Real hardware is auto-detected once online.
    * - mac: an Apple Silicon Mac monitored over SSH with macOS tools
    *   (sysctl, vm_stat, powermetrics) and the optional Mac node agent. Always remote.
-   * - nas: a GPU-less Linux NAS (Synology DSM, UGOS Pro, generic) monitored
+   * - nas: a GPU-less Linux NAS (Synology DSM, QNAP QTS, UGOS Pro, generic) monitored
    *   read-only over SSH; the GPU domain is skipped entirely.
    */
   kind?: "spark" | "host" | "mac" | "nas";
@@ -1138,7 +1138,7 @@ export interface AtticMetrics {
 export interface NasDrive {
   /** Kernel block device (sata1, sda, nvme0n1). */
   device: string;
-  /** The platform's own bay label ("Drive 3", "M.2 Drive 1"); null on generic Linux. */
+  /** The bay label: DSM's own ("Drive 3", "M.2 Drive 1"), or on QTS the SATA port number as "Disk 3"; null when unknown. */
   slot: string | null;
   kind: "hdd" | "ssd" | "nvme" | null;
   model: string | null;
@@ -1193,11 +1193,12 @@ export interface NasArray {
   name: string;
   /** raid0 / raid1 / raid5 / raid6 / raid10 / raidf1 / linear… */
   level: string | null;
-  /** data: holds a volume; cache: SSD cache; system/swap: Synology's own OS arrays. */
+  /** data: holds a volume; cache: SSD cache; system/swap: the platform's own OS arrays (DSM, QTS). */
   role: "data" | "cache" | "system" | "swap";
   /** md array_state (clean, active, degraded, broken, inactive…) or the mdstat state. */
   state: string | null;
   sizeBytes: number | null;
+  /** Raid slots; null, like the slot map, where the slots are not bays (QTS system arrays). */
   slotsTotal: number | null;
   slotsUp: number | null;
   /** mdstat slot map, e.g. "UU_" (U = up, _ = missing). */
@@ -1215,11 +1216,11 @@ export interface NasArray {
   } | null;
 }
 
-/** A platform volume (Synology volumetab). */
+/** A platform volume (Synology volumetab; QTS volume.conf and its mount point). */
 export interface NasVolume {
   device: string;
   path: string;
-  /** Platform status (normal, degraded, crashed…). */
+  /** Platform status (normal, degraded, crashed…); empty when unknown. On QTS only normal (mounted, healthy status, no degraded array beneath) or empty. */
   status: string;
   building: boolean | null;
   /** The volume is served through an SSD cache device; null when unknown. */
@@ -1252,7 +1253,7 @@ export interface NasUps {
 
 /** NAS-specific readings (kind "nas" only), refreshed on the slow NAS poll. */
 export interface NasMetrics {
-  platform: { vendor: "synology" | "ugreen" | "generic"; model: string | null; os: string | null };
+  platform: { vendor: "synology" | "qnap" | "ugreen" | "generic"; model: string | null; os: string | null };
   drives: NasDrive[];
   arrays: NasArray[];
   volumes: NasVolume[];

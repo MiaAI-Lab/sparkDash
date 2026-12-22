@@ -9,6 +9,13 @@
  * - Synology DSM keeps its own per-disk verdicts in /run/synostorage/disks
  *   (model, serial, firmware, temperature, SMART status, SSD life and the
  *   cached SMART attribute table), world-readable on DSM 7.
+ * - QNAP QTS records every populated bay of the NAS in /etc/enclosure_0.conf
+ *   (port, kernel name, vendor, model, serial, firmware) and every volume in
+ *   /etc/volume.conf. On the tested unit (QTS 5.2.11) both are world-readable
+ *   and sit on the RAM root filesystem; drive standby was not tested there.
+ *   That unit gives a non-root user no drive temperature or SMART health
+ *   (`getsysinfo hdtmp` answers 0 C, the disk devices are admin-only, and it
+ *   has no smartctl and no drivetemp), so those stay unknown.
  * - /proc/mdstat (+ holders in sysfs) describes every md RAID array, its
  *   members, missing slots and any resync/rebuild/scrub in progress.
  * - hwmon `drivetemp` gives passive SATA temperatures on generic kernels.
@@ -25,6 +32,7 @@ import { NAS_DEFAULTS, NAS_UPS_NAME_RE } from "../validate.js";
 const PROBE_TIMEOUT_MS = 10000;
 const MAX_DRIVES = 32;
 const MAX_ARRAYS = 32;
+const MAX_VOLUMES = 32;
 const MAX_ATTRS = 64;
 const DEVICE_RE = /^[a-z0-9]+$/i;
 /** 64 MiB in 512-byte sectors: anything smaller is not a data drive. */
@@ -79,6 +87,8 @@ export function buildSurveyCommand({ upsMonitoring = true, upsName = null } = {}
     "echo '@@PLATFORM'",
     "cat /etc.defaults/VERSION 2>/dev/null",
     "printf 'hw_version=\"%s\"\\n' \"$(cat /proc/sys/kernel/syno_hw_version 2>/dev/null)\"",
+    // QTS's own tool names the model (TS-832PX); the tested unit keeps it on its RAM root filesystem.
+    "command -v getsysinfo >/dev/null 2>&1 && printf 'qnap_model=\"%s\"\\n' \"$(getsysinfo model 2>/dev/null | head -n1)\"",
     "[ -r /etc/os-release ] && sed 's/^/os_/' /etc/os-release",
     "echo '@@MDSTAT'",
     "cat /proc/mdstat 2>/dev/null",
@@ -94,10 +104,20 @@ export function buildSurveyCommand({ upsMonitoring = true, upsName = null } = {}
     "if [ -d /run/synostorage/disks ]; then for d in /run/synostorage/disks/*; do n=${d##*/};" +
       ` for k in ${SYNO_DISK_KEYS.join(" ")}; do [ -r \"$d/$k\" ] && printf '%s\\t%s\\t%s\\n' \"$n\" \"$k\" \"$(head -c 256 \"$d/$k\" 2>/dev/null | tr '\\n\\t' '  ')\"; done;` +
       " [ -r \"$d/smart_info_list.cache\" ] && printf '%s\\tsmart_attrs\\t%s\\n' \"$n\" \"$(head -c 12288 \"$d/smart_info_list.cache\" 2>/dev/null | tr '\\n\\t' '  ')\"; done; fi",
+    "echo '@@QNAPDISKS'",
+    // Bounded by lines, so no value is cut in half; the trailing echo keeps the next header on
+    // its own line when a file has no final newline.
+    "head -n 4000 /etc/enclosure_0.conf 2>/dev/null; echo",
+    "echo '@@QNAPVOLUMES'",
+    "head -n 4000 /etc/volume.conf 2>/dev/null; echo",
+    "echo '@@QNAPMOUNTS'",
+    // device and mount point: where each QTS volume's mapper device is mounted.
+    "[ -r /etc/volume.conf ] && grep '^/dev/' /proc/mounts 2>/dev/null | cut -d' ' -f1,2 | head -n 256",
     "echo '@@BLOCK'",
     // name, size (512-byte sectors), rotational, model, serial, firmware. SATA disks have no sysfs
     // serial: udev's world-readable record (ID_SERIAL_SHORT) has it, as on UGOS Pro or Debian.
-    "for d in /sys/block/*; do b=${d##*/}; case $b in loop*|ram*|zram*|nbd*|sr*|fd*|dm-*|md*|synoboot*|mmcblk*|pktcdvd*|rom*) continue;; esac;" +
+    // mtdblock is boot flash, on any NAS; fbdisk and fbsnap are QTS virtual devices (empty on the tested unit).
+    "for d in /sys/block/*; do b=${d##*/}; case $b in loop*|ram*|zram*|nbd*|sr*|fd*|dm-*|md*|synoboot*|mmcblk*|mtdblock*|fbdisk*|fbsnap*|pktcdvd*|rom*) continue;; esac;" +
       " s=$(cat \"$d/device/serial\" 2>/dev/null | tr -d ' \\t\\n'); [ -n \"$s\" ] || s=$(sed -n 's/^E:ID_SERIAL_SHORT=//p' \"/run/udev/data/b$(cat \"$d/dev\" 2>/dev/null)\" 2>/dev/null | head -n1);" +
       " f=$(cat \"$d/device/firmware_rev\" \"$d/device/rev\" 2>/dev/null | head -n1 | tr -d ' \\t');" +
       " printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$b\" \"$(cat \"$d/size\" 2>/dev/null)\" \"$(cat \"$d/queue/rotational\" 2>/dev/null)\"" +
@@ -122,7 +142,22 @@ export function buildSurveyCommand({ upsMonitoring = true, upsName = null } = {}
 }
 
 /** Sections every complete survey contains, in order. */
-const SURVEY_SECTIONS = ["PLATFORM", "MDSTAT", "MDSYS", "VOLUMES", "DMMAP", "SYNODISKS", "BLOCK", "HWMON", "SMARTCTL", "UPS", "END"];
+const SURVEY_SECTIONS = [
+  "PLATFORM",
+  "MDSTAT",
+  "MDSYS",
+  "VOLUMES",
+  "DMMAP",
+  "SYNODISKS",
+  "QNAPDISKS",
+  "QNAPVOLUMES",
+  "QNAPMOUNTS",
+  "BLOCK",
+  "HWMON",
+  "SMARTCTL",
+  "UPS",
+  "END",
+];
 /** Per-drive bound on one smartctl read, so a slow drive cannot sink the whole round. */
 const SMARTCTL_PER_DRIVE_S = 6;
 
@@ -183,9 +218,9 @@ function parseKeyValues(text) {
 }
 
 /**
- * Platform identity from DSM's VERSION file, the Synology hardware model and
- * /etc/os-release (UGOS Pro and generic Linux).
- * @returns {{ vendor: "synology"|"ugreen"|"generic", model: string|null, os: string|null }}
+ * Platform identity from DSM's VERSION file, the Synology hardware model,
+ * QTS's `getsysinfo model` and /etc/os-release (QTS, UGOS Pro and generic Linux).
+ * @returns {{ vendor: "synology"|"qnap"|"ugreen"|"generic", model: string|null, os: string|null }}
  */
 export function parsePlatform(text) {
   const kv = parseKeyValues(text);
@@ -198,6 +233,9 @@ export function parsePlatform(text) {
     return { vendor: "synology", model: cleanText(kv.hw_version, 32), os };
   }
   const pretty = cleanText(kv.os_PRETTY_NAME || kv.os_NAME, 64);
+  if (kv.qnap_model || /\bqts\b/i.test(`${kv.os_NAME ?? ""} ${kv.os_ID ?? ""}`)) {
+    return { vendor: "qnap", model: cleanText(kv.qnap_model, 32), os: pretty };
+  }
   const ugreen = /ugos|ugreen/i.test(`${kv.os_NAME ?? ""} ${kv.os_PRETTY_NAME ?? ""} ${kv.os_ID ?? ""}`);
   return { vendor: ugreen ? "ugreen" : "generic", model: null, os: pretty };
 }
@@ -430,6 +468,79 @@ export function parseSynoDisks(text) {
   return disks;
 }
 
+/** QTS configuration text (`[Section]` headers, `key = value` lines) → Map(section → {key: value}). */
+function parseQnapConf(text) {
+  const sections = new Map();
+  let current = null;
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trim();
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) {
+      current = {};
+      sections.set(head[1], current);
+      continue;
+    }
+    const m = /^([A-Za-z0-9_]+)\s*=(.*)$/.exec(line);
+    if (m && current) current[m[1]] = m[2].trim();
+  }
+  return sections;
+}
+
+/**
+ * QTS /etc/enclosure_0.conf: one `[PhysicalDisk_<port>]` section per populated
+ * bay of the NAS itself → Map(device → { port, vendor, model, serial, firmware }).
+ */
+export function parseQnapDisks(text) {
+  const disks = new Map();
+  for (const [section, kv] of parseQnapConf(text)) {
+    const head = /^PhysicalDisk_(\d{1,3})$/.exec(section);
+    if (!head) continue;
+    const device = String(kv.pd_sys_name ?? "").replace(/^\/dev\//, "");
+    if (!DEVICE_RE.test(device)) continue;
+    disks.set(device, {
+      port: Number(head[1]),
+      vendor: cleanText(kv.vendor, 32),
+      model: cleanText(kv.model),
+      serial: cleanText(kv.serial_no, 40),
+      firmware: cleanText(kv.revision, 24),
+    });
+  }
+  return disks;
+}
+
+/**
+ * QTS /etc/volume.conf (`[VOL_<id>]` sections) with the mount point of each
+ * volume's mapper device from /proc/mounts. QTS stores the status as a number:
+ * 0 is what the one healthy mounted volume seen so far holds (`getsysinfo
+ * vol_status` calls it Ready). A volume reads normal only with that value and
+ * a mount point; anything else stays unknown rather than guessed. `raidName`
+ * is the array volume.conf names for the volume, for the caller to check.
+ */
+export function parseQnapVolumes(text, mountsText) {
+  const mounts = new Map();
+  for (const line of String(mountsText || "").split("\n")) {
+    const [device, mount] = line.trim().split(/\s+/);
+    if (device && mount && mount.length <= 256 && !mounts.has(device)) mounts.set(device, mount);
+  }
+  const yesNo = (v) => (v === "yes" ? true : v === "no" ? false : null);
+  const volumes = new Map();
+  for (const [section, kv] of parseQnapConf(text)) {
+    if (!/^VOL_\d+$/.test(section)) continue;
+    const device = cleanText(kv.mappingName, 128) ?? "";
+    if (!device.startsWith("/dev/") || volumes.has(device)) continue;
+    volumes.set(device, {
+      device,
+      path: mounts.get(device) ?? device,
+      status: kv.status === "0" && mounts.has(device) ? "normal" : "",
+      building: yesNo(kv.creating),
+      ssdCache: yesNo(kv.ssdCache),
+      raidName: cleanText(kv.raidName, 64),
+    });
+    if (volumes.size >= MAX_VOLUMES) break;
+  }
+  return [...volumes.values()];
+}
+
 /** `/sys/block` rows: name, 512-byte sectors, rotational, model, serial. */
 export function parseBlock(text) {
   const out = new Map();
@@ -651,12 +762,26 @@ function baseDrive(device) {
   };
 }
 
-/** Synology system (md0) and swap (md1) arrays span every bay with intentionally empty slots. */
+/**
+ * QTS's own arrays: md9 and md13 hold the system (/mnt/HDA_ROOT, /mnt/ext), md256 and md322
+ * are swap. md321 is not on the tested unit: a TS-451+ on QTS 5.2.9, reported in a QNAP forum
+ * thread, has it on the partition and at the size of md322 here, and it is taken for swap.
+ */
+const QNAP_ARRAY_ROLES = { md9: "system", md13: "system", md256: "swap", md321: "swap", md322: "swap" };
+
+/**
+ * Synology's system (md0) and swap (md1) arrays span every bay, and QTS's system
+ * arrays every installed drive, with slots left empty on purpose.
+ */
 function arrayRole(array, sys, vendor) {
   const holders = sys?.holders ?? [];
-  if (holders.some((h) => /cache/i.test(h))) return "cache";
+  // QTS names every volume's top device cachedevN, SSD cache or not (cachedev1 with `ssdCache = no`
+  // on the tested unit), so a holder name proves nothing there. A real QTS SSD-cache array, never
+  // captured, therefore reads as data.
+  if (vendor !== "qnap" && holders.some((h) => /cache/i.test(h))) return "cache";
   if (vendor === "synology" && array.name === "md0") return "system";
   if (vendor === "synology" && array.name === "md1") return "swap";
+  if (vendor === "qnap" && QNAP_ARRAY_ROLES[array.name]) return QNAP_ARRAY_ROLES[array.name];
   return "data";
 }
 
@@ -675,6 +800,7 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
   };
   const platform = safe(() => parsePlatform(sections.PLATFORM), { vendor: "generic", model: null, os: null });
   const syno = safe(() => parseSynoDisks(sections.SYNODISKS), new Map());
+  const qnap = safe(() => parseQnapDisks(sections.QNAPDISKS), new Map());
   const block = safe(() => parseBlock(sections.BLOCK), new Map());
   const hwmon = safe(() => parseHwmonDrivetemp(sections.HWMON), new Map());
   const mdsys = safe(() => parseMdSys(sections.MDSYS), new Map());
@@ -687,6 +813,7 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
   };
   for (const device of block.keys()) driveFor(device);
   for (const device of syno.keys()) driveFor(device);
+  for (const device of qnap.keys()) driveFor(device);
 
   for (const [device, d] of drives) {
     const b = block.get(device);
@@ -729,6 +856,16 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
         }
       }
     }
+    const q = qnap.get(device);
+    if (q) {
+      // SATA bays are numbered by port: the label is built here, not read from QTS. How QTS
+      // names an M.2 slot has not been captured.
+      d.slot = /^nvme/.test(device) ? null : `Disk ${q.port}`;
+      d.vendor = q.vendor;
+      d.model = q.model ?? d.model;
+      d.serial = q.serial ?? d.serial;
+      d.firmware = q.firmware ?? d.firmware;
+    }
     const sc = smart.get(device);
     if (sc) {
       d.model ??= sc.model;
@@ -764,24 +901,36 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
   }
 
   const parsedArrays = safe(() => parseMdstat(sections.MDSTAT), []);
-  // Drives that hold data on this NAS: DSM puts its system and swap arrays on
-  // every one of them, so one missing there is a real gap (an empty bay is not).
+  // Drives that hold data on this NAS: DSM puts its system and swap arrays, and
+  // QTS its system arrays, on every one of them, so one missing there is a real
+  // gap (an empty bay is not). On QTS only the NAS's own bays count, when its bay
+  // record could be read: whether its system arrays reach an expansion enclosure
+  // is not known.
   const dataMembers = new Set();
   for (const a of parsedArrays) {
     if (arrayRole(a, mdsys.get(a.name), platform.vendor) !== "data") continue;
-    for (const m of a.members) if (m.state === "active" && !/^nvme/.test(m.device)) dataMembers.add(m.device);
+    for (const m of a.members) {
+      if (m.state !== "active" || /^nvme/.test(m.device)) continue;
+      if (platform.vendor === "qnap" && qnap.size && !qnap.has(m.device)) continue;
+      dataMembers.add(m.device);
+    }
   }
   const FAILED_STATES = new Set(["broken", "inactive", "failed"]);
   const arrays = parsedArrays.map((a) => {
     const sys = mdsys.get(a.name);
     const role = arrayRole(a, sys, platform.vendor);
+    const qnapSystem = role === "system" && platform.vendor === "qnap";
     const active = a.members.filter((m) => m.state === "active");
     const missing = a.slotsTotal != null && a.slotsUp != null ? Math.max(0, a.slotsTotal - a.slotsUp) : null;
     // An explicit failure word from mdstat wins over a sysfs "clean".
     const state = FAILED_STATES.has(a.state) ? a.state : sys?.arrayState || a.state;
     let degraded;
     if (FAILED_STATES.has(state)) degraded = true;
-    else if (role === "system" || role === "swap") {
+    else if (role === "swap" && platform.vendor === "qnap") {
+      // A two-disk mirror with the other drives as spares. It holds no data, so a missing slot
+      // is not reported. A NAS with one drive is assumed to run it a disk short (not captured).
+      degraded = false;
+    } else if (role === "system" || role === "swap") {
       const present = new Set(active.map((m) => m.device));
       degraded = [...dataMembers].some((d) => !present.has(d));
     } else {
@@ -802,9 +951,11 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
       role,
       state,
       sizeBytes: a.sizeBytes,
-      slotsTotal: a.slotsTotal,
+      // QTS sizes its system mirrors far beyond the bay count (128 slots on a TS-832PX), so
+      // their slot total and slot map are no picture of the bays.
+      slotsTotal: qnapSystem ? null : a.slotsTotal,
       slotsUp: a.slotsUp,
-      slotMap: a.slotMap,
+      slotMap: qnapSystem ? null : a.slotMap,
       degraded,
       members: a.members.map(({ device, partition, slot, state: memberState }) => ({ device, partition, slot, state: memberState })),
       sync,
@@ -822,6 +973,14 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
     else ssdCache = hasCacheArray ? true : null; // no dm map: best guess from the arrays alone
     return { ...v, ssdCache };
   });
+  // A QTS volume is not called normal over a degraded array, whatever status its file still
+  // holds: the arrays under its mapper device, and the one volume.conf names for it.
+  const degradedArrays = new Set(arrays.filter((a) => a.degraded).map((a) => a.name));
+  for (const { raidName, ...v } of safe(() => parseQnapVolumes(sections.QNAPVOLUMES, sections.QNAPMOUNTS), [])) {
+    const under = new Set(safe(() => arraysUnder(v.device.replace(/^\/dev\/mapper\//, "")), null) ?? []);
+    if (raidName) under.add(raidName.replace(/^\/dev\//, ""));
+    volumes.push([...under].some((md) => degradedArrays.has(md)) ? { ...v, status: "" } : v);
+  }
 
   const list = [...drives.values()]
     .filter((d) => !hidden.has(d.device) && !(d.slot && hidden.has(d.slot)))

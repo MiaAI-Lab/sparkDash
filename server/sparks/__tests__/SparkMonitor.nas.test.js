@@ -107,6 +107,18 @@ test("the nas domain keeps the previous reading on failure and labels the hardwa
   monitor.stop?.();
 });
 
+test("the hardware header names the NAS vendor, with or without a model", () => {
+  const monitor = new SparkMonitor(unit());
+  monitor._applyNasPlatform({ vendor: "qnap", model: "TS-832PX", os: "QTS 5.2.11 (20261114)" });
+  assert.equal(monitor._hardwareSummary.device, "QNAP TS-832PX");
+  assert.equal(monitor._hardwareSummary.osVersion, "QTS 5.2.11 (20261114)");
+  monitor._applyNasPlatform({ vendor: "ugreen", model: null, os: "UGOS Pro 1.3.0" });
+  assert.equal(monitor._hardwareSummary.device, "UGREEN NAS");
+  monitor._applyNasPlatform({ vendor: "generic", model: null, os: null });
+  assert.equal(monitor._hardwareSummary.device, "Linux NAS");
+  monitor.stop?.();
+});
+
 test("a NAS reading feeds the health rules with the unit's thresholds", async () => {
   const hot = new SparkMonitor(unit());
   hot._running = true;
