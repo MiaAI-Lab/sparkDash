@@ -310,12 +310,20 @@ export function buildDeleteRunProgram({ runId, platform } = {}) {
   return encodeToolEvalProgram(`rm -rf "${RUN_ROOT}/${runId}"; echo ok`, platform);
 }
 
-/** Is a run still alive, and how did it end? Prints ALIVE or EXIT=<code> (or GONE). */
+/** Read-only status. An unpublished PID and no exit marker do not prove a run ended. */
 export function buildCheckProgram({ runId, platform } = {}) {
   return encodeToolEvalProgram(`
-${dirs(runId)}
+RD="${RUN_ROOT}/${runId}"; X="$RD/exit"; P="$RD/pid"
+PID=$(cat "$P" 2>/dev/null || echo 0)
 ${HELPERS}
-[ -d "$RD" ] || { echo GONE; exit 0; }
-if [ "$PID" != 0 ] && alive; then echo ALIVE; else echo "EXIT=$(cat "$X" 2>/dev/null || echo -1)"; fi
+if [[ "$PID" =~ ^[1-9][0-9]*$ ]] && alive; then
+  echo ALIVE
+elif [ -f "$X" ]; then
+  echo "EXIT=$(cat "$X")"
+elif [[ "$PID" =~ ^[1-9][0-9]*$ ]]; then
+  echo EXIT=-1
+else
+  echo UNKNOWN
+fi
 `, platform);
 }

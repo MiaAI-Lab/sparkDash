@@ -256,7 +256,7 @@ test("pipeline: closing the watcher leaves the run going; refresh then settles i
   assert.notEqual(store.get(id).status, "running");
 });
 
-test("Stop releases a detached run reservation after reading its remote exit result", async () => {
+test("Tool Eval keeps the startup reservation until the host has exit evidence", async () => {
   const home = tmp("te-stop-reservation-");
   try {
     const { mgr, store } = realManager(home);
@@ -264,6 +264,12 @@ test("Stop releases a detached run reservation after reading its remote exit res
     store.add({ id, sparkId: spark.id, type: "tool-eval", status: "running" });
     const runDir = path.join(home, ".cache/sparkdash/tooleval", id);
     fs.mkdirSync(runDir, { recursive: true });
+    assert.deepEqual(await mgr.checkRun(spark, id), { state: "unknown" });
+    assert.equal(store.hasRunningRun(), true);
+    const earlyStop = await mgr.stopRun(spark, id);
+    assert.equal(earlyStop.ok, false);
+    assert.match(earlyStop.output, /Could not confirm/);
+    assert.equal(store.hasRunningRun(), true);
     fs.writeFileSync(path.join(runDir, "exit"), "-1\n");
     const stopped = await mgr.stopRun(spark, id);
     assert.equal(stopped.ok, true, stopped.output);

@@ -627,10 +627,6 @@ export class ToolEvalManager {
     if (!res.ok) return { state: "unknown" };
     const out = res.output.trim().split("\n").pop() ?? "";
     if (out === "ALIVE") return { state: "running" };
-    if (out === "GONE") {
-      this.store.update(runId, { status: "gone", finishedAt: this.now() });
-      return { state: "gone" };
-    }
     const m = /^EXIT=(-?\d+)$/.exec(out);
     if (!m) return { state: "unknown" };
     const code = Number.parseInt(m[1], 10);
