@@ -13,7 +13,7 @@ export const UNIT_TYPE_OPTIONS: { value: UnitType; label: string }[] = [
   { value: "host", label: "Dedicated GPU host (Linux, nvidia-smi, not a Spark)" },
   { value: "mac", label: "Apple Silicon Mac (macOS over SSH, or via the Mac node agent)" },
   { value: "windows", label: "Windows PC (NVIDIA GPU or AMD Strix Halo)" },
-  { value: "nas", label: "NAS (Linux — Synology DSM, UGOS Pro, generic; read-only, no GPU)" },
+  { value: "nas", label: "NAS (Linux — Synology DSM, QNAP QTS, UGOS Pro, generic; read-only, no GPU)" },
 ];
 
 export function unitTypeOf(config: Pick<SparkConfig, "kind" | "platform">): UnitType {

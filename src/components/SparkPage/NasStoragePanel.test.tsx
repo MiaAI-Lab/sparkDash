@@ -51,6 +51,42 @@ describe("NasStoragePanel", () => {
     expect(container.querySelector("[data-testid='nas-array-md1']")).not.toBeNull();
   });
 
+  it("shows an array without a slot map (QTS system arrays) by its members alone", () => {
+    const system: NasArray = {
+      ...nasFixture.arrays[0],
+      name: "md9",
+      level: "raid1",
+      role: "system",
+      state: "clean",
+      slotsTotal: null,
+      slotsUp: 2,
+      slotMap: null,
+      members: [
+        { device: "sdf", partition: "sdf1", slot: 0, state: "active" },
+        { device: "sda", partition: "sda1", slot: 5, state: "active" },
+      ],
+    };
+    const drives = [
+      { ...nasFixture.drives[0], device: "sdf", slot: "Disk 3" },
+      { ...nasFixture.drives[0], device: "sda", slot: "Disk 8" },
+    ];
+    const { container } = render(<NasStoragePanel arrays={[system]} volumes={[]} drives={drives} />);
+    act(() => container.querySelector<HTMLButtonElement>("button.sp-nas-disclosure-btn")!.click());
+    const card = container.querySelector<HTMLElement>("[data-testid='nas-array-md9']")!;
+    expect(card.querySelector(".sp-nas-slot-map")).toBeNull();
+    expect(card.textContent).toContain("Disk 3");
+    expect(card.textContent).toContain("Disk 8");
+    expect(card.textContent).toContain("clean");
+  });
+
+  it("shows a volume whose platform status is not understood (empty) as Unknown", () => {
+    const volume = { device: "/dev/mapper/cachedev1", path: "/share/CACHEDEV1_DATA", status: "", building: false, ssdCache: false };
+    const { container } = render(<NasStoragePanel arrays={[]} volumes={[volume]} drives={[]} />);
+    const row = container.querySelector("[data-testid='nas-volume-/share/CACHEDEV1_DATA']")!;
+    expect(row.textContent).toContain("/share/CACHEDEV1_DATA");
+    expect(row.textContent).toContain("Unknown");
+  });
+
   it("shows degraded tone and rebuilding progress bar when an array is recovering", () => {
     const degradedArray: NasArray = {
       ...nasFixture.arrays[0],

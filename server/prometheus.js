@@ -137,7 +137,7 @@ export const METRIC_FAMILIES = [
   {
     name: "sparkdash_nas_array_degraded",
     type: "gauge",
-    help: "1 when an md RAID array is missing a disk or has a faulty member, else 0. DSM system/swap arrays ignore empty bays.",
+    help: "1 when an md RAID array is missing a disk or has a faulty member, else 0. DSM system/swap arrays ignore empty bays; QTS system arrays ignore unused slots and QTS swap arrays their slot count.",
   },
   {
     name: "sparkdash_nas_array_sync_progress_ratio",

@@ -289,7 +289,7 @@
     "host": "전용 GPU 호스트 (Linux, nvidia-smi, Spark 아님)",
     "windows": "Windows PC (NVIDIA GPU 또는 AMD Strix Halo)",
     "mac": "Apple Silicon Mac (SSH 경유 macOS 또는 Mac 노드 에이전트)",
-    "nas": "NAS (Linux — Synology DSM, UGOS Pro, 일반; 읽기 전용, GPU 없음)"
+    "nas": "NAS (Linux — Synology DSM, QNAP QTS, UGOS Pro, 일반; 읽기 전용, GPU 없음)"
   },
   "deviceLabels": {
     "addSpark": "Spark 추가",

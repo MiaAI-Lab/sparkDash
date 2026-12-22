@@ -118,6 +118,9 @@ export const healthClearHoldMs = (id) => HEALTH_CLEAR_HOLD_BY_ID[id] ?? HEALTH_C
 /** Failed NAS surveys in a row after which the last reading is dropped as stale. */
 const NAS_STALE_POLLS = 3;
 
+/** NasProbe platform vendor → the name shown in the hardware header. */
+const NAS_VENDOR_NAMES = { synology: "Synology", qnap: "QNAP", ugreen: "UGREEN" };
+
 /** What a NAS cannot report: its CPU power (no meter, and no honest model across NAS CPUs). */
 function nasUnavailable(spark) {
   return spark?.kind === "nas" ? [{ metric: "cpu.power", reason: "NAS CPU power is not measured" }] : null;
@@ -1656,12 +1659,12 @@ export class SparkMonitor {
   }
 
   /**
-   * NAS platform identity → hardware header ("Synology DS423+", "DSM 7.4.1-…").
+   * NAS platform identity → hardware header ("Synology DS423+", "DSM 7.4.1-…"; "QNAP TS-832PX", "QTS 5.2.11 …").
    * @param {{ vendor?: string, model?: string|null, os?: string|null } | null | undefined} platform
    */
   _applyNasPlatform(platform) {
     if (this.spark?.kind !== "nas" || !platform) return;
-    const vendor = platform.vendor === "synology" ? "Synology" : platform.vendor === "ugreen" ? "UGREEN" : null;
+    const vendor = NAS_VENDOR_NAMES[platform.vendor] ?? null;
     const device = platform.model ? [vendor, platform.model].filter(Boolean).join(" ") : vendor ? `${vendor} NAS` : "Linux NAS";
     this._hardwareSummary = { ...this._hardwareSummary, device, osVersion: platform.os ?? null };
   }

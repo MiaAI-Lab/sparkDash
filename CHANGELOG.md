@@ -9,7 +9,11 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **QNAP QTS NAS units.** A QNAP running QTS is recognised by vendor and model (header *QNAP TS-832PX · QTS 5.2.11 (20261114)*). Drives take their bay number (`Disk 3`), vendor, model, serial and firmware from QTS's own `/etc/enclosure_0.conf`; volumes come from `/etc/volume.conf`, with their mount point from `/proc/mounts`. QTS's system arrays (`md9`, `md13`) and swap arrays (`md256`, `md322`, and `md321` as reported on another model) get their roles and sit under the system-arrays disclosure, so a QNAP no longer raises a false critical "A storage array is degraded": its system mirrors keep far more slots than the NAS has bays (`[128/5]` on a TS-832PX) and were read as data arrays missing 123 disks. Drive temperature and SMART health stay **Unknown**: the tested unit gives a non-root user neither. Tested on one TS-832PX with QTS 5.2.11, read by a non-root user. Untested: a UPS, SSD cache, M.2 drives, static volumes, expansion enclosures, x86 models, QuTS hero and drive standby.
+
 ### Fixed
+- **Boot flash is no longer listed as a drive.** `mtdblock` devices are left out of the Drives panel on every NAS (a TS-832PX listed two as SSDs). QTS's `fbdisk` and `fbsnap` devices, empty on that unit, are skipped as well.
 - **Hosts with BusyBox `df` (QNAP QTS) list their disks.** BusyBox rejects the GNU flags the storage poll uses and prints nothing, so such a host showed no disks. When the GNU form prints nothing the poll now asks again as `df -k -T -P`, and drops network mounts and repeated filesystems itself.
 
 ## [2.95.0] — 2026-12-22
