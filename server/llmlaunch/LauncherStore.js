@@ -23,7 +23,11 @@ export class LauncherStore {
       if (src && typeof src === "object") {
         for (const [sparkId, list] of Object.entries(src)) {
           if (!Array.isArray(list)) continue;
-          this.data[sparkId] = list.filter((l) => l && isValidLauncherId(l.id) && normalizeLauncherInput(l).ok);
+          this.data[sparkId] = list.flatMap((row) => {
+            if (!row || !isValidLauncherId(row.id)) return [];
+            const norm = normalizeLauncherInput(row);
+            return norm.ok ? [{ ...row, ...norm.value }] : [];
+          });
         }
       }
     } catch {

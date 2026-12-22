@@ -54,6 +54,7 @@ export function isolatedConfigEnv(dir) {
     TRAINING_PROGRESS_ROOTS_BY_UNIT: "{}",
     SPARKDASH_INFERENCE_ACTIVITY_URL: "",
     SPARKDASH_INFERENCE_ACTIVITY_LABELS: "",
+    SPARKDASH_AUTO_RECOVERY: "0",
     ...Object.fromEntries(
       CONFIG_PATH_VARS.map((name) => [
         name,

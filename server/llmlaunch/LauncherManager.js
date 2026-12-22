@@ -9,6 +9,7 @@ import { chooseLocalInvocation } from "../collectors/HermesProbe.js";
 import {
   exitPrefix,
   buildAttachCommand,
+  buildRecoveryStartStateCommand,
   buildStartCommand,
   buildStatusCommand,
   buildStopCommand,
@@ -172,6 +173,7 @@ export class LauncherManager {
       launcherId: job.launcherId,
       launcherName: job.launcherName,
       action: job.action,
+      ...(job.action === "stop" && job.recoveryRun ? { automatic: true } : {}),
       status: job.status,
       exitCode: job.exitCode,
       startedAt: job.startedAt,
@@ -226,7 +228,10 @@ export class LauncherManager {
    * @param {"start"|"stop"|"attach"} action
    * @returns {{ ok: true, job: object } | { ok: false, reason: string, active?: object }}
    */
-  startJob(spark, launcher, action) {
+  startJob(spark, launcher, action, {
+    recoveryRun = action === "start" && launcher.recovery ? crypto.randomBytes(12).toString("hex") : null,
+    cancelRun,
+  } = {}) {
     const active = this.activeJob(spark.id);
     if (active) {
       // A stop script is real work in flight: never run two at once. A start/attach job is only a
@@ -240,13 +245,13 @@ export class LauncherManager {
     let maxMs;
     const nonce = crypto.randomBytes(12).toString("hex");
     if (action === "start") {
-      cmd = buildStartCommand({ id: launcher.id, dir: launcher.dir, script: launcher.startScript, nonce });
+      cmd = buildStartCommand({ id: launcher.id, dir: launcher.dir, script: launcher.startScript, nonce, recoveryRun });
       maxMs = START_WATCH_MAX_MS;
     } else if (action === "attach") {
       cmd = buildAttachCommand({ id: launcher.id, nonce });
       maxMs = START_WATCH_MAX_MS;
     } else {
-      cmd = buildStopCommand({ id: launcher.id, dir: launcher.dir, script: launcher.stopScript, nonce });
+      cmd = buildStopCommand({ id: launcher.id, dir: launcher.dir, script: launcher.stopScript, nonce, recoveryRun, cancelRun });
       maxMs = STOP_MAX_MS;
     }
     const markerPrefix = exitPrefix(nonce);
@@ -256,6 +261,7 @@ export class LauncherManager {
       sparkId: spark.id,
       launcherId: launcher.id,
       launcherName: launcher.name,
+      recoveryRun,
       action,
       status: "running",
       exitCode: null,
@@ -277,7 +283,8 @@ export class LauncherManager {
       // The exit marker is protocol, not output: only a line that STARTS with this job's
       // random nonce counts, so script output can not forge or end the job early.
       if (text.startsWith(markerPrefix)) {
-        const n = Number.parseInt(text.slice(markerPrefix.length), 10);
+        const marker = text.slice(markerPrefix.length);
+        const n = Number.parseInt(marker, 10);
         job.markerExit = Number.isFinite(n) ? n : -1;
         // The marker is preceded by a newline that may have produced an empty line.
         if (job.lines.length && job.lines[job.lines.length - 1].text === "") job.lines.pop();
@@ -421,24 +428,30 @@ export class LauncherManager {
     }
   }
 
+  async recoveryStartOk(spark, launcher, runToken) {
+    const text = await this.exec(spark, buildRecoveryStartStateCommand(launcher.id, runToken), 5_000);
+    return text.trim() === "0" || text.trim() === "running";
+  }
+
   /** True when the launcher's script (process group) is alive on the Spark. */
   async isLive(spark, launcher) {
     return (await this.statuses(spark, [launcher]))[launcher.id] === "running";
   }
 
   /** Remove a launcher unless its script is still running (that would orphan it). */
-  async removeLauncher(spark, launcherId) {
+  async removeLauncher(spark, launcherId, blocked) {
     const launcher = this.store.get(spark.id, launcherId);
     if (!launcher) return { ok: false, notFound: true, error: "Model not found" };
     if (await this.isLive(spark, launcher)) {
       return { ok: false, conflict: true, error: "This model is still running. Stop it first, then remove it." };
     }
+    if (blocked?.()) return { ok: false, conflict: true, error: "Model recovery in progress" };
     this.store.remove(spark.id, launcherId);
     return { ok: true };
   }
 
   /** Update a launcher; changing dir / scripts is refused while its script is running. */
-  async updateLauncher(spark, launcherId, input) {
+  async updateLauncher(spark, launcherId, input, blocked) {
     const launcher = this.store.get(spark.id, launcherId);
     if (!launcher) return { ok: false, notFound: true, error: "Model not found" };
     const body = input && typeof input === "object" ? input : {};
@@ -448,6 +461,7 @@ export class LauncherManager {
     if (changesTarget && (await this.isLive(spark, launcher))) {
       return { ok: false, conflict: true, error: "This model is still running. Stop it before changing its directory or scripts." };
     }
+    if (blocked?.()) return { ok: false, conflict: true, error: "Model recovery in progress" };
     return this.store.update(spark.id, launcherId, input);
   }
 

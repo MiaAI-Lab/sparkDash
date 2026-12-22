@@ -878,6 +878,49 @@ sparkDash only needs the engine's HTTP port; it does not care how the engine was
 
 Model launchers require Bash, util-linux `setsid`, and GNU `tail` with `--pid` support on the Linux unit. **Start** and live **Output** drain the log before reporting completion, including the last line without a newline. The follower tracks the script's whole process group, so output continues when the wrapper exits but the model process is still running.
 
+### Opt-in model auto-recovery
+
+Set `SPARKDASH_AUTO_RECOVERY=1` in the dashboard's environment (or its Compose `.env`) and restart the dashboard. Add the model's API port to the head's monitored LLM ports. Via `PUT /api/sparks/<head-id>/llm-launchers/<launcher-id>`, set `port` and `recovery` on the existing launcher:
+
+```json
+{
+  "port": 8888,
+  "recovery": {
+    "backend": "tensorfold",
+    "model": "exact-model-id-from-v1-models",
+    "container": "tensorfold-head",
+    "workers": [
+      { "sparkId": "worker-unit-id", "container": "tensorfold-worker" }
+    ]
+  }
+}
+```
+
+Use `backend: "vllm"` with no `workers` for a single-server vLLM launcher. Use actual unit IDs and exact Docker container names. Each TensorFold worker must be paired to the head in SparkDash. The head's registered start/stop scripts must control the entire deployment. For vLLM, recovery supports `vllm serve` with `EngineCore` in the named Linux container, including a single Docker exec into an idle container. Use host networking or publish the API port to the same port number. The launch user needs Docker access and the dashboard must reach the head's API directly; a separately pinned LLM host is not supported.
+
+For each managed Start, SparkDash supplies `SPARKDASH_RECOVERY_RUN`. The start script must create each rank with the same Docker label, forwarding the value to remote worker launch commands. For example, add this option to the existing `docker run` command (before the image):
+
+```bash
+--label "io.sparkdash.recovery-run=$SPARKDASH_RECOVERY_RUN"
+```
+
+Docker labels are immutable: recreate an idle vLLM container on a new managed Start. An unlabelled or differently labelled container never arms recovery. A managed stop also receives `SPARKDASH_RECOVERY_RUN`, set to the **failed** run's token. The stop script must check each rank's label and act on its immutable Docker ID, never stop a rank by name after resolving its ID. Apply this check to each rank before changing anything. For example, the check on one rank is:
+
+```bash
+id=$(docker inspect --type container --format '{{.Id}}' "$container") || exit 1
+if [ -n "${SPARKDASH_RECOVERY_RUN:-}" ]; then
+  run=$(docker inspect --format '{{index .Config.Labels "io.sparkdash.recovery-run"}}' "$id") || exit 1
+  [ "$run" = "$SPARKDASH_RECOVERY_RUN" ] || exit 1
+fi
+# Use "$id" for the registered launcher's stop/cleanup, not "$container".
+```
+
+A normal manual Stop has no token. A Stop request during recovery cancels the pending restart. If an automatic Stop is already running, let that job finish; retry Stop if it fails. Stop scripts must be able to clean up a partially started deployment on manual Stop when one or more ranks do not exist yet. Start scripts must refuse conflicting deployments and must not detach background work that can continue creating ranks after the script has been stopped. For automatic Stop, also refuse a rank that has already restarted. Use SparkDash to coordinate lifecycle changes; for out-of-band maintenance, disarm recovery before manipulating the containers. Docker reports only recent lifecycle history; if the daemon no longer has the matching start/exit events, SparkDash refuses automatic recovery.
+
+Use **Start** from SparkDash to arm recovery. SparkDash must see the newly started Docker rank(s), the expected model ID and a healthy `/health`. It won't adopt workloads started outside the dashboard or resume an old recovery attempt after a dashboard restart. To rearm an already-running deployment after restarting SparkDash, use **Stop** then **Start** during a maintenance window. To disable a launcher, set `"recovery": null`.
+
+After a minute of continuous API failure, SparkDash checks for a crash of the same deployment. It ignores GPU warnings alone, performs one guarded stop/start, and logs success in **Activity** only after the expected model returns a visible reply in a completed stream. A failed restart is disarmed until a manual Start. A successful recovery has a one-hour cooldown. Recovery interrupts requests on that deployment; it doesn't reboot hosts or change GPU settings. Recovery waits for built-in benchmarks that could target the deployment. If a detached Tool Eval run still shows as running, refresh or stop it before expecting recovery to resume.
+
 ---
 
 ## Storage Manager

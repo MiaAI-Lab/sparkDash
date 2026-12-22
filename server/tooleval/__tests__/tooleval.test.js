@@ -136,7 +136,11 @@ test("store: run ids, index order, result cache round trip, spark removal", () =
   store.saveResult(id1, JSON.stringify({ final_score: 9 }));
   assert.equal(JSON.parse(store.loadResult(id1)).final_score, 9);
   assert.equal(store.loadResult("../x"), null);
-  assert.equal(new ToolEvalStore({ file: path.join(dir, "runs.json"), resultsDir: path.join(dir, "res") }).list().length, 2);
+  const reloaded = new ToolEvalStore({ file: path.join(dir, "runs.json"), resultsDir: path.join(dir, "res") });
+  assert.equal(reloaded.list().length, 2);
+  assert.equal(reloaded.hasRunningRun(), true, "running reservations survive a watcher or dashboard restart");
+  reloaded.update(id2, { status: "completed" });
+  assert.equal(reloaded.hasRunningRun(), false);
   store.removeSpark("s1");
   assert.equal(store.get(id1), null);
   assert.equal(store.loadResult(id1), null);
@@ -250,6 +254,30 @@ test("pipeline: closing the watcher leaves the run going; refresh then settles i
   await mgr.stopRun(spark, id);
   await until(async () => (await mgr.checkRun(spark, id)).state === "finished");
   assert.notEqual(store.get(id).status, "running");
+});
+
+test("Tool Eval keeps the startup reservation until the host has exit evidence", async () => {
+  const home = tmp("te-stop-reservation-");
+  try {
+    const { mgr, store } = realManager(home);
+    const id = "te-20261007-100000-ffff";
+    store.add({ id, sparkId: spark.id, type: "tool-eval", status: "running" });
+    const runDir = path.join(home, ".cache/sparkdash/tooleval", id);
+    fs.mkdirSync(runDir, { recursive: true });
+    assert.deepEqual(await mgr.checkRun(spark, id), { state: "unknown" });
+    assert.equal(store.hasRunningRun(), true);
+    const earlyStop = await mgr.stopRun(spark, id);
+    assert.equal(earlyStop.ok, false);
+    assert.match(earlyStop.output, /Could not confirm/);
+    assert.equal(store.hasRunningRun(), true);
+    fs.writeFileSync(path.join(runDir, "exit"), "-1\n");
+    const stopped = await mgr.stopRun(spark, id);
+    assert.equal(stopped.ok, true, stopped.output);
+    assert.equal(store.get(id).status, "stopped");
+    assert.equal(store.hasRunningRun(), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("pipeline: a second run is refused while one is running; status, probe and dry-run work", async () => {

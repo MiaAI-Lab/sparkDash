@@ -12,6 +12,21 @@ const DIR_RE = /^(~\/|\/)[A-Za-z0-9._@+=,/-]*$/;
 // Must end in .sh: stops a launcher from naming an arbitrary executable (reboot, ...).
 const SCRIPT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.sh$/;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const UNIT_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+
+function normalizeRecovery(value, port) {
+  if (value == null) return null;
+  const { backend, model, container, workers = [] } = value;
+  if (!port || !["tensorfold", "vllm"].includes(backend) ||
+      typeof model !== "string" || !model.trim() || model !== model.trim() || model.length > 256 || /[\x00-\x1f\x7f]/.test(model) ||
+      typeof container !== "string" || !CONTAINER_RE.test(container) ||
+      !Array.isArray(workers) || workers.length > 7 || (backend === "vllm" && workers.length) ||
+      workers.some((row) => !row || typeof row.sparkId !== "string" || !UNIT_RE.test(row.sparkId) ||
+        typeof row.container !== "string" || !CONTAINER_RE.test(row.container)) ||
+      new Set(workers.map((row) => row.sparkId)).size !== workers.length) return false;
+  return { backend, model, container, workers: workers.map(({ sparkId, container }) => ({ sparkId, container })) };
+}
 
 export const MAX_LAUNCHERS_PER_SPARK = 24;
 
@@ -72,6 +87,8 @@ export function normalizeLauncherInput(input) {
     if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, error: "Port must be 1-65535" };
     port = p;
   }
+  const recovery = normalizeRecovery(body.recovery, port);
+  if (recovery === false) return { ok: false, error: "Recovery requires a launcher port, backend, exact model ID and valid, distinct Docker rank targets" };
   const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 300) : "";
-  return { ok: true, value: { name, dir, startScript, stopScript, port, notes } };
+  return { ok: true, value: { name, dir, startScript, stopScript, port, notes, ...(body.recovery !== undefined ? { recovery } : {}) } };
 }

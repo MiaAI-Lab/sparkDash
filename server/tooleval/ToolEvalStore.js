@@ -50,6 +50,10 @@ export class ToolEvalStore {
     return this.runs.filter((r) => (!sparkId || r.sparkId === sparkId) && (!type || r.type === type)).map((r) => ({ ...r }));
   }
 
+  hasRunningRun() {
+    return this.runs.some((run) => run.status === "running");
+  }
+
   get(id) {
     const r = this.runs.find((x) => x.id === id);
     return r ? { ...r } : null;

@@ -88,6 +88,18 @@ alive() {
   fi
   kill -0 -- "-$PID" 2>/dev/null
 }
+end_start_group() {
+  if alive; then
+    kill -TERM -- "-$PID" 2>/dev/null
+    n=0; while alive && [ $n -lt 10 ]; do sleep 0.5; n=$((n+1)); done
+    if alive; then
+      kill -KILL -- "-$PID" 2>/dev/null
+      n=0; while alive && [ $n -lt 10 ]; do sleep 0.5; n=$((n+1)); done
+    fi
+  fi
+  if alive; then return 1; fi
+  rm -f "$P"
+}
 # $1: tail -n argument. A lifetime monitor follows the whole script group, not
 # just its leader. GNU tail drains the log after that monitor exits, before we
 # emit the exit marker; no fixed delay can guarantee its last read has happened.
@@ -166,12 +178,22 @@ W=$$
 ) &
 J=$!
 if [ -x "./$1" ]; then "./$1"; else bash "./$1"; fi
-echo $? > "$2"
+echo $? > "$2.tmp" && mv -f "$2.tmp" "$2"
 kill $J 2>/dev/null
 rm -f "$4"
 `;
 
-export function buildStartCommand({ id, dir, script, nonce }) {
+function assertRecoveryRun(runToken) {
+  if (!/^[a-f0-9]{24}$/.test(runToken)) throw new Error("invalid launcher recovery token");
+}
+
+function recoveryEnv(runToken) {
+  if (!runToken) return "unset SPARKDASH_RECOVERY_RUN";
+  assertRecoveryRun(runToken);
+  return `export SPARKDASH_RECOVERY_RUN='${runToken}'`;
+}
+
+export function buildStartCommand({ id, dir, script, nonce, recoveryRun }) {
   assertNonce(nonce);
   const program = `
 ${paths(id, nonce)}
@@ -190,13 +212,16 @@ if command -v flock >/dev/null 2>&1; then
   flock -w 30 9 || { echo "[sparkdash] another start for this model is in progress; try again"; mark 1; exit 0; }
 fi
 trap : HUP PIPE
+${recoveryRun ? `[ "$(cat "$LD/${id}.cancel" 2>/dev/null)" != '${recoveryRun}' ] || { mark 1; exit 0; }` : ""}
 loadpid
 if alive; then
   echo "[sparkdash] already running (pid $PID); not starting a second copy. Showing its output"
   ATTACH=1
 else
   rm -f "$X" "$P"; : > "$L"
+  ${recoveryRun ? `printf '%s\\n' '${recoveryRun}' > "$LD/${id}.run" || { mark 1; exit 0; }` : `rm -f "$LD/${id}.run"`}
   echo "[sparkdash] starting ${dir}/${script} as $(id -un)" >> "$L"
+  ${recoveryEnv(recoveryRun)}
   newsid bash -c "$WRAP" _ '${script}' "$X" "$L" "$LD/${id}.fifo" >> "$L" 2>&1 < /dev/null 9>&- &
   PID=$!
   PST=$(pstart "$PID")
@@ -229,16 +254,30 @@ mark "$C"
   return wrap(program);
 }
 
-export function buildStopCommand({ id, dir, script, nonce }) {
+export function buildStopCommand({ id, dir, script, nonce, recoveryRun, cancelRun }) {
   assertNonce(nonce);
+  if (cancelRun) assertRecoveryRun(cancelRun);
   const program = `
 ${markerFn(nonce)}
 ${HELPERS}
 cd ${dirExpr(dir)} 2>/dev/null || { echo "[sparkdash] cannot open directory ${dir}"; mark 127; exit 0; }
 check_script '${script}'; RC=$?
 if [ $RC -ne 0 ]; then [ $RC -eq 2 ] && RC=127 || RC=126; mark $RC; exit 0; fi
+${cancelRun ? `
+# Fence a replacement whose detached Start may not yet have reached this host.
+LD="${LOG_DIR}"; P="$LD/${id}.pid"
+mkdir -p "$LD" || { mark 1; exit 0; }
+exec 9>"$LD/${id}.lock"
+if command -v flock >/dev/null 2>&1; then flock -w 30 9 || { mark 1; exit 0; }; fi
+printf '%s\\n' '${cancelRun}' > "$LD/${id}.cancel" || { mark 1; exit 0; }
+if [ "$(cat "$LD/${id}.run" 2>/dev/null)" = '${cancelRun}' ]; then
+  loadpid; end_start_group || { mark 1; exit 0; }
+fi
+exec 9>&-
+` : ""}
 echo "[sparkdash] running ${dir}/${script} as $(id -un)"
 P0=$(ppidof $$)
+${recoveryEnv(recoveryRun)}
 newsid bash -c 'if [ -x "./$1" ]; then "./$1"; else bash "./$1"; fi' _ '${script}' < /dev/null &
 SP=$!
 while kill -0 "$SP" 2>/dev/null; do
@@ -254,16 +293,34 @@ if [ "$RC" = 0 ]; then
   # A start script still waiting for readiness would keep the card "running" after the stop
   # script removed what it was waiting for: end the whole detached start group as well.
   P="$HOME/.cache/sparkdash/llm/${id}.pid"; loadpid
-  if alive; then
-    kill -TERM -- "-$PID" 2>/dev/null
-    n=0; while alive && [ $n -lt 10 ]; do sleep 0.5; n=$((n+1)); done
-    alive && kill -KILL -- "-$PID" 2>/dev/null
-  fi
-  alive || rm -f "$P"
+  end_start_group
 fi
 mark "$RC"
 `;
   return wrap(program);
+}
+
+/** Read the detached start result without waiting for its output watcher to drain. */
+export function buildRecoveryStartStateCommand(id, runToken) {
+  assertRecoveryRun(runToken);
+  return wrap(`
+# SparkDash recovery start state
+${HELPERS}
+LD="${LOG_DIR}"
+P="$LD/${id}.pid"; X="$LD/${id}.exit"; R="$LD/${id}.run"
+[ "$(cat "$R" 2>/dev/null)" = '${runToken}' ] || exit 1
+loadpid
+if [ -f "$X" ]; then
+  state=$(cat "$X") || exit 1
+elif alive; then
+  # If it exited during the liveness check, prefer the recorded result.
+  state=$(cat "$X" 2>/dev/null) || state=running
+else
+  state=$(cat "$X") || exit 1
+fi
+[ "$(cat "$R" 2>/dev/null)" = '${runToken}' ] || exit 1
+printf '%s\\n' "$state"
+`);
 }
 
 /** One line per launcher id: "<id> RUNNING|STOPPED". */

@@ -10,6 +10,7 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
+- **Opt-in model launcher recovery** for Linux Docker deployments. A registered TensorFold or vLLM launcher can restart a confirmed serving crash once and reports recovery in Activity only after the expected model streams a reply.
 - **Basalt LLM engine monitoring** from `/health` and OpenMetrics `/metrics` (rates, KV pool, cache hits, spec decoding, latencies, engine version, and short-request recovery). Thanks @PierpaoloPernici (#509, #519).
 - **REXL3 (`rexl3`) LLM engine monitoring** from Prometheus `/metrics` with exact `owned_by` classification ahead of reference `exl3`. Thanks @iromu (#526, #525).
 - **Lemonade Server (`lemonade`) LLM engine monitoring** from `lemonade_model_*` Prometheus counters and loaded-model tracking (#444, #480).
