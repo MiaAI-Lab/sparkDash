@@ -169,7 +169,7 @@ echo "${TX}$(cat "$X" 2>/dev/null || echo -1)"
 /** Ask a running benchmark to stop: TERM its process group, KILL after a grace period. */
 export function buildStopProgram({ runId, platform } = {}) {
   return encodeToolEvalProgram(`
-${dirs(runId)}
+RD="${RUN_ROOT}/${runId}"; X="$RD/exit"; P="$RD/pid"
 ${HELPERS}
 # A run that was only just started may not have written its pid yet: give it a moment before concluding "not running".
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -f "$P" ] || [ -f "$X" ] && break; sleep 0.5; done
@@ -322,6 +322,8 @@ elif [ -f "$X" ]; then
   echo "EXIT=$(cat "$X")"
 elif [[ "$PID" =~ ^[1-9][0-9]*$ ]]; then
   echo EXIT=-1
+elif [ ! -d "$RD" ]; then
+  echo GONE
 else
   echo UNKNOWN
 fi

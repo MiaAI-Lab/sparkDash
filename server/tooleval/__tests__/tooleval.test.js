@@ -275,6 +275,13 @@ test("Tool Eval keeps the startup reservation until the host has exit evidence",
     assert.equal(stopped.ok, true, stopped.output);
     assert.equal(store.get(id).status, "stopped");
     assert.equal(store.hasRunningRun(), false);
+    fs.rmSync(runDir, { recursive: true });
+    store.update(id, { status: "running" });
+    assert.equal((await mgr.stopRun(spark, id)).ok, false);
+    assert.equal(store.hasRunningRun(), true);
+    assert.deepEqual(await mgr.checkRun(spark, id), { state: "gone" });
+    assert.equal(store.get(id).status, "gone");
+    assert.equal(store.hasRunningRun(), false);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

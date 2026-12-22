@@ -841,8 +841,10 @@ app.patch("/api/sparks/:id", (req, res) => {
 
 app.delete("/api/sparks/:id", (req, res) => {
   try {
+    if (launcherRecovery?.recovering(req.params.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const removed = registry.removeSpark(req.params.id);
     if (!removed) return res.status(404).json({ error: "Spark not found" });
+    launcherRecovery?.forget(req.params.id);
     fleetEnergyTracker.invalidateMembership(registry.energySparkIds);
     stopMonitor(req.params.id);
     launcherManager.removeSpark(req.params.id);

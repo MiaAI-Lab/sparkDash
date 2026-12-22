@@ -190,6 +190,11 @@
     "benchFailed": "{{name}} failed",
     "benchCancelled": "{{name}} cancelled",
     "llmAction": "{{action}} {{stage}}",
+    "llmRecoveryStarted": "Auto-recovery started",
+    "llmRecoveryCompleted": "Auto-recovery completed",
+    "llmRecoveryCancelled": "Auto-recovery cancelled",
+    "llmRecoveryFailed": "Auto-recovery failed",
+    "llmRecoverySkipped": "Auto-recovery skipped",
     "event": "Event"
   },
   "stage": {

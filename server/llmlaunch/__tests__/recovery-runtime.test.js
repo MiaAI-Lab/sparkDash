@@ -380,14 +380,13 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
 
   const dispatchers = await Promise.all(fixtures.map(async (fixture) => {
     const [head, worker] = fixture.units;
-    for (const id of fixture.units) {
-      await api("/api/sparks", { method: "POST", data: {
-        id, name: id, platform: "linux", lanIp: HOST, llmPorts: [fixture.port], llmMonitoring: id !== worker,
-        role: id === worker ? "worker" : worker ? "head" : "standalone",
-        ...(id === worker ? { workerHeadId: head } : {}),
-        ssh: { host: HOST, user: id, auth: "key", port: id === worker ? 2222 : 22 },
-      } });
-    }
+    const register = (id) => api("/api/sparks", { method: "POST", data: {
+      id, name: id, platform: "linux", lanIp: HOST, llmPorts: [fixture.port], llmMonitoring: id !== worker,
+      role: id === worker ? "worker" : worker ? "head" : "standalone",
+      ...(id === worker ? { workerHeadId: head } : {}),
+      ssh: { host: HOST, user: id, auth: "key", port: id === worker ? 2222 : 22 },
+    } });
+    for (const id of fixture.units) await register(id);
     const route = `/api/sparks/${head}/llm-launchers`;
     const recovery = {
       backend: fixture.backend, model: fixture.model, container: `${head}-container`,
@@ -416,7 +415,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
       assert.equal(finished.status, "completed", `${head} ${action}: ${JSON.stringify(finished)}`);
       assert.equal(finished.exitCode, 0);
     };
-    return { dispatch, requestStop, workerStart, launcherId: launcher.id, route };
+    return { dispatch, requestStop, workerStart, register, launcherId: launcher.id, route };
   }));
 
   const [deepseek, vllm] = fixtures;
@@ -534,6 +533,10 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
   const streamAttempt = pulse(15_000);
   const cancelledStream = await until("DeepSeek cancellation stream", () => deepseek.completions[1]);
   try {
+    for (const id of deepseek.units) {
+      const { error } = await api(`/api/sparks/${id}`, { method: "DELETE", status: 409 });
+      assert.equal(error, "Model recovery in progress");
+    }
     await workerStart();
     await api(`/api/sparks/${deepseek.units[0]}/llm/showcase`, {
       method: "POST", data: { port: deepseek.port, modelId: deepseek.model, prompts: ["Ready?"] }, status: 409,
@@ -608,6 +611,18 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
   const boundaryFailure = (await events(deepseek)).at(-1);
   assert.equal(boundaryFailure.type, "llm.recovery.failed");
   assert.match(boundaryFailure.message, /Stop failed/);
+
+  const wing = deepseek.units[1];
+  await api(`/api/sparks/${wing}`, { method: "DELETE" });
+  await dispatchers[0].register(wing);
+  await dispatchDeepSeek("start");
+  await ticks(1);
+  await api(`/api/sparks/${wing}`, { method: "DELETE" });
+  await dispatchers[0].register(wing);
+  const beforeDeleteOutage = deepseek.actions.slice();
+  deepseek.fail("rank-exit");
+  await ticks(5);
+  assert.deepEqual(deepseek.actions, beforeDeleteOutage, "re-registering a deleted rank must not restore recovery authorization");
 
   await dispatchVllm("start");
   await ticks(1);

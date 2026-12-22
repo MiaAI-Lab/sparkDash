@@ -46,6 +46,11 @@ export function useActivityLabels() {
     "alert.notify.failed": t("type.notifyFailed"),
     "power.shutdown": t("type.shutdown"),
     "power.wake": t("type.wake"),
+    "llm.recovery.started": t("type.llmRecoveryStarted"),
+    "llm.recovery.completed": t("type.llmRecoveryCompleted"),
+    "llm.recovery.cancelled": t("type.llmRecoveryCancelled"),
+    "llm.recovery.failed": t("type.llmRecoveryFailed"),
+    "llm.recovery.skipped": t("type.llmRecoverySkipped"),
   };
   const bench: Record<string, string> = {
     decode: t("type.benchDecode"),

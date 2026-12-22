@@ -190,6 +190,11 @@
     "benchFailed": "{{name}} 실패",
     "benchCancelled": "{{name}} 취소됨",
     "llmAction": "{{action}} {{stage}}",
+    "llmRecoveryStarted": "자동 복구 시작",
+    "llmRecoveryCompleted": "자동 복구 완료",
+    "llmRecoveryCancelled": "자동 복구 취소",
+    "llmRecoveryFailed": "자동 복구 실패",
+    "llmRecoverySkipped": "자동 복구 건너뜀",
     "event": "이벤트"
   },
   "stage": {

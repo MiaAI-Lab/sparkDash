@@ -190,6 +190,11 @@
     "benchFailed": "{{name}} 失败",
     "benchCancelled": "{{name}} 已取消",
     "llmAction": "{{action}} {{stage}}",
+    "llmRecoveryStarted": "自动恢复已开始",
+    "llmRecoveryCompleted": "自动恢复已完成",
+    "llmRecoveryCancelled": "自动恢复已取消",
+    "llmRecoveryFailed": "自动恢复失败",
+    "llmRecoverySkipped": "已跳过自动恢复",
     "event": "事件"
   },
   "stage": {

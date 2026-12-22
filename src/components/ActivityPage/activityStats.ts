@@ -92,6 +92,11 @@ const KNOWN_LABELS: Record<string, string> = {
   "alert.notify.failed": "Notification failed",
   "power.shutdown": "Shutdown",
   "power.wake": "Wake",
+  "llm.recovery.started": "Auto-recovery started",
+  "llm.recovery.completed": "Auto-recovery completed",
+  "llm.recovery.cancelled": "Auto-recovery cancelled",
+  "llm.recovery.failed": "Auto-recovery failed",
+  "llm.recovery.skipped": "Auto-recovery skipped",
 };
 
 const BENCH_NAME: Record<string, string> = { decode: "Decode bench", prefill: "Prefill bench", quality: "Quality bench" };

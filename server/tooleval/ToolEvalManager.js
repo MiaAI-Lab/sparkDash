@@ -516,7 +516,7 @@ export class ToolEvalManager {
     const res = await this.runOnce(spark, buildStopProgram(this._teOpts(spark, { runId })), { timeoutMs: 40_000 });
     if (res.ok && this.store.get(runId)?.status === "running") {
       // A detached watcher cannot settle the index. Keep the reservation if the host cannot confirm exit.
-      await this.checkRun(spark, runId);
+      await this.checkRun(spark, runId, { settleMissing: false });
       if (this.store.get(runId)?.status === "running") {
         return { ok: false, output: `${res.output.trim()}\nCould not confirm the run ended. Refresh its status before retrying.` };
       }
@@ -622,11 +622,17 @@ export class ToolEvalManager {
   }
 
   /** Settle a run whose watcher was lost: is it still alive, or how did it end? */
-  async checkRun(spark, runId) {
+  async checkRun(spark, runId, { settleMissing = true } = {}) {
     const res = await this.runOnce(spark, buildCheckProgram(this._teOpts(spark, { runId })), { timeoutMs: 40_000, stdoutOnly: true });
     if (!res.ok) return { state: "unknown" };
     const out = res.output.trim().split("\n").pop() ?? "";
     if (out === "ALIVE") return { state: "running" };
+    if (out === "GONE") {
+      // A missing directory is ambiguous while a launch is still being dispatched.
+      if (!settleMissing || this.activeJob(spark.id)?.id === runId) return { state: "unknown" };
+      this.store.update(runId, { status: "gone", finishedAt: this.now() });
+      return { state: "gone" };
+    }
     const m = /^EXIT=(-?\d+)$/.exec(out);
     if (!m) return { state: "unknown" };
     const code = Number.parseInt(m[1], 10);
