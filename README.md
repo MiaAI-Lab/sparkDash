@@ -1,7 +1,7 @@
 # sparkDash ⚡ — Multi-unit monitoring dashboard for NVIDIA DGX Spark
 
 <p align="center">
-  <a href="#latest-version-changelog"><img src="https://img.shields.io/badge/version-v2.91.0-2d9d78?style=flat-square" alt="Latest version: v2.91.0"></a>
+  <a href="#latest-version-changelog"><img src="https://img.shields.io/badge/version-v2.95.0-2d9d78?style=flat-square" alt="Latest version: v2.95.0"></a>
   <img src="https://img.shields.io/badge/platform-arm64-2d9d78?style=flat-square" alt="Platform: ARM64">
   <img src="https://img.shields.io/badge/React-19-58c4dc?style=flat-square&logo=react" alt="React 19">
   <img src="https://img.shields.io/badge/Express-5-000000?style=flat-square&logo=express" alt="Express 5">
@@ -14,7 +14,7 @@
 
 <p align="center"><sub>macOS (darwin) SSH collectors authored by <a href="https://github.com/MikeGibbsOnyx">C. Michael Gibbs</a> and <a href="https://x.com/nyxvoss_ai">Nyx Voss</a> (Onyx AI Labs) — <a href="https://github.com/MikeGibbsOnyx/sparkDash/commits?author=MikeGibbsOnyx">commits</a>. sparkDash by <a href="https://github.com/MiaAI-Lab">Mia's AI Lab</a>.</sub></p>
 
-> **New in v2.91.0:** Remove agent junk — find and clear what coding agents left behind, with a smart guess for each item; Storage Manager on Linux GPU hosts; ignis engines; macOS memory pressure; lighter GPU polling. [See the release highlights](#latest-version-changelog).
+> **New in v2.95.0:** Read-only NAS units (SMART, RAID, SSD cache, UPS); touchscreen Kiosk mode; LLM Servers view & 7 newly supported engines (DGPP, Basalt, REXL3, Lemonade, infernix, llama-swap, Project Maya); Fleet temperature tile & average chart; Traditional Chinese & Korean locales; upgraded median/band History charts; AMD APU unified memory & Intel Arc `i915` support; update notifications; 12-hour clock. [See the release highlights](#latest-version-changelog).
 
 sparkDash is a real-time web dashboard for one or more **NVIDIA DGX Spark (GB10)** machines in a single browser window. It streams GPU, CPU, unified memory, storage, network, and local LLM metrics — and lets you add, edit, reorder, or remove Sparks from the UI without restarts or code changes.
 
@@ -78,6 +78,16 @@ A **NAS** (Synology DSM, UGOS Pro, or any Linux box without a GPU) can be added 
 ---
 
 ## Latest version changelog
+
+### Version 2.95.0
+
+- **NAS units (read-only over SSH):** monitor Synology DSM, UGOS Pro, or GPU-less Linux boxes with per-drive SMART health/temps, RAID arrays, SSD cache, and UPS status.
+- **LLM Servers view & 7 new engines:** dedicated LLM Servers page with per-endpoint history and insights, active-port promotion, vLLM Req/s and 24h OK/fail counters, plus full support for **DGPP**, **Basalt**, **REXL3**, **Lemonade**, **infernix**, **llama-swap**, and **Project Maya** (plus llama.cpp router mode & `/metrics` fallback, Ollama `/api/ps` residency, faster SGLang polling, and TensorFold KV pool tokens).
+- **Touchscreen Kiosk mode & Fleet temperature:** compact touchscreen `/kiosk` layout with touch panels, stale-collector badges, and labeled chart axes; Fleet average line on Temps and a hideable Overview **Fleet temp** tile.
+- **Better History charts:** solid per-grid lines drawn at the median over a min–max band, plus Active avg excluding idle polls for decode and prefill.
+- **Languages & UI polish:** **Traditional Chinese (`zh-TW`)**, **Korean (`한국어`)**, comprehensive **Simplified Chinese (`zh-CN`)** coverage, opt-in **12-hour clock**, configurable unified-memory warning threshold, upstream update notifications, and opt-in JSON **Training** reports.
+- **Hardware & agents:** AMD APU unified-memory detection, Windows AMD iGPU carveout vs GTT separation, Intel Arc `i915` support, macOS SSH `macmon` fallback + AppleSMC temps + live agent network speeds + `/Volumes/*` drives, RoCE pressure vs loss separation, and native **Pi**, **OpenCode**, **Prime Agent**, and **oh-my-pi** harness session sources.
+- **Benchmarks & security:** Quality bench scoring v5 (Reasoning units & LaTeX stripping), DecodeBench thinking-mode prefill fix, Tool Eval PEP 610 update checks, and fail-closed remote auth when `SPARKDASH_ALLOW_OPEN_REMOTE=0` without a token.
 
 ### Version 2.91.0
 
