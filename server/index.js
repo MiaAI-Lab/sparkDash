@@ -983,6 +983,7 @@ registerToolEvalRoutes(app, {
   registry,
   manager: toolEvalManager,
   store: toolEvalStore,
+  modelRecovering: (id) => launcherRecovery?.recovering(id),
   allowRun: allowToolEval,
   principalKey,
   rejectLimited,
@@ -1105,19 +1106,24 @@ for (const action of ["start", "stop", "attach"]) {
     if (!spark) return;
     const launcher = launcherStore.get(spark.id, req.params.lid);
     if (!launcher) return res.status(404).json({ error: "Model not found" });
-    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
+    const recoveryStop = action === "stop" && launcherRecovery?.canStop(spark, launcher);
+    if (launcherRecovery?.recovering(spark.id) && !recoveryStop) {
+      return res.status(409).json({ error: "Model recovery in progress" });
+    }
     const limiter = action === "attach" ? allowLaunchProbe : allowLaunch;
     if (!limiter(principalKey(req))) {
       return rejectLimited(res, "Too many start/stop requests; try again shortly");
     }
-    const result = launcherManager.startJob(spark, launcher, action);
+    const result = recoveryStop
+      ? launcherRecovery.stopJob(spark, launcher)
+      : launcherManager.startJob(spark, launcher, action, launcherRecovery ? undefined : { recoveryRun: null });
     if (!result.ok) {
       return res.status(409).json({
         error: `Another job is running on this Spark (${result.active.action} ${result.active.launcherName}). Wait for it or cancel it first.`,
         active: result.active,
       });
     }
-    launcherRecovery?.onAction(spark, launcher, action);
+    if (!recoveryStop) launcherRecovery?.onAction(spark, launcher, action);
     res.status(202).json({ job: result.job });
   });
 }
@@ -1716,6 +1722,7 @@ app.post("/api/sparks/:id/llm/bench", async (req, res) => {
   try {
     if (!consumeBenchStartQuota(req, res)) return;
     const benchDebug = Boolean(getSettings().benchDebugTraces);
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const job = decodeBenchManager.start({
       sparkId: spark.id,
       lanIp: llmProbeHost(spark),
@@ -1896,6 +1903,7 @@ app.post("/api/sparks/:id/llm/prefill-bench", async (req, res) => {
 
   try {
     if (!consumeBenchStartQuota(req, res)) return;
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const job = prefillBenchManager.start({
       contextLength,
       sparkId: spark.id,
@@ -2089,6 +2097,7 @@ app.post("/api/sparks/:id/llm/quality-bench", async (req, res) => {
 
   try {
     if (!consumeBenchStartQuota(req, res)) return;
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const job = qualityBenchManager.start({
       sparkId: spark.id,
       lanIp: llmProbeHost(spark),
@@ -2302,6 +2311,7 @@ app.post("/api/sparks/:id/llm/quality-bench/:benchId/resume", async (req, res) =
   }
   try {
     if (!consumeBenchStartQuota(req, res)) return;
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const started = qualityBenchManager.resumeRun(spark.id, job.benchId, {
       lanIp: llmProbeHost(spark),
       apiKey: ctx.target.apiKey,
@@ -2362,6 +2372,7 @@ app.post("/api/sparks/:id/llm/showcase", (req, res) => {
   }
 
   try {
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const result = showcaseManager.start({
       sparkId: spark.id,
       lanIp: llmProbeHost(spark),

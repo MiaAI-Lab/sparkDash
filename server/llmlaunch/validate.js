@@ -19,7 +19,7 @@ function normalizeRecovery(value, port) {
   if (value == null) return null;
   const { backend, model, container, workers = [] } = value;
   if (!port || !["tensorfold", "vllm"].includes(backend) ||
-      typeof model !== "string" || !model.trim() || model !== model.trim() || model.length > 256 ||
+      typeof model !== "string" || !model.trim() || model !== model.trim() || model.length > 256 || /[\x00-\x1f\x7f]/.test(model) ||
       typeof container !== "string" || !CONTAINER_RE.test(container) ||
       !Array.isArray(workers) || workers.length > 7 || (backend === "vllm" && workers.length) ||
       workers.some((row) => !row || typeof row.sparkId !== "string" || !UNIT_RE.test(row.sparkId) ||

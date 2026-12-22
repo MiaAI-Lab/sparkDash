@@ -8,11 +8,12 @@ const competing = 'c'.repeat(64);
 const boot = 1_784_000_000;
 const startedAt = boot * 1000 + 1000;
 const finishedAt = startedAt + 30_000;
-const target = { backend: 'tensorfold', model: 'example/model', container: 'model-rank', port: 8000, head: false };
+const runToken = 'a'.repeat(24);
+const target = { backend: 'tensorfold', model: 'example/model', container: 'model-rank', port: 8000, head: false, runToken };
 const vllm = { ...target, backend: 'vllm', head: true };
 
 function container(state = {}, execIds = null) {
-  return { id, name: '/model-rank', execIds, state: {
+  return { id, name: '/model-rank', runToken, networkMode: 'host', ports: null, execIds, state: {
     Status: 'running', Running: true, Paused: false, Restarting: false, Dead: false,
     Pid: 11, ExitCode: 0, OOMKilled: false, Error: '', StartedAt: new Date(startedAt).toISOString(),
     FinishedAt: '0001-01-01T00:00:00Z', ...state,
@@ -38,10 +39,13 @@ const api = 'api 21 300 7';
 const engine = 'engine 31 400 21';
 
 function probe(config, previous, { inspect = container(), processes = '', events = [start], vacant = true } = {}) {
+  let observation = 0;
   return snapshotDockerRank('test-spark', config, previous, async (unit, command) => {
     assert.equal(unit, 'test-spark');
     const ok = (text) => `${text}\n__SPARKDASH_DOCKER_OK__`;
-    if (command.startsWith('{ docker inspect ')) return ok(JSON.stringify(inspect));
+    if (command.startsWith('{ docker inspect ')) {
+      return ok(JSON.stringify(Array.isArray(inspect) ? inspect[observation++] : inspect));
+    }
     if (command.startsWith('{ docker events ')) return ok(events.map(row => JSON.stringify(row)).join('\n'));
     const encoded = /^\{ bash -c "\$\(printf %s '([^']+)'/.exec(command)?.[1];
     if (encoded) {
@@ -114,7 +118,50 @@ test('vLLM certifies only the tracked serving exec exit in its unchanged idle co
   }
 });
 
+test('only the exact per-start label can arm a rank or certify its exit', async () => {
+  const previous = await probe(target);
+  for (const token of ['', 'b'.repeat(24)]) {
+    assert.equal(await probe(target, undefined, { inspect: { ...container(), runToken: token } }), null);
+    assert.equal(await probe(target, previous, {
+      inspect: { ...exited(1), runToken: token }, events: [start, die(1)],
+    }), null);
+  }
+});
+
+test('non-host heads must publish the expected TCP port to the same host port', async () => {
+  for (const config of [{ ...target, head: true }, vllm]) {
+    const inspect = { ...container(), networkMode: 'bridge' };
+    const processes = proc(api, engine);
+    for (const ports of [
+      { '8000/tcp': null },
+      { '8000/tcp': [{ HostPort: '8001' }] },
+      { '8001/tcp': [{ HostPort: '8000' }] },
+    ]) {
+      assert.equal(await probe(config, undefined, { inspect: { ...inspect, ports }, processes }), null);
+    }
+    assert.equal((await probe(config, undefined, {
+      inspect: { ...inspect, ports: { '8000/tcp': [{ HostPort: '8000' }] } }, processes,
+    })).state, 'healthy');
+  }
+});
+
+test('rank replacement or label mismatch during evidence collection invalidates the observation', async () => {
+  const stopped = exited(1);
+  const previous = await probe(target);
+  assert.equal(await probe(target, previous, {
+    inspect: [stopped, { ...stopped, id: competing }], events: [start, die(1)],
+  }), null);
+  assert.equal(await probe(vllm, undefined, {
+    inspect: [container(), { ...container(), runToken: '' }], processes: proc(api, engine),
+  }), null);
+  const serving = await probe(vllm, undefined, { processes: proc(api, engine) });
+  assert.equal(await probe(vllm, serving, {
+    inspect: [container(), container(), { ...container(), id: competing }], processes: proc(api),
+  }), null);
+});
+
 test('unsafe names and malformed or truncated evidence never qualify', async () => {
   assert.equal(await snapshotDockerRank('test-spark', { ...target, container: 'x; exit' }, undefined, () => assert.fail('must not execute')), null);
+  assert.equal(await snapshotDockerRank('test-spark', { ...target, runToken: 'A'.repeat(24) }, undefined, () => assert.fail('must not execute')), null);
   assert.equal(await snapshotDockerRank('test-spark', target, undefined, () => 'z'.repeat(65_537)), null);
 });

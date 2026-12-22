@@ -1,8 +1,9 @@
 const ID = /^[a-f0-9]{64}$/;
+const RUN_TOKEN = /^[a-f0-9]{24}$/;
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const TIMEOUT = 5_000;
 const MAX_OUTPUT = 65_536;
-const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"state":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"Paused":{{json .State.Paused}},"Restarting":{{json .State.Restarting}},"Dead":{{json .State.Dead}},"Pid":{{json .State.Pid}},"ExitCode":{{json .State.ExitCode}},"OOMKilled":{{json .State.OOMKilled}},"Error":{{if .State.Error}}true{{else}}""{{end}},"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}}},"execIds":{{json .ExecIDs}}}';
+const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"runToken":{{json (index .Config.Labels "io.sparkdash.recovery-run")}},"networkMode":{{json .HostConfig.NetworkMode}},"ports":{{if .State.Running}}{{json .NetworkSettings.Ports}}{{else}}{{json .HostConfig.PortBindings}}{{end}},"state":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"Paused":{{json .State.Paused}},"Restarting":{{json .State.Restarting}},"Dead":{{json .State.Dead}},"Pid":{{json .State.Pid}},"ExitCode":{{json .State.ExitCode}},"OOMKilled":{{json .State.OOMKilled}},"Error":{{if .State.Error}}true{{else}}""{{end}},"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}}},"execIds":{{json .ExecIDs}}}';
 const EVENT = '{"Action":{{json (index (split (printf "%s" .Action) ":") 0)}},"Actor":{"ID":{{json .Actor.ID}},"Attributes":{"exitCode":{{json (index .Actor.Attributes "exitCode")}},"execID":{{json (index .Actor.Attributes "execID")}}}},"TimeNano":{{.TimeNano}}}';
 
 const PROC = String.raw`
@@ -165,8 +166,9 @@ function unexpectedExit(code) {
 
 /** Read-only evidence; failures (including incomplete Docker history) never authorize a restart. */
 export async function snapshotDockerRank(unit, target, previous, exec) {
-  const { backend, model, port, container, head } = target;
-  if (typeof container !== 'string' || !NAME.test(container) || typeof model !== 'string' ||
+  const { backend, model, port, container, head, runToken } = target;
+  if (typeof runToken !== 'string' || !RUN_TOKEN.test(runToken) ||
+      typeof container !== 'string' || !NAME.test(container) || typeof model !== 'string' ||
       !model || model.length > 1024 || /[\x00-\x1f\x7f]/.test(model) || !Number.isInteger(port) ||
       port < 1 || port > 65535 || typeof head !== 'boolean' ||
       (backend !== 'tensorfold' && (backend !== 'vllm' || !head))) return null;
@@ -183,8 +185,15 @@ export async function snapshotDockerRank(unit, target, previous, exec) {
 
   async function inspect() {
     const info = JSON.parse(await run(`docker inspect --type container --format ${quote(INSPECT)} -- ${quote(container)}`));
-    if (!info || typeof info.id !== 'string' || !ID.test(info.id) || info.name !== `/${container}` || !info.state ||
+    if (!info || typeof info.id !== 'string' || !ID.test(info.id) || info.name !== `/${container}` ||
+        info.runToken !== runToken || !info.state ||
         (info.execIds !== null && (!Array.isArray(info.execIds) || !info.execIds.every(id => typeof id === 'string' && ID.test(id))))) return null;
+    // An exposed but unpublished port cannot serve the Spark host endpoint.
+    // Docker drops active bindings after exit; inspect returns their configured values then.
+    if (head && info.networkMode !== 'host') {
+      const bindings = info.ports?.[`${port}/tcp`];
+      if (!Array.isArray(bindings) || !bindings.some(binding => binding?.HostPort === String(port))) return null;
+    }
     const { Paused, Restarting, Dead, Error: error, StartedAt } = info.state;
     if (Paused !== false || Restarting !== false || Dead !== false || error !== '' ||
         typeof StartedAt !== 'string' || !Number.isFinite(Date.parse(StartedAt)) || Date.parse(StartedAt) <= 0) return null;
@@ -221,9 +230,9 @@ export async function snapshotDockerRank(unit, target, previous, exec) {
       if (die?.Action !== 'die' || rows.some(row => row.Action === 'exec_start') ||
           die.Actor.Attributes?.exitCode !== String(state.ExitCode) ||
           !(Math.floor(die.TimeNano / 1e6) >= Date.parse(state.FinishedAt))) return null;
+      if (head && (await run(bash(PORT, port))).trim() !== 'vacant') return null;
       const after = await inspect();
-      if (!after || !matchingRun(previous, after) || JSON.stringify(after.state) !== JSON.stringify(state) ||
-          (head && (await run(bash(PORT, port))).trim() !== 'vacant')) return null;
+      if (!after || !matchingRun(previous, after) || JSON.stringify(after.state) !== JSON.stringify(state)) return null;
       return { state: 'crashed', ...base, identity };
     }
 
@@ -256,8 +265,7 @@ export async function snapshotDockerRank(unit, target, previous, exec) {
 
     const rows = await events(info);
     if (!rows || rows.some(row => ['start', 'die'].includes(row.Action) && row !== rows[0])) return null;
-    // A launcher can reuse its idle container after a successful stop/start.
-    // Scope exec history to this invocation, not the previous serving runs.
+    // Scope exec history to the tracked invocation, ignoring earlier execs.
     const begin = previous.execId ? rows.findIndex(row => row.Action === 'exec_create' &&
       row.Actor.Attributes?.execID === previous.execId) : 0;
     if (begin < 0) return null;
@@ -273,10 +281,10 @@ export async function snapshotDockerRank(unit, target, previous, exec) {
     if (!confirmed || confirmed.boot !== boot || confirmed.hz !== hz || !sameProcess(confirmed.init, init) ||
         confirmed.engines.length || (apiSurvives ? !sameProcess(confirmed.api, api) : !!confirmed.api) ||
         (root && !sameProcess(execRoot(confirmed), root))) return null;
+    if (!apiSurvives && (await run(bash(PORT, port))).trim() !== 'vacant') return null;
     const final = await inspect();
     if (!final || final.id !== info.id || JSON.stringify(final.state) !== JSON.stringify(state) ||
-        JSON.stringify(final.execIds) !== JSON.stringify(info.execIds) ||
-        (!apiSurvives && (await run(bash(PORT, port))).trim() !== 'vacant')) return null;
+        JSON.stringify(final.execIds) !== JSON.stringify(info.execIds)) return null;
     return { state: 'crashed', ...base, identity: previous.identity };
   } catch {
     // Transport errors, malformed or truncated output, and inaccessible proc data

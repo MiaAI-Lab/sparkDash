@@ -7,7 +7,6 @@ const OUTAGE_MS = 60_000;
 const START_TIMEOUT_MS = 20 * 60_000;
 const STOP_TIMEOUT_MS = 16 * 60_000;
 const COOLDOWN_MS = 60 * 60_000;
-const CLOCK_SKEW_MS = 5_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 async function request(deployment, path, signal, body) {
@@ -77,11 +76,14 @@ async function verifiedReply(deployment, signal) {
     await response.body?.cancel();
     return false;
   }
-  const data = (await readBody(response)).split(/\r?\n/).filter((line) => line.startsWith("data:"));
-  if (data.pop()?.slice(5).trim() !== "[DONE]") return false;
+  const frames = (await readBody(response)).replace(/\r\n?/g, "\n").split("\n\n");
+  if (frames.pop()?.trim()) return false; // EOF does not dispatch an incomplete SSE event.
+  const data = frames.map((frame) => frame.split("\n").filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).replace(/^ /, "")).join("\n")).filter(Boolean);
+  if (data.pop()?.trim() !== "[DONE]") return false;
   let replied = false;
   for (const line of data) {
-    const chunk = JSON.parse(line.slice(5));
+    const chunk = JSON.parse(line);
     if (chunk.error || chunk.model !== model) return false;
     replied ||= Boolean(chunk.choices?.[0]?.delta?.content?.trim());
   }
@@ -109,10 +111,29 @@ export class LauncherRecovery {
   stop() {
     clearInterval(this.timer);
     this.abort.abort();
+    for (const target of this.targets.values()) {
+      if (target.attempt) {
+        this.recordEvent(target, target.attempt, "failed", "error", "Dashboard shut down during recovery; check the launcher before restarting manually.");
+        target.attempt = null;
+      }
+    }
   }
 
   recovering(id) {
     return [...this.targets.values()].some((target) => target.recovering && target.ids.includes(id));
+  }
+
+  canStop(spark, launcher) {
+    const target = this.targets.get(spark.id);
+    return target?.recovering && target.launcherId === launcher.id;
+  }
+
+  stopJob(spark, launcher) {
+    const target = this.targets.get(spark.id);
+    target.stopRequested = true;
+    const active = this.manager.activeJob(spark.id);
+    if (active?.action === "stop") return { ok: true, job: this.manager.summary(active) };
+    return this.manager.startJob(spark, launcher, "stop");
   }
 
   forget(id) {
@@ -129,7 +150,11 @@ export class LauncherRecovery {
     if (!job) return;
     const target = { headId: spark.id, launcherId: launcher.id, job, deadline: this.now() + START_TIMEOUT_MS };
     const deployment = this.deployment(target);
-    if (!deployment) return;
+    if (!deployment) {
+      this.recordEvent(target, { launcher }, "skipped", "warn",
+        "Auto-recovery could not arm: check the monitored API port and configured head/worker topology.");
+      return;
+    }
     target.ids = deployment.ranks.map(({ unit }) => unit.id);
     target.signature = deployment.signature;
     for (const id of target.ids) this.forget(id);
@@ -162,7 +187,7 @@ export class LauncherRecovery {
   }
 
   current(target) {
-    if (this.abort.signal.aborted || this.targets.get(target.headId) !== target) return null;
+    if (this.abort.signal.aborted || target.stopRequested || this.targets.get(target.headId) !== target) return null;
     const deployment = this.deployment(target);
     return deployment?.signature === target.signature ? deployment : null;
   }
@@ -171,17 +196,17 @@ export class LauncherRecovery {
     this.record({ sparkId: target.headId, type: `llm.recovery.${suffix}`, severity, message: `${deployment.launcher.name}: ${message}` });
   }
 
-  async observe(deployment, witness) {
+  async observe(deployment, runToken, witness) {
     return Promise.all(deployment.ranks.map(({ unit, head, container }, i) => snapshotDockerRank(unit, {
-      backend: deployment.backend, model: deployment.model, port: deployment.launcher.port, container, head,
+      backend: deployment.backend, model: deployment.model, port: deployment.launcher.port, container, head, runToken,
     }, witness?.[i], this.manager.exec)));
   }
 
   async readyWitness(target, deployment) {
-    if (!target.job.launched || ["failed", "cancelled"].includes(target.job.status) || !await expectedModel(deployment, this.abort.signal)) return null;
-    const ranks = await this.observe(deployment);
-    return ranks.every((rank, i) => rank?.state === "healthy" && rank.startedAt >= target.job.startedAt - CLOCK_SKEW_MS &&
-      rank.identity !== target.witness?.[i]?.identity) ? ranks : null;
+    if (!target.job.launched || !target.job.recoveryRun || target.job.status === "failed" ||
+        !await expectedModel(deployment, this.abort.signal)) return null;
+    const ranks = await this.observe(deployment, target.job.recoveryRun);
+    return ranks.every((rank, i) => rank?.state === "healthy" && rank.identity !== target.witness?.[i]?.identity) ? ranks : null;
   }
 
   blockedElsewhere(target) {
@@ -215,6 +240,8 @@ export class LauncherRecovery {
     const at = this.now();
     if (!target.witness && at >= target.deadline) {
       this.targets.delete(target.headId);
+      this.recordEvent(target, deployment, "skipped", "warn",
+        "Auto-recovery could not arm: no healthy deployment with matching launcher ownership was observed.");
       return;
     }
     const signal = this.abort.signal;
@@ -238,9 +265,9 @@ export class LauncherRecovery {
     if (!this.current(target) || this.blockedElsewhere(target)) return;
     target.recovering = true;
     try {
-      const evidence = await this.observe(deployment, target.witness);
-      const canRecover = evidence.every((rank) => rank?.state === "crashed");
-      if (!canRecover || await health(deployment, signal) !== "down" || !this.current(target) || this.blockedElsewhere(target)) return;
+      if (await health(deployment, signal) !== "down") return;
+      const evidence = await this.observe(deployment, target.job.recoveryRun, target.witness);
+      if (!evidence.every((rank) => rank?.state === "crashed") || !this.current(target) || this.blockedElsewhere(target)) return;
       await this.recover(target, deployment);
     } finally {
       target.recovering = false;
@@ -249,7 +276,8 @@ export class LauncherRecovery {
   }
 
   async runJob(target, deployment, action) {
-    const result = this.manager.startJob(deployment.head, deployment.launcher, action);
+    const options = action === "stop" ? { recoveryRun: target.job.recoveryRun } : undefined;
+    const result = this.manager.startJob(deployment.head, deployment.launcher, action, options);
     const job = this.manager.latestJob(target.headId);
     if (!result.ok || job?.id !== result.job.id) throw new Error(`could not ${action} registered launcher`);
     if (action === "start") return job;
@@ -261,6 +289,7 @@ export class LauncherRecovery {
 
   async recover(target, deployment) {
     const { backend } = deployment;
+    target.attempt = deployment;
     this.recordEvent(target, deployment, "started", "warn", backend === "tensorfold"
       ? "Model rank containers exited unexpectedly; attempting one deployment restart"
       : "Serving process crashed inside its running container; attempting one deployment restart");
@@ -273,11 +302,11 @@ export class LauncherRecovery {
       phase = "Stream verification";
       const deadline = this.now() + START_TIMEOUT_MS;
       const signal = this.abort.signal;
-      while (this.now() < deadline && this.current(target) && !["failed", "cancelled"].includes(target.job.status)) {
+      while (this.now() < deadline && this.current(target) && target.job.status !== "failed") {
         if (await health(deployment, signal) === "ready") {
           const witness = await this.readyWitness(target, deployment);
           if (witness) {
-            if (!await verifiedReply(deployment, signal) || !this.current(target)) break;
+            if (!await verifiedReply(deployment, signal) || !this.current(target) || target.job.status === "failed") break;
             target.witness = witness;
             target.cooldown = this.now() + COOLDOWN_MS;
             this.recordEvent(target, deployment, "completed", "success", "Restart verified by a streamed reply from the expected model");
@@ -289,7 +318,15 @@ export class LauncherRecovery {
       throw new Error("expected model did not complete a streamed reply");
     } catch {
       target.failed = true;
-      this.recordEvent(target, deployment, "failed", "error", `${phase} failed; inspect the launcher output and restore manually. Auto-recovery is disarmed until a manual Start.`);
+      if (target.attempt) {
+        if (target.stopRequested) {
+          this.recordEvent(target, deployment, "cancelled", "info", "Auto-recovery cancelled by an operator Stop.");
+        } else {
+          this.recordEvent(target, deployment, "failed", "error", `${phase} failed; inspect the launcher output and restore manually. Auto-recovery is disarmed until a manual Start.`);
+        }
+      }
+    } finally {
+      target.attempt = null;
     }
   }
 }

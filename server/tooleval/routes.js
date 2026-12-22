@@ -34,7 +34,7 @@ function portOf(spark, body) {
  *   GET  …/runs/:rid, …/stream, …/result                  one run, its live output, its full result
  *   POST …/runs/:rid/(attach|stop|refresh), DELETE …/runs/:rid, DELETE …/watch
  */
-export function registerToolEvalRoutes(app, { registry, manager, store, allowRun, principalKey, rejectLimited }) {
+export function registerToolEvalRoutes(app, { registry, manager, store, modelRecovering, allowRun, principalKey, rejectLimited }) {
   const base = "/api/sparks/:id/tool-eval";
 
   const sparkOr404 = (req, res) => {
@@ -169,6 +169,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
   app.post(`${base}/runs`, async (req, res) => {
     const spark = sparkOr404(req, res);
     if (!spark) return;
+    if (modelRecovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     if (!allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");
     const prepared = prepare(req, res, spark);
     if (!prepared) return;
@@ -236,6 +237,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, allowRun
   app.post(`${base}/runs/:rid/attach`, (req, res) => {
     const spark = sparkOr404(req, res);
     if (!spark) return;
+    if (modelRecovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const run = runOr404(req, res, spark);
     if (!run) return;
     if (!allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");

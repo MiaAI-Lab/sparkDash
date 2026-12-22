@@ -896,7 +896,26 @@ Set `SPARKDASH_AUTO_RECOVERY=1` in the dashboard's environment (or its Compose `
 }
 ```
 
-Use `backend: "vllm"` with no `workers` for a single-server vLLM launcher. Use actual unit IDs and exact Docker container names. Each TensorFold worker must be paired to the head in SparkDash, and the head's registered start/stop scripts must control the entire deployment. For vLLM, recovery supports `vllm serve` and its `EngineCore` launched via a single Docker exec in the named Linux container. The launch user's existing Docker access and direct HTTP access to the head's API are required; a separately pinned LLM host is not supported.
+Use `backend: "vllm"` with no `workers` for a single-server vLLM launcher. Use actual unit IDs and exact Docker container names. Each TensorFold worker must be paired to the head in SparkDash. The head's registered start/stop scripts must control the entire deployment. For vLLM, recovery supports `vllm serve` with `EngineCore` in the named Linux container, including a single Docker exec into an idle container. Use host networking or publish the API port to the same port number. The launch user needs Docker access and the dashboard must reach the head's API directly; a separately pinned LLM host is not supported.
+
+For each managed Start, SparkDash supplies `SPARKDASH_RECOVERY_RUN`. The start script must create each rank with the same Docker label, forwarding the value to remote worker launch commands. For example, add this option to the existing `docker run` command (before the image):
+
+```bash
+--label "io.sparkdash.recovery-run=$SPARKDASH_RECOVERY_RUN"
+```
+
+Docker labels are immutable: recreate an idle vLLM container on a new managed Start. An unlabelled or differently labelled container never arms recovery. A managed stop also receives `SPARKDASH_RECOVERY_RUN`, set to the **failed** run's token. The stop script must check each rank's label and act on its immutable Docker ID, never stop a rank by name after resolving its ID. Apply this check to each rank before changing anything. For example, the check on one rank is:
+
+```bash
+id=$(docker inspect --type container --format '{{.Id}}' "$container") || exit 1
+if [ -n "${SPARKDASH_RECOVERY_RUN:-}" ]; then
+  run=$(docker inspect --format '{{index .Config.Labels "io.sparkdash.recovery-run"}}' "$id") || exit 1
+  [ "$run" = "$SPARKDASH_RECOVERY_RUN" ] || exit 1
+fi
+# Use "$id" for the registered launcher's stop/cleanup, not "$container".
+```
+
+A normal manual Stop has no token and cancels an in-flight recovery for its launcher. Start scripts must refuse a conflicting deployment instead of replacing an unrelated running container. Stop scripts must refuse a rank that has already restarted. Use SparkDash to coordinate lifecycle changes; for out-of-band maintenance, disarm the launcher before manipulating its containers. Docker reports only recent lifecycle history; if the daemon no longer has the matching start/exit events, SparkDash refuses automatic recovery.
 
 Use **Start** from SparkDash to arm recovery. SparkDash must see the newly started Docker rank(s), the expected model ID and a healthy `/health`. It won't adopt workloads started outside the dashboard or resume an old recovery attempt after a dashboard restart. To rearm an already-running deployment after restarting SparkDash, use **Stop** then **Start** during a maintenance window. To disable a launcher, set `"recovery": null`.
 

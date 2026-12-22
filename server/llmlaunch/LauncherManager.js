@@ -226,7 +226,7 @@ export class LauncherManager {
    * @param {"start"|"stop"|"attach"} action
    * @returns {{ ok: true, job: object } | { ok: false, reason: string, active?: object }}
    */
-  startJob(spark, launcher, action) {
+  startJob(spark, launcher, action, { recoveryRun = action === "start" && launcher.recovery ? crypto.randomBytes(12).toString("hex") : null } = {}) {
     const active = this.activeJob(spark.id);
     if (active) {
       // A stop script is real work in flight: never run two at once. A start/attach job is only a
@@ -240,13 +240,13 @@ export class LauncherManager {
     let maxMs;
     const nonce = crypto.randomBytes(12).toString("hex");
     if (action === "start") {
-      cmd = buildStartCommand({ id: launcher.id, dir: launcher.dir, script: launcher.startScript, nonce });
+      cmd = buildStartCommand({ id: launcher.id, dir: launcher.dir, script: launcher.startScript, nonce, recoveryRun });
       maxMs = START_WATCH_MAX_MS;
     } else if (action === "attach") {
       cmd = buildAttachCommand({ id: launcher.id, nonce });
       maxMs = START_WATCH_MAX_MS;
     } else {
-      cmd = buildStopCommand({ id: launcher.id, dir: launcher.dir, script: launcher.stopScript, nonce });
+      cmd = buildStopCommand({ id: launcher.id, dir: launcher.dir, script: launcher.stopScript, nonce, recoveryRun });
       maxMs = STOP_MAX_MS;
     }
     const markerPrefix = exitPrefix(nonce);
@@ -256,6 +256,7 @@ export class LauncherManager {
       sparkId: spark.id,
       launcherId: launcher.id,
       launcherName: launcher.name,
+      recoveryRun,
       action,
       status: "running",
       exitCode: null,

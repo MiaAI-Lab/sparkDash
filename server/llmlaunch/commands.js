@@ -171,7 +171,13 @@ kill $J 2>/dev/null
 rm -f "$4"
 `;
 
-export function buildStartCommand({ id, dir, script, nonce }) {
+function recoveryEnv(runToken) {
+  if (!runToken) return "unset SPARKDASH_RECOVERY_RUN";
+  if (!/^[a-f0-9]{24}$/.test(runToken)) throw new Error("invalid launcher recovery token");
+  return `export SPARKDASH_RECOVERY_RUN='${runToken}'`;
+}
+
+export function buildStartCommand({ id, dir, script, nonce, recoveryRun }) {
   assertNonce(nonce);
   const program = `
 ${paths(id, nonce)}
@@ -197,6 +203,7 @@ if alive; then
 else
   rm -f "$X" "$P"; : > "$L"
   echo "[sparkdash] starting ${dir}/${script} as $(id -un)" >> "$L"
+  ${recoveryEnv(recoveryRun)}
   newsid bash -c "$WRAP" _ '${script}' "$X" "$L" "$LD/${id}.fifo" >> "$L" 2>&1 < /dev/null 9>&- &
   PID=$!
   PST=$(pstart "$PID")
@@ -230,7 +237,7 @@ mark "$C"
   return wrap(program);
 }
 
-export function buildStopCommand({ id, dir, script, nonce }) {
+export function buildStopCommand({ id, dir, script, nonce, recoveryRun }) {
   assertNonce(nonce);
   const program = `
 ${markerFn(nonce)}
@@ -240,6 +247,7 @@ check_script '${script}'; RC=$?
 if [ $RC -ne 0 ]; then [ $RC -eq 2 ] && RC=127 || RC=126; mark $RC; exit 0; fi
 echo "[sparkdash] running ${dir}/${script} as $(id -un)"
 P0=$(ppidof $$)
+${recoveryEnv(recoveryRun)}
 newsid bash -c 'if [ -x "./$1" ]; then "./$1"; else bash "./$1"; fi' _ '${script}' < /dev/null &
 SP=$!
 while kill -0 "$SP" 2>/dev/null; do
