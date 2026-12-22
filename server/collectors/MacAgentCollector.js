@@ -20,6 +20,7 @@ import { MacSystemCollector, macGpuAvailability, macThermalThrottling } from "./
 import { tagCollectionResult } from "./SystemCollector.js";
 import { isAllowedTargetHost, assertAllowedTarget, pinnedLookup } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
+import { estimateSystemPowerW } from "./macModelPower.js";
 
 export const MAC_AGENT_DEFAULT_PORT = 8790;
 const SNAPSHOT_TTL_MS = 1500;
@@ -267,7 +268,8 @@ export class MacAgentCollector extends MacSystemCollector {
     // from a measured 0 W / 0% and drags fleet energy down as if measured.
     const usage = read && Number.isFinite(gpu.activePercent) ? Math.round(gpu.activePercent) : null;
     const draw = read && Number.isFinite(gpu.powerW) ? gpu.powerW : null;
-    const systemDraw = read && Number.isFinite(gpu.combinedPowerW) ? gpu.combinedPowerW : null;
+    const packageW = read && Number.isFinite(gpu.combinedPowerW) ? gpu.combinedPowerW : null;
+    const systemEstimate = estimateSystemPowerW({ model: snapshot.host?.model, packageW });
     const gpuTemp = finiteTemperature(gpu.temperature) ? gpu.temperature : null;
     const gpuTempSource = gpuTemp != null && typeof gpu.temperatureSource === "string" && gpu.temperatureSource ? gpu.temperatureSource : null;
     return tagCollectionResult({
@@ -275,7 +277,12 @@ export class MacAgentCollector extends MacSystemCollector {
       temperature: gpuTemp,
       temperatureSource: gpuTempSource,
       usage,
-      power: { draw, limit: 0, systemDraw },
+      power: {
+        draw,
+        limit: 0,
+        systemDraw: systemEstimate?.watts ?? packageW,
+        systemPowerSource: systemEstimate?.source ?? (packageW == null ? null : "powermetrics"),
+      },
       vram: {
         used: mem.used ?? 0,
         total: mem.total ?? 0,
