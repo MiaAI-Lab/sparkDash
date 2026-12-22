@@ -169,7 +169,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, modelRec
   app.post(`${base}/runs`, async (req, res) => {
     const spark = sparkOr404(req, res);
     if (!spark) return;
-    if (modelRecovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
+    if (modelRecovering()) return res.status(409).json({ error: "Model recovery in progress" });
     if (!allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");
     const prepared = prepare(req, res, spark);
     if (!prepared) return;
@@ -237,7 +237,7 @@ export function registerToolEvalRoutes(app, { registry, manager, store, modelRec
   app.post(`${base}/runs/:rid/attach`, (req, res) => {
     const spark = sparkOr404(req, res);
     if (!spark) return;
-    if (modelRecovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
+    if (modelRecovering()) return res.status(409).json({ error: "Model recovery in progress" });
     const run = runOr404(req, res, spark);
     if (!run) return;
     if (!allowRun(principalKey(req))) return rejectLimited(res, "Too many requests; try again shortly");

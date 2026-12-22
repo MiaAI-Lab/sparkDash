@@ -349,6 +349,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
     // A live port nobody can claim says nothing about this card, so it is not called Stopped either.
     const unclaimed = l.port != null && unclaimedPorts.includes(l.port);
     const mine = job?.launcherId === l.id;
+    const stopDisabled = !online || (busy && !(mine && job.automatic));
     const pending = confirm?.id === l.id ? confirm : null;
     const other = pending?.kind === "switch" ? byId.get(pending.otherId) : null;
     return (
@@ -431,7 +432,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
                   <button
                     type="button"
                     className="btn btn--sm btn--danger"
-                    disabled={busy || !online}
+                    disabled={stopDisabled}
                     onClick={() => setConfirm({ kind: "stop", id: l.id })}
                   >
                     {t("models.stop")}
@@ -442,7 +443,7 @@ function LlmModelsPanelFor({ spark, className }: { spark: SparkSnapshot; classNa
                   <button
                     type="button"
                     className="btn btn--sm"
-                    disabled={busy || !online}
+                    disabled={stopDisabled}
                     onClick={() => setConfirm({ kind: "stop", id: l.id })}
                     title={t("models.stopHelp", { script: l.stopScript })}
                   >

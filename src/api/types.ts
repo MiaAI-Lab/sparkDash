@@ -3041,6 +3041,8 @@ export interface LauncherJob {
   launcherId: string;
   launcherName: string;
   action: LauncherAction;
+  /** Guarded automatic Stop; requesting Stop still cancels the pending restart. */
+  automatic?: true;
   status: LauncherJobStatus;
   exitCode: number | null;
   startedAt: number;

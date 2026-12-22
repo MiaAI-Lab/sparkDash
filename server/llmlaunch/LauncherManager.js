@@ -173,6 +173,7 @@ export class LauncherManager {
       launcherId: job.launcherId,
       launcherName: job.launcherName,
       action: job.action,
+      ...(job.action === "stop" && job.recoveryRun ? { automatic: true } : {}),
       status: job.status,
       exitCode: job.exitCode,
       startedAt: job.startedAt,

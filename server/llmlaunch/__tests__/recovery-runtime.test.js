@@ -538,7 +538,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
     await api(`/api/sparks/${deepseek.units[0]}/llm/showcase`, {
       method: "POST", data: { port: deepseek.port, modelId: deepseek.model, prompts: ["Ready?"] }, status: 409,
     });
-    await api(`/api/sparks/${deepseek.units[0]}/tool-eval/runs`, { method: "POST", status: 409 });
+    await api(`/api/sparks/${vllm.units[0]}/tool-eval/runs`, { method: "POST", status: 409 });
     cancelledStream.content();
     await dispatchers[0].requestStop();
     await until("manual Stop before stream ends", () => deepseek.actions.length >= streamActions.length);
@@ -577,6 +577,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
         const { error, active: job } = await dispatchers[1].requestStop(409);
         assert.match(error, /Automatic restart cancelled/);
         assert.equal(job.status, "running");
+        assert.equal(job.automatic, true);
         const { job: active } = await api(`${dispatchers[1].route}/jobs/${job.id}`);
         assert.equal(active.id, job.id);
       }

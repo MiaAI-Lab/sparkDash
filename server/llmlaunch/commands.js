@@ -92,7 +92,10 @@ end_start_group() {
   if alive; then
     kill -TERM -- "-$PID" 2>/dev/null
     n=0; while alive && [ $n -lt 10 ]; do sleep 0.5; n=$((n+1)); done
-    alive && kill -KILL -- "-$PID" 2>/dev/null
+    if alive; then
+      kill -KILL -- "-$PID" 2>/dev/null
+      n=0; while alive && [ $n -lt 10 ]; do sleep 0.5; n=$((n+1)); done
+    fi
   fi
   if alive; then return 1; fi
   rm -f "$P"

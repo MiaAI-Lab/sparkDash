@@ -172,6 +172,35 @@ test("manual Stop fences a delayed automatic Start before it runs the script", a
   }
 });
 
+test("manual Stop runs cleanup after a TERM-resistant replacement is killed", async () => {
+  const home = tmpDir("sd-home-");
+  let pid;
+  try {
+    const llm = path.join(home, "llm");
+    writeScript(llm, "start.sh", "trap '' TERM; echo $$ > leader; while :; do sleep 1; done");
+    writeScript(llm, "stop.sh", "touch cleaned");
+    const { mgr } = realManager(home);
+    const launcher = mgr.store.add(spark.id, { name: "Demo", dir: llm }).launcher;
+    const run = "a".repeat(24);
+    mgr.startJob(spark, launcher, "start", { recoveryRun: run });
+    await until(() => fs.existsSync(path.join(llm, "leader")));
+    pid = readPid(home, launcher);
+    mgr.startJob(spark, launcher, "stop", { cancelRun: run });
+    const stopped = await until(() => {
+      const job = mgr.latestJob(spark.id);
+      return job.status !== "running" && job;
+    }, 13_000);
+    assert.equal(stopped.status, "completed");
+    assert.equal(fs.existsSync(path.join(llm, "cleaned")), true);
+    pid = undefined;
+  } finally {
+    if (pid > 0) {
+      try { process.kill(-pid, "SIGKILL"); } catch { /* the test's group already exited */ }
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("start streams the script output and reports exit 0 without leaking the exit marker", async () => {
   const home = tmpDir("sd-home-");
   const llm = path.join(home, "llm");

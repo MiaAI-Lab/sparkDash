@@ -188,6 +188,23 @@ describe("starting a model while another one runs", () => {
     expect(runLauncher).toHaveBeenCalledWith("s1", "b", "start");
   });
 
+  it("allows Stop on the model whose automatic Stop it adopts, but not another model", async () => {
+    fetchLaunchers.mockResolvedValue({
+      launchers: [launcher("a", "Alpha"), launcher("b", "Beta")],
+      job: job({ launcherId: "a", launcherName: "Alpha", action: "stop", automatic: true }),
+      statuses: { a: "stopped", b: "stopped" },
+    });
+    runLauncher.mockRejectedValueOnce(new Error("Automatic restart cancelled; Stop is already running."));
+    const { container } = render(<LlmModelsPanel spark={makeSpark("s1")} />);
+    await flush();
+    const stops = [...container.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Stop");
+    expect(stops.map((stop) => stop.disabled)).toEqual([false, true]);
+    act(() => stops[0].click());
+    await act(async () => button(container, "Stop")!.click());
+    expect(runLauncher).toHaveBeenCalledExactlyOnceWith("s1", "a", "stop");
+    expect(container.textContent).toContain("Automatic restart cancelled");
+  });
+
   it("Stop it, then start still stops the running one first", async () => {
     const container = await askToStartBeta();
     await act(async () => button(container, "Stop it, then start")!.click());

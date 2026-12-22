@@ -446,7 +446,7 @@ const launcherRecovery = process.env.SPARKDASH_AUTO_RECOVERY === "1" ? new Launc
   manager: launcherManager,
   getUnit: (id) => registry.getSpark(id),
   apiKey: resolveLlmApiKey,
-  blocked: (id) => llmBenchActive(id) || customBenchActive(),
+  blocked: (id) => llmBenchActive(id) || toolEvalStore.hasRunningRun() || customBenchActive(),
   record: recordEvent,
 }) : null;
 
@@ -990,7 +990,8 @@ registerToolEvalRoutes(app, {
   registry,
   manager: toolEvalManager,
   store: toolEvalStore,
-  modelRecovering: (id) => launcherRecovery?.recovering(id),
+  // Tool Eval can use arbitrary base URLs, including an alias of a different unit.
+  modelRecovering: () => launcherRecovery?.recovering(),
   allowRun: allowToolEval,
   principalKey,
   rejectLimited,

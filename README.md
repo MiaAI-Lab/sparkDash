@@ -919,7 +919,7 @@ A normal manual Stop has no token. A Stop request during recovery cancels the pe
 
 Use **Start** from SparkDash to arm recovery. SparkDash must see the newly started Docker rank(s), the expected model ID and a healthy `/health`. It won't adopt workloads started outside the dashboard or resume an old recovery attempt after a dashboard restart. To rearm an already-running deployment after restarting SparkDash, use **Stop** then **Start** during a maintenance window. To disable a launcher, set `"recovery": null`.
 
-After a minute of continuous API failure, SparkDash checks for a crash of the same deployment. It ignores GPU warnings alone, performs one guarded stop/start, and logs success in **Activity** only after the expected model returns a visible reply in a completed stream. A failed restart is disarmed until a manual Start. A successful recovery has a one-hour cooldown. Recovery interrupts requests on that deployment; it doesn't reboot hosts or change GPU settings.
+After a minute of continuous API failure, SparkDash checks for a crash of the same deployment. It ignores GPU warnings alone, performs one guarded stop/start, and logs success in **Activity** only after the expected model returns a visible reply in a completed stream. A failed restart is disarmed until a manual Start. A successful recovery has a one-hour cooldown. Recovery interrupts requests on that deployment; it doesn't reboot hosts or change GPU settings. Recovery waits for built-in benchmarks that could target the deployment. If a detached Tool Eval run still shows as running, refresh or stop it before expecting recovery to resume.
 
 ---
 

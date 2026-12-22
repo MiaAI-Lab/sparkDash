@@ -136,7 +136,11 @@ test("store: run ids, index order, result cache round trip, spark removal", () =
   store.saveResult(id1, JSON.stringify({ final_score: 9 }));
   assert.equal(JSON.parse(store.loadResult(id1)).final_score, 9);
   assert.equal(store.loadResult("../x"), null);
-  assert.equal(new ToolEvalStore({ file: path.join(dir, "runs.json"), resultsDir: path.join(dir, "res") }).list().length, 2);
+  const reloaded = new ToolEvalStore({ file: path.join(dir, "runs.json"), resultsDir: path.join(dir, "res") });
+  assert.equal(reloaded.list().length, 2);
+  assert.equal(reloaded.hasRunningRun(), true, "running reservations survive a watcher or dashboard restart");
+  reloaded.update(id2, { status: "completed" });
+  assert.equal(reloaded.hasRunningRun(), false);
   store.removeSpark("s1");
   assert.equal(store.get(id1), null);
   assert.equal(store.loadResult(id1), null);
