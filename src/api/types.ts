@@ -3000,11 +3000,12 @@ export interface ActivityEvent {
 
 // ─── User-registered LLM launchers (start.sh / stop.sh) ───
 export type LauncherRecovery = {
-  backend: "tensorfold" | "vllm";
   model: string;
   container: string;
-  workers?: { sparkId: string; container: string }[];
-};
+} & (
+  | { backend: "tensorfold"; workers?: { sparkId: string; container: string }[] }
+  | { backend: "vllm"; workers?: [] }
+);
 
 export interface LlmLauncher {
   id: string;

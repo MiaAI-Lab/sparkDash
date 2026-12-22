@@ -46,7 +46,7 @@ async function health(deployment, signal) {
   } catch (error) {
     // A convincing Docker witness is still required. Unknown HTTP failures
     // (including wrong path/auth) must not accumulate an outage window.
-    return ["ECONNREFUSED", "ECONNRESET"].includes(error.cause?.code) || error.name === "TimeoutError"
+    return ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(error.cause?.code) || error.name === "TimeoutError"
       ? "down" : "unknown";
   }
 }
@@ -120,7 +120,10 @@ export class LauncherRecovery {
   }
 
   recovering(id) {
-    return [...this.targets.values()].some((target) => target.recovering && target.ids.includes(id));
+    for (const target of this.targets.values()) {
+      if (target.recovering && (id === undefined || target.ids.includes(id))) return true;
+    }
+    return false;
   }
 
   canStop(spark, launcher) {
@@ -132,8 +135,11 @@ export class LauncherRecovery {
     const target = this.targets.get(spark.id);
     target.stopRequested = true;
     const active = this.manager.activeJob(spark.id);
-    if (active?.action === "stop") return { ok: true, job: this.manager.summary(active) };
-    return this.manager.startJob(spark, launcher, "stop");
+    if (active?.action === "stop") {
+      return { ok: false, active: this.manager.summary(active),
+        error: "Automatic restart cancelled; Stop is already running. Retry Stop if it fails." };
+    }
+    return this.manager.startJob(spark, launcher, "stop", { cancelRun: target.replacementRun });
   }
 
   forget(id) {
@@ -176,7 +182,7 @@ export class LauncherRecovery {
       }
     }
     // Two units cannot declare the same physical host and port as separate ranks.
-    const locations = ranks.map(({ unit }) => unit.isLocal ? ["local"] : [unit.ssh?.host ?? unit.lanIp, unit.ssh?.port ?? 22]);
+    const locations = ranks.map(({ unit }) => unit.isLocal ? ["local"] : [unit.ssh?.host || unit.lanIp, unit.ssh?.port || 22]);
     if (new Set(locations.map((location) => JSON.stringify(location))).size !== ranks.length) return null;
     const host = llmProbeHost(head);
     if (!host) return null;
@@ -203,7 +209,7 @@ export class LauncherRecovery {
   }
 
   async readyWitness(target, deployment) {
-    if (!target.job.launched || !target.job.recoveryRun || target.job.status === "failed" ||
+    if (!target.job.recoveryRun || target.job.status === "failed" ||
         !await expectedModel(deployment, this.abort.signal)) return null;
     const ranks = await this.observe(deployment, target.job.recoveryRun);
     return ranks.every((rank, i) => rank?.state === "healthy" && rank.identity !== target.witness?.[i]?.identity) ? ranks : null;
@@ -299,6 +305,7 @@ export class LauncherRecovery {
       phase = "Start";
       if (!this.current(target) || this.blockedElsewhere(target)) throw new Error("ownership changed");
       target.job = await this.runJob(target, deployment, "start");
+      target.replacementRun = target.job.recoveryRun;
       phase = "Stream verification";
       const deadline = this.now() + START_TIMEOUT_MS;
       const signal = this.abort.signal;
@@ -306,7 +313,9 @@ export class LauncherRecovery {
         if (await health(deployment, signal) === "ready") {
           const witness = await this.readyWitness(target, deployment);
           if (witness) {
-            if (!await verifiedReply(deployment, signal) || !this.current(target) || target.job.status === "failed") break;
+            if (!await verifiedReply(deployment, signal) || !this.current(target) || target.job.status === "failed" ||
+                !await this.manager.recoveryStartOk(deployment.head, deployment.launcher, target.replacementRun) ||
+                !this.current(target) || target.job.status === "failed") break;
             target.witness = witness;
             target.cooldown = this.now() + COOLDOWN_MS;
             this.recordEvent(target, deployment, "completed", "success", "Restart verified by a streamed reply from the expected model");
@@ -327,6 +336,7 @@ export class LauncherRecovery {
       }
     } finally {
       target.attempt = null;
+      target.replacementRun = null;
     }
   }
 }

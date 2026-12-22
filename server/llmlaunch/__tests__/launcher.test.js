@@ -44,6 +44,7 @@ test("launcher recovery requires explicit valid Docker targets and an API port",
   for (const input of [
     { ...base, port: null, recovery },
     { ...base, recovery: { ...recovery, container: "container; anything" } },
+    { ...base, recovery: { ...recovery, model: "model\u0000/a" } },
     { ...base, recovery: { ...recovery, workers: [...recovery.workers, ...recovery.workers] } },
     { ...base, recovery: { ...recovery, backend: "vllm" } },
   ]) {
@@ -150,6 +151,26 @@ const spark = { id: "s1", name: "Spark 1" };
 function readPid(home, launcher) {
   return Number(fs.readFileSync(path.join(home, ".cache/sparkdash/llm", `${launcher.id}.pid`), "utf8").split(" ")[0]);
 }
+
+test("manual Stop fences a delayed automatic Start before it runs the script", async () => {
+  const home = tmpDir("sd-home-");
+  try {
+    const llm = path.join(home, "llm");
+    writeScript(llm, "start.sh", "touch started");
+    writeScript(llm, "stop.sh", "exit 0");
+    const { mgr } = realManager(home);
+    const launcher = mgr.store.add(spark.id, { name: "Demo", dir: llm }).launcher;
+    const run = "a".repeat(24);
+    mgr.startJob(spark, launcher, "stop", { cancelRun: run });
+    await until(() => mgr.latestJob(spark.id).status === "completed");
+    mgr.startJob(spark, launcher, "start", { recoveryRun: run });
+    await until(() => mgr.latestJob(spark.id).status !== "running");
+    assert.equal(mgr.latestJob(spark.id).status, "failed");
+    assert.equal(fs.existsSync(path.join(llm, "started")), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("start streams the script output and reports exit 0 without leaking the exit marker", async () => {
   const home = tmpDir("sd-home-");
@@ -549,6 +570,27 @@ test("removing or retargeting a launcher is refused while its script runs", asyn
   assert.equal((await mgr.removeLauncher(spark, launcher.id)).ok, true);
   const again = mgr.store.add("s1", { name: "Demo", dir: llm }).launcher;
   assert.notEqual(again.id, launcher.id);
+});
+
+test("launcher changes are refused if recovery reserves the unit during the host check", async () => {
+  const home = tmpDir("sd-home-");
+  try {
+    const { mgr } = realManager(home);
+    const launcher = mgr.store.add(spark.id, { name: "Demo", dir: "~/old" }).launcher;
+    const probe = Promise.withResolvers();
+    mgr.isLive = () => probe.promise;
+    let recovering = false;
+    const blocked = () => recovering;
+    const update = mgr.updateLauncher(spark, launcher.id, { dir: "~/new" }, blocked);
+    const remove = mgr.removeLauncher(spark, launcher.id, blocked);
+    recovering = true;
+    probe.resolve(false);
+    assert.equal((await update).conflict, true);
+    assert.equal((await remove).conflict, true);
+    assert.equal(mgr.store.get(spark.id, launcher.id).dir, "~/old");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("the log is truncated at start", async () => {

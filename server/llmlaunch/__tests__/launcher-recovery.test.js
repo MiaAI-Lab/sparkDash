@@ -4,6 +4,23 @@ import { once } from "node:events";
 import test from "node:test";
 import { LauncherRecovery } from "../LauncherRecovery.js";
 
+test("TensorFold ranks with omitted SSH host use their distinct LAN addresses", () => {
+  const head = { id: "head", platform: "linux", lanIp: "192.0.2.1", ssh: { host: "" },
+    llmMonitoring: true, llmPorts: [8000] };
+  const worker = { id: "worker", platform: "linux", lanIp: "192.0.2.2", ssh: { host: "" }, workerHeadId: "head" };
+  const units = { head, worker };
+  const launcher = { id: "demo", port: 8000, recovery: { backend: "tensorfold", model: "model",
+    container: "head-rank", workers: [{ sparkId: "worker", container: "worker-rank" }] } };
+  const recovery = new LauncherRecovery({
+    manager: { store: { get: () => launcher } }, getUnit: (id) => units[id],
+    apiKey: () => null,
+  });
+  const target = { headId: "head", launcherId: "demo" };
+  assert.equal(recovery.deployment(target).ranks.length, 2);
+  worker.lanIp = head.lanIp;
+  assert.equal(recovery.deployment(target), null);
+});
+
 for (const stream of ["truncated", "unterminated done", "reasoning only", "wrong model", "error event", "start exits nonzero", "stop fails", "valid reply"]) {
   test(`one guarded restart verifies only a completed exact-model reply: ${stream}`, async (t) => {
     let streams = 0;
@@ -31,14 +48,15 @@ for (const stream of ["truncated", "unterminated done", "reasoning only", "wrong
     const actions = [];
     const events = [];
     // Stopping the output watcher after the script launched must not disarm it.
-    let job = { recoveryRun: "old", launched: true, status: "cancelled" };
+    let job = { recoveryRun: "old", status: "cancelled" };
     const recovery = new LauncherRecovery({
       manager: {
         store: { get: () => launcher }, latestJob: () => job, activeJob: () => null,
+        recoveryStartOk: async () => true,
         startJob: (_unit, _launcher, action) => {
           actions.push(action);
           if (action === "start") down = false;
-          job = { id: action, recoveryRun: "new", launched: true,
+          job = { id: action, recoveryRun: "new",
             status: stream === "stop fails" && action === "stop" ? "failed" : "completed" };
           return { ok: true, job };
         },

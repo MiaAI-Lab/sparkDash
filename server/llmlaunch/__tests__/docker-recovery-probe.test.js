@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { snapshotDockerRank } from '../DockerRecoveryProbe.js';
 
 const id = 'a'.repeat(64);
@@ -38,7 +42,7 @@ function proc(...roles) {
 const api = 'api 21 300 7';
 const engine = 'engine 31 400 21';
 
-function probe(config, previous, { inspect = container(), processes = '', events = [start], vacant = true } = {}) {
+function probe(config, previous, { inspect = container(), processes = '', events = [start], vacant = true, procRoot } = {}) {
   let observation = 0;
   return snapshotDockerRank('test-spark', config, previous, async (unit, command) => {
     assert.equal(unit, 'test-spark');
@@ -51,7 +55,16 @@ function probe(config, previous, { inspect = container(), processes = '', events
     if (encoded) {
       const script = Buffer.from(encoded, 'base64').toString();
       if (script.includes('docker top')) return ok(processes);
-      if (script.includes('/proc/net/tcp')) return vacant ? ok('vacant') : '';
+      if (script.includes('/proc/net/tcp')) {
+        if (!procRoot) return vacant ? ok('vacant') : '';
+        const args = command.split(' -- ')[1].split(' 2>/dev/null')[0].split(' ')
+          .map(arg => arg.replace('/proc/', `${procRoot}/`));
+        const check = spawnSync('bash', ['-c', script.replaceAll('/proc/', '$FIXTURE_PROC/'), '--', ...args], {
+          env: { ...process.env, FIXTURE_PROC: procRoot }, encoding: 'utf8',
+        });
+        if (check.error) throw check.error;
+        return check.status === 0 ? ok(check.stdout) : '';
+      }
     }
     throw new Error('unexpected test command');
   });
@@ -116,6 +129,47 @@ test('vLLM certifies only the tracked serving exec exit in its unchanged idle co
   ]) {
     assert.equal(await probe(vllm, previous, { processes: proc(), events: rows }), null);
   }
+});
+
+test('exited vLLM exec checks its init network namespace, not its published host listener', async t => {
+  const procRoot = mkdtempSync(join(tmpdir(), 'sparkdash-proc-'));
+  t.after(() => rmSync(procRoot, { recursive: true, force: true }));
+  const host = join(procRoot, 'net');
+  const isolated = join(procRoot, '11', 'net');
+  mkdirSync(host, { recursive: true });
+  mkdirSync(isolated, { recursive: true });
+  const header = '  sl  local_address rem_address st\n';
+  const listener = '  0: 00000000:1F40 00000000:0000 0A 00000000:00000000\n';
+  const listener6 = '  0: 00000000000000000000000000000000:1F40 00000000000000000000000000000000:0000 0A 00000000:00000000\n';
+  writeFileSync(join(host, 'tcp'), header + listener);
+  writeFileSync(join(isolated, 'tcp'), header);
+  const published = { networkMode: 'bridge', ports: { '8000/tcp': [{ HostPort: '8000' }] } };
+  const previous = await probe(vllm, undefined, {
+    inspect: { ...container({}, [launch]), ...published }, processes: proc(api, engine),
+  });
+  const events = [
+    start,
+    event('exec_create', startedAt + 1, { execID: launch }),
+    event('exec_start', startedAt + 2, { execID: launch }),
+    event('exec_die', finishedAt, { execID: launch, exitCode: '1' }),
+  ];
+  const options = { inspect: { ...container(), ...published }, processes: proc(), events, procRoot };
+  assert.equal((await probe(vllm, previous, options)).identity, previous.identity);
+
+  writeFileSync(join(isolated, 'tcp6'), header + listener6);
+  assert.equal(await probe(vllm, previous, options), null);
+  writeFileSync(join(isolated, 'tcp6'), header);
+  writeFileSync(join(isolated, 'tcp'), header + listener);
+  assert.equal(await probe(vllm, previous, options), null);
+  rmSync(join(isolated, 'tcp'));
+  assert.equal(await probe(vllm, previous, options), null);
+
+  const head = { ...target, head: true };
+  const tensorfold = await probe(head, undefined, { inspect: { ...container(), ...published } });
+  const stopped = { inspect: { ...exited(1), ...published }, events: [start, die(1)], procRoot };
+  assert.equal(await probe(head, tensorfold, stopped), null);
+  writeFileSync(join(host, 'tcp'), header);
+  assert.equal((await probe(head, tensorfold, stopped)).identity, tensorfold.identity);
 });
 
 test('only the exact per-start label can arm a rank or certify its exit', async () => {

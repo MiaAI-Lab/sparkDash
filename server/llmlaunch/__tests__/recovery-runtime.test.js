@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { renameSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -71,7 +71,8 @@ if (!unit || !command) process.exit(255);
 const home = path.join(process.env.HOME, unit);
 const encoded = /printf %s '([A-Za-z0-9+/=]+)' \| base64 -d/.exec(command)?.[1];
 const program = encoded ? Buffer.from(encoded, "base64").toString() : command;
-if (program.includes("__SDEXIT__") && program.includes('cd "$HOME"/\'model\'')) {
+if ((program.includes("__SDEXIT__") && program.includes('cd "$HOME"/\'model\'')) ||
+    program.includes("# SparkDash recovery start state")) {
   const job = spawnSync("/bin/bash", ["-c", command], { stdio: "inherit", env: { ...process.env, HOME: home } });
   process.exit(job.status ?? 1);
 }
@@ -101,6 +102,7 @@ console.log("__SPARKDASH_DOCKER_OK__");
 
 function modelFixture(tmp, { units, backend, model }) {
   const actions = [];
+  const runLabels = [];
   const completions = [];
   let mode = "stopped";
   let generation = 0;
@@ -112,6 +114,8 @@ function modelFixture(tmp, { units, backend, model }) {
   let overrideRankLabel;
   let runToken = "";
   let stopGate;
+  let rejectedStart;
+  let replaceWorkerAtStop = false;
   let observation;
 
   function publish() {
@@ -176,11 +180,29 @@ function modelFixture(tmp, { units, backend, model }) {
   const server = createServer(async (req, res) => {
     if (req.method === "POST" && (req.url === "/fixture/start" || req.url === "/fixture/stop")) {
       const action = req.url.split("/").at(-1);
+      const label = req.headers["x-fixture-recovery-run"];
       actions.push(action);
+      runLabels.push(label);
       if (action === "start") {
-        if (!noOpStart) launch(req.headers["x-fixture-recovery-run"]);
+        const reject = rejectedStart;
+        rejectedStart = undefined;
+        if (!noOpStart) launch(label);
         noOpStart = false;
+        if (reject) {
+          await reject;
+          return res.writeHead(500).end();
+        }
       } else {
+        // Model the registered Stop's ownership check at the destructive
+        // boundary, after the dashboard's final Docker observation.
+        if (replaceWorkerAtStop) {
+          replaceWorkerAtStop = false;
+          overrideRankLabel = `${runToken[0] === "f" ? "e" : "f"}${runToken.slice(1)}`;
+          publish();
+        }
+        if (label && (label !== runToken || (units.length > 1 && label !== (overrideRankLabel ?? runToken)))) {
+          return res.writeHead(409).end();
+        }
         mode = "stopped";
         publish();
         await stopGate;
@@ -218,7 +240,13 @@ function modelFixture(tmp, { units, backend, model }) {
     }
   });
   return {
-    server, units, backend, model, actions, completions, publish, launch,
+    server, units, backend, model, actions, runLabels, completions, publish, launch,
+    replaceWorkerOnStop() { replaceWorkerAtStop = true; },
+    rejectNextStart() {
+      const { promise, resolve } = Promise.withResolvers();
+      rejectedStart = promise;
+      return resolve;
+    },
     startWithEngineDown() { nextStart = "engine-exit"; },
     skipNextStart() { noOpStart = true; },
     setWorkerLabel(label) { overrideRankLabel = label; },
@@ -259,7 +287,7 @@ async function installScripts(tmp, fixture) {
   }
 }
 
-test("stock launcher recovers a crashed DeepSeek rank group and an in-container vLLM engine without declaring premature success", { timeout: 60_000, skip: process.platform === "win32" }, async (t) => {
+test("stock launcher recovers a crashed DeepSeek rank group and an in-container vLLM engine without declaring premature success", { timeout: 90_000, skip: process.platform === "win32" }, async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "sparkdash-recovery-"));
   const fixtures = [
     modelFixture(tmp, { units: ["deepseek-head", "deepseek-wing"], backend: "tensorfold", model: "deepseek-ai/DeepSeek-V4-Flash" }),
@@ -269,7 +297,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
   let exited;
   let output = "";
   t.after(async () => {
-    child?.kill("SIGTERM");
+    if (child?.exitCode == null && child?.signalCode == null) child?.kill("SIGTERM");
     for (const { server } of fixtures) {
       server.close();
       server.closeAllConnections();
@@ -303,6 +331,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
     cwd: ROOT,
     env: {
       ...config,
+      EVENTS_JSON_PATH: path.join(tmp, "events.json"),
       HOME: tmp,
       PATH: `${tmp}:/usr/bin:/bin:/usr/sbin:/sbin`,
       DOTENV_CONFIG_PATH: path.join(tmp, ".env"),
@@ -377,7 +406,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
       });
       workerStart = () => api(`${workerRoute}/${workerLauncher.id}/start`, { method: "POST", status: 409 });
     }
-    const requestStop = () => api(actionRoute("stop"), { method: "POST", status: 202 });
+    const requestStop = (status = 202) => api(actionRoute("stop"), { method: "POST", status });
     const dispatch = async (action) => {
       const { job } = await api(actionRoute(action), { method: "POST", status: 202 });
       const finished = await until(`${head} manual ${action} script finish`, async () => {
@@ -387,7 +416,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
       assert.equal(finished.status, "completed", `${head} ${action}: ${JSON.stringify(finished)}`);
       assert.equal(finished.exitCode, 0);
     };
-    return { dispatch, requestStop, workerStart };
+    return { dispatch, requestStop, workerStart, launcherId: launcher.id, route };
   }));
 
   const [deepseek, vllm] = fixtures;
@@ -469,6 +498,11 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
       assert.deepEqual(during.map(({ type }) => type), ["llm.recovery.started"]);
       assert.ok(during[0].ts <= stream.requestedAt, "Activity must record recovery start before the verification request");
       assert.deepEqual(fixture.actions, actions);
+      const [original, stop, restart] = fixture.runLabels.slice(-3);
+      assert.match(original, /^[a-f0-9]{24}$/);
+      assert.equal(stop, original, "automatic Stop must carry the original Start's label");
+      assert.match(restart, /^[a-f0-9]{24}$/);
+      assert.notEqual(restart, original, "automatic Start must use a fresh label");
       assert.equal(stream.request.model, fixture.model);
       assert.equal(stream.request.stream, true);
       stream.content();
@@ -509,6 +543,7 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
     await dispatchers[0].requestStop();
     await until("manual Stop before stream ends", () => deepseek.actions.length >= streamActions.length);
     assert.deepEqual(deepseek.actions, streamActions);
+    assert.equal(deepseek.runLabels.at(-1), "", "Stop during verification must be tokenless");
   } finally {
     cancelledStream.done();
     await streamAttempt;
@@ -534,8 +569,17 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
         attempt.then(() => assert.fail("recovery finished without observing native exec loss")),
       ]);
       else await until("in-flight automatic Stop", () => vllm.actions.length >= actions.length);
-      await dispatchers[1].requestStop();
-      if (observation) await until("manual Stop while evidence is held", () => vllm.actions.length >= actions.length);
+      if (observation) {
+        await dispatchers[1].requestStop();
+        await until("manual Stop while evidence is held", () => vllm.actions.length >= actions.length);
+        assert.equal(vllm.runLabels.at(-1), "", "manual Stop must be tokenless");
+      } else {
+        const { error, active: job } = await dispatchers[1].requestStop(409);
+        assert.match(error, /Automatic restart cancelled/);
+        assert.equal(job.status, "running");
+        const { job: active } = await api(`${dispatchers[1].route}/jobs/${job.id}`);
+        assert.equal(active.id, job.id);
+      }
       assert.deepEqual(vllm.actions, actions);
     } finally {
       observation?.release();
@@ -548,4 +592,69 @@ test("stock launcher recovers a crashed DeepSeek rank group and an in-container 
     const after = (await events(vllm)).map(({ type }) => type);
     assert.deepEqual(after, observation ? before : [...before, "llm.recovery.started", "llm.recovery.cancelled"]);
   }
+
+  await dispatchDeepSeek("start");
+  await ticks(1);
+  deepseek.fail("rank-exit");
+  await ticks(4);
+  const boundaryActions = [...deepseek.actions, "stop"];
+  const original = deepseek.runLabels.at(-1);
+  deepseek.replaceWorkerOnStop();
+  await pulse(15_000);
+  await ticks(5);
+  assert.deepEqual(deepseek.actions, boundaryActions, "a replaced rank must prevent automatic Start");
+  assert.equal(deepseek.runLabels.at(-1), original);
+  const boundaryFailure = (await events(deepseek)).at(-1);
+  assert.equal(boundaryFailure.type, "llm.recovery.failed");
+  assert.match(boundaryFailure.message, /Stop failed/);
+
+  await dispatchVllm("start");
+  await ticks(1);
+  vllm.fail("api-exit");
+  await ticks(4);
+  vllm.holdReply();
+  const rejectStart = vllm.rejectNextStart();
+  const streamCount = vllm.completions.length;
+  const failingAttempt = pulse(15_000);
+  let failedStream;
+  try {
+    failedStream = await until("verification request before launcher exits", () => vllm.completions[streamCount]);
+    failedStream.content();
+    rejectStart();
+    const exitFile = path.join(tmp, vllm.units[0], ".cache", "sparkdash", "llm", `${dispatchers[1].launcherId}.exit`);
+    await until("failed Start's authoritative exit code", async () => {
+      try {
+        return (await readFile(exitFile, "utf8")).trim() === "1";
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return false;
+      }
+    });
+  } finally {
+    rejectStart();
+    failedStream?.done();
+    await failingAttempt;
+  }
+  const startFailure = (await events(vllm)).at(-1);
+  assert.equal(startFailure.type, "llm.recovery.failed", "a valid reply cannot override a failed launcher");
+
+  await dispatchVllm("start");
+  await ticks(1);
+  vllm.fail("api-exit");
+  await ticks(4);
+  const shutdownStreamCount = vllm.completions.length;
+  // Shutdown deliberately interrupts the tick before its IPC acknowledgement.
+  child.send({ advance: 15_000 });
+  await until("verification in progress at shutdown", () => vllm.completions[shutdownStreamCount]);
+  const beforeShutdown = (await events(vllm)).at(-1);
+  assert.equal(beforeShutdown.type, "llm.recovery.started");
+  child.kill("SIGTERM");
+  await exited;
+  const persisted = JSON.parse(await readFile(path.join(tmp, "events.json"), "utf8"));
+  assert.deepEqual(persisted.events.find(({ id }) => id === startFailure.id), startFailure);
+  const terminal = persisted.events.filter((event) => event.sparkId === vllm.units[0] &&
+    event.id > beforeShutdown.id && event.type.startsWith("llm.recovery."));
+  assert.equal(terminal.length, 1);
+  assert.equal(terminal[0].type, "llm.recovery.failed");
+  assert.match(terminal[0].message, /shut down during recovery/);
 });

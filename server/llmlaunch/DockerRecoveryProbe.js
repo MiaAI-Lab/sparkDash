@@ -95,8 +95,10 @@ printf 'end\n'
 const PORT = String.raw`
 set -eu
 printf -v port '%04X' "$1"
-for file in /proc/net/tcp /proc/net/tcp6; do
-  if [[ $file == /proc/net/tcp6 && ! -e $file ]]; then continue; fi
+tcp="/proc/net/tcp"
+if (( $# == 2 )); then tcp=$2; fi
+for file in "$tcp" "$tcp"6; do
+  if [[ $file == "$tcp"6 && ! -e $file ]]; then continue; fi
   [[ -r $file ]] || exit 1
   while read -r slot local remote state rest; do
     if [[ $state == 0A && $local == *:"$port" ]]; then exit 1; fi
@@ -281,7 +283,8 @@ export async function snapshotDockerRank(unit, target, previous, exec) {
     if (!confirmed || confirmed.boot !== boot || confirmed.hz !== hz || !sameProcess(confirmed.init, init) ||
         confirmed.engines.length || (apiSurvives ? !sameProcess(confirmed.api, api) : !!confirmed.api) ||
         (root && !sameProcess(execRoot(confirmed), root))) return null;
-    if (!apiSurvives && (await run(bash(PORT, port))).trim() !== 'vacant') return null;
+    // Docker can keep a published host port occupied after the serving exec exits.
+    if (!apiSurvives && (await run(bash(PORT, `${port} /proc/${state.Pid}/net/tcp`))).trim() !== 'vacant') return null;
     const final = await inspect();
     if (!final || final.id !== info.id || JSON.stringify(final.state) !== JSON.stringify(state) ||
         JSON.stringify(final.execIds) !== JSON.stringify(info.execIds)) return null;
