@@ -44,6 +44,8 @@ GPU-clock generated programs require Linux util-linux `flock` for on-unit serial
 
 Model-launcher programs use GNU `tail --pid` with a process-group lifetime monitor where `tail` supports it, and fall back to a short timed shutdown on BSD/macOS `tail`; keep log draining before the protocol exit marker. Linux verification containers must reap detached children (`docker run --init`) rather than leaving wrapper helpers as zombies.
 
+`server/llmlaunch/LauncherRecovery.js` is opt-in (`SPARKDASH_AUTO_RECOVERY=1`). It arms on a registered start job, uses read-only Docker evidence from `DockerRecoveryProbe.js`, and delegates restarts to the existing launcher scripts. The isolated `recovery-runtime.test.js` exercises real server and launcher routes with synthetic Docker and engine responses.
+
 `npm start` serves the production frontend and API on port 5555, binding to loopback by default. Vite development uses port 5173. README documents authentication, allowed targets and Docker operation. Production compose mounts `server` and `dist`, so server edits reload and frontend edits require a host build and browser refresh. Changes to dependencies or the Dockerfile require a container rebuild.
 
 ## Mac runtime control

@@ -201,6 +201,7 @@ else
   PID=$!
   PST=$(pstart "$PID")
   echo "$PID $PST" > "$P"
+  printf '%s\\n' '${exitPrefix(nonce)}launched'
 fi
 exec 9>&-
 trap - HUP PIPE

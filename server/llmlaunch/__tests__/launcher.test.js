@@ -35,6 +35,22 @@ test("validateScriptName and normalizeLauncherInput apply defaults and reject ba
   assert.equal(slugify("GLM 5.3 (EXL3)!"), "glm-5-3-exl3");
 });
 
+test("launcher recovery requires explicit valid Docker targets and an API port", () => {
+  const base = { name: "Pair", dir: "~/models/pair", port: 8888 };
+  const recovery = { backend: "tensorfold", model: "model/a", container: "head-model",
+    workers: [{ sparkId: "worker", container: "worker-model" }] };
+  assert.deepEqual(normalizeLauncherInput({ ...base, recovery }).value.recovery, recovery);
+  assert.equal(normalizeLauncherInput({ ...base, recovery: null }).value.recovery, null);
+  for (const input of [
+    { ...base, port: null, recovery },
+    { ...base, recovery: { ...recovery, container: "container; anything" } },
+    { ...base, recovery: { ...recovery, workers: [...recovery.workers, ...recovery.workers] } },
+    { ...base, recovery: { ...recovery, backend: "vllm" } },
+  ]) {
+    assert.equal(normalizeLauncherInput(input).ok, false);
+  }
+});
+
 test("LineSplitter handles CRLF, progress redraws and ANSI codes", () => {
   const s = new LineSplitter();
   assert.deepEqual(s.feed("one\r\ntwo\n"), ["one", "two"]);

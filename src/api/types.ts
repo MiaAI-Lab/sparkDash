@@ -2999,6 +2999,13 @@ export interface ActivityEvent {
 }
 
 // ─── User-registered LLM launchers (start.sh / stop.sh) ───
+export type LauncherRecovery = {
+  backend: "tensorfold" | "vllm";
+  model: string;
+  container: string;
+  workers?: { sparkId: string; container: string }[];
+};
+
 export interface LlmLauncher {
   id: string;
   name: string;
@@ -3009,6 +3016,7 @@ export interface LlmLauncher {
   /** LLM port this model serves on, used to show "serving" when the probe sees it. */
   port: number | null;
   notes: string;
+  recovery?: LauncherRecovery | null;
   createdAt?: number;
 }
 
@@ -3019,6 +3027,7 @@ export type LlmLauncherInput = {
   stopScript?: string;
   port?: number | null;
   notes?: string;
+  recovery?: LauncherRecovery | null;
 };
 
 export type LauncherAction = "start" | "stop" | "attach";

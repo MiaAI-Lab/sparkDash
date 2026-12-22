@@ -277,7 +277,12 @@ export class LauncherManager {
       // The exit marker is protocol, not output: only a line that STARTS with this job's
       // random nonce counts, so script output can not forge or end the job early.
       if (text.startsWith(markerPrefix)) {
-        const n = Number.parseInt(text.slice(markerPrefix.length), 10);
+        const marker = text.slice(markerPrefix.length);
+        if (action === "start" && marker === "launched") {
+          job.launched = true;
+          return;
+        }
+        const n = Number.parseInt(marker, 10);
         job.markerExit = Number.isFinite(n) ? n : -1;
         // The marker is preceded by a newline that may have produced an empty line.
         if (job.lines.length && job.lines[job.lines.length - 1].text === "") job.lines.pop();

@@ -1,0 +1,411 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { renameSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { isolatedConfigEnv } from "../../__tests__/isolatedEnv.js";
+
+const HOST = "127.0.0.1";
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+
+async function listen(server) {
+  server.listen(0, HOST);
+  await once(server, "listening");
+  return server.address().port;
+}
+
+async function until(description, fn, ms = 5_000) {
+  const deadline = performance.now() + ms;
+  do {
+    const result = await fn();
+    if (result) return result;
+    await delay(25);
+  } while (performance.now() < deadline);
+  assert.fail(`Timed out waiting for ${description}`);
+}
+
+// The dashboard still registers its actual 15 s interval. Drive only that
+// callback through IPC, with a stepped monotonic clock; keep wall time, job
+// watchers, HTTP and SSH timeouts real. No dashboard-side test flag is needed.
+const CLOCK_PRELOAD = String.raw`
+let clock = 1_000;
+let tick;
+Object.defineProperty(performance, "now", { value: () => clock });
+const setInterval = globalThis.setInterval;
+globalThis.setInterval = (fn, ms, ...args) => {
+  if (ms === 15_000 && new Error().stack.includes("/server/llmlaunch/")) {
+    if (tick) throw new Error("multiple recovery intervals");
+    tick = () => fn(...args);
+    return setInterval(() => {}, ms);
+  }
+  return setInterval(fn, ms, ...args);
+};
+process.on("message", async ({ advance }) => {
+  try {
+    if (!tick) throw new Error("dashboard did not register a 15 s recovery interval");
+    clock += advance;
+    await tick();
+    process.send({ clock });
+  } catch (error) {
+    process.send({ error: error.message });
+  }
+});
+`;
+
+// Only the synthetic SSH hosts exist. Run the real registered launcher shell
+// on an isolated per-unit HOME. Supply Docker/host-proc responses at the remote
+// command boundary, not inside LauncherManager or the recovery state machine.
+const FIXTURE_SSH = String.raw`
+const { readFileSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const [target, command] = args.slice(args.indexOf("--") + 1);
+const unit = /^(deepseek-head|deepseek-wing|vllm-head)@127\.0\.0\.1$/.exec(target)?.[1];
+if (!unit || !command) process.exit(255);
+const home = path.join(process.env.HOME, unit);
+const encoded = /printf %s '([A-Za-z0-9+/=]+)' \| base64 -d/.exec(command)?.[1];
+const program = encoded ? Buffer.from(encoded, "base64").toString() : command;
+if (program.includes("__SDEXIT__") && program.includes('cd "$HOME"/\'model\'')) {
+  const job = spawnSync("/bin/bash", ["-c", command], { stdio: "inherit", env: { ...process.env, HOME: home } });
+  process.exit(job.status ?? 1);
+}
+const rank = JSON.parse(readFileSync(path.join(home, "docker.json"), "utf8"));
+if (program.includes("docker inspect") && program.includes(rank.name.slice(1))) {
+  console.log(JSON.stringify(rank.inspect));
+} else if (program.includes("docker events") && (program.includes(rank.inspect.id) || program.includes(rank.name.slice(1)))) {
+  for (const event of rank.events) console.log(JSON.stringify(event));
+} else if (program.includes("docker top") && command.includes(rank.inspect.id) && rank.processes) {
+  console.log(rank.processes);
+} else if (program.includes("/proc/net/tcp") && rank.inspect.state.Status === "exited") {
+  console.log("vacant");
+} else {
+  // Collectors unrelated to launcher recovery have no synthetic telemetry.
+  process.exit(255);
+}
+console.log("__SPARKDASH_DOCKER_OK__");
+`;
+
+function modelFixture(tmp, { units, backend, model }) {
+  const actions = [];
+  const completions = [];
+  let mode = "stopped";
+  let generation = 0;
+  let started = 0;
+  let faultTime = 0;
+  let gateReply = false;
+  let nextStart = "healthy";
+
+  function publish() {
+    for (const [index, unit] of units.entries()) {
+      const name = `/${unit}-container`;
+      const id = `${backend === "vllm" ? "b" : "a"}${index}${generation}`.padEnd(64, "0");
+      const crashed = mode === "rank-exit" || (mode === "wing-exit" && index > 0);
+      const running = !crashed && mode !== "stopped";
+      const pid = 22001;
+      const inspect = {
+        id, name, execIds: null,
+        state: {
+          Status: running ? "running" : "exited", Running: running, Paused: false,
+          Restarting: false, Dead: false, Pid: running ? pid : 0,
+          ExitCode: crashed ? 1 : 0, OOMKilled: false, Error: "",
+          StartedAt: new Date(started).toISOString(),
+          FinishedAt: crashed ? new Date(faultTime).toISOString() : "0001-01-01T00:00:00Z",
+        },
+      };
+      // Use an interior nanosecond value so JSON-number rounding cannot
+      // place an event one millisecond before its Docker timestamp.
+      const event = (Action, ms, Attributes = {}) => ({ Action, Actor: { ID: id, Attributes }, TimeNano: ms * 1_000_000 + 500_000 });
+      const events = started ? [event("start", started)] : [];
+      if (crashed) events.push(event("die", faultTime, { exitCode: "1" }));
+      let processes;
+      if (backend === "vllm" && running) {
+        const boot = Math.floor(started / 1_000) - 120;
+        const ticks = Math.ceil((started - boot * 1_000) / 10);
+        processes = [
+          `clock ${boot} 100`, `init ${pid} ${ticks} 0 sleep`, `api ${pid + 1} ${ticks + 1} ${pid}`,
+          ...(mode.startsWith("engine-exit") ? [] : [`engine ${pid + 2} ${ticks + 2} ${pid + 1}`]), "end",
+        ].join("\n");
+      }
+      const file = path.join(tmp, unit, "docker.json");
+      writeFileSync(`${file}.next`, JSON.stringify({ name, inspect, events, processes }));
+      renameSync(`${file}.next`, file);
+    }
+  }
+
+  function launch() {
+    generation += 1;
+    started = Date.now() - 20;
+    mode = nextStart;
+    nextStart = "healthy";
+    publish();
+  }
+
+  const server = createServer(async (req, res) => {
+    if (req.method === "POST" && (req.url === "/fixture/start" || req.url === "/fixture/stop")) {
+      const action = req.url.split("/").at(-1);
+      actions.push(action);
+      if (action === "start") launch();
+      else {
+        mode = "stopped";
+        publish();
+      }
+      res.writeHead(204).end();
+    } else if (req.url === "/health") {
+      const ready = mode === "healthy" || mode === "engine-exit-healthy";
+      res.writeHead(ready ? 200 : 503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: ready ? "ok" : "error", model }));
+    } else if (req.url === "/v1/models") {
+      res.writeHead(["rank-exit", "stopped"].includes(mode) ? 503 : 200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ object: "list", data: [{ id: model, object: "model", owned_by: backend }] }));
+    } else if (req.method === "POST" && req.url === "/v1/chat/completions") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (mode !== "healthy") return res.writeHead(503).end();
+      const request = JSON.parse(body);
+      const chunk = (delta) => `data: ${JSON.stringify({ model, choices: [{ index: 0, delta }] })}\n\n`;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(chunk({ role: "assistant" }));
+      if (!gateReply) return res.end(chunk({ content: "ready" }) + "data: [DONE]\n\n");
+      completions.push({
+        request,
+        requestedAt: Date.now(),
+        content: () => res.write(chunk({ content: "ready" })),
+        done: () => res.end("data: [DONE]\n\n"),
+      });
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  return {
+    server, units, backend, model, actions, completions, publish, launch,
+    startWithEngineDown() { nextStart = "engine-exit"; },
+    holdReply() { gateReply = true; },
+    fail(value) {
+      mode = value;
+      faultTime = Date.now() - 2;
+      publish();
+    },
+  };
+}
+
+const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+
+async function installScripts(tmp, fixture) {
+  const dir = path.join(tmp, fixture.units[0], "model");
+  await mkdir(dir);
+  for (const action of ["start", "stop"]) {
+    const controlUrl = `http://${HOST}:${fixture.port}/fixture/${action}`;
+    const program = `fetch(${JSON.stringify(controlUrl)}, { method: "POST" }).then((response) => { if (!response.ok) throw new Error(\`fixture control: \${response.status}\`); });`;
+    await writeFile(path.join(dir, `${action}.sh`), `#!/bin/bash\nexec ${quote(process.execPath)} -e ${quote(program)}\n`, { mode: 0o755 });
+  }
+}
+
+test("stock launcher recovers a crashed DeepSeek rank group and an in-container vLLM engine without declaring premature success", { timeout: 30_000, skip: process.platform === "win32" }, async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "sparkdash-recovery-"));
+  const fixtures = [
+    modelFixture(tmp, { units: ["deepseek-head", "deepseek-wing"], backend: "tensorfold", model: "deepseek-ai/DeepSeek-V4-Flash" }),
+    modelFixture(tmp, { units: ["vllm-head"], backend: "vllm", model: "Qwen/Qwen3-32B" }),
+  ];
+  let child;
+  let exited;
+  let output = "";
+  t.after(async () => {
+    child?.kill("SIGTERM");
+    for (const { server } of fixtures) {
+      server.close();
+      server.closeAllConnections();
+    }
+    const force = setTimeout(() => child?.kill("SIGKILL"), 3_000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(force);
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+  const config = isolatedConfigEnv(tmp);
+  const preload = path.join(tmp, "clock.cjs");
+  await Promise.all([
+    writeFile(config.SPARKS_JSON_PATH, "[]\n"),
+    writeFile(preload, CLOCK_PRELOAD),
+    writeFile(path.join(tmp, "ssh"), `#!${process.execPath}\n${FIXTURE_SSH}`, { mode: 0o755 }),
+    writeFile(path.join(tmp, "tailscale"), "#!/bin/sh\nexit 127\n", { mode: 0o755 }),
+    ...fixtures.flatMap(({ units }) => units.map((unit) => mkdir(path.join(tmp, unit)))),
+  ]);
+  await Promise.all(fixtures.map(async (fixture) => {
+    fixture.port = await listen(fixture.server);
+    fixture.publish();
+    await installScripts(tmp, fixture);
+  }));
+  const reservation = createServer();
+  const port = await listen(reservation);
+  await new Promise((resolve) => reservation.close(resolve));
+  child = spawn(process.execPath, ["--require", preload, "server/index.js"], {
+    cwd: ROOT,
+    env: {
+      ...config,
+      HOME: tmp,
+      PATH: `${tmp}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      DOTENV_CONFIG_PATH: path.join(tmp, ".env"),
+      BIND_HOST: HOST,
+      PORT: String(port),
+      SSH_MULTIPLEX: "0",
+      SPARKDASH_AUTO_RECOVERY: "1",
+      HOST_PROC_PATH: path.join(tmp, "proc"),
+      HOST_SYS_PATH: path.join(tmp, "sys"),
+      HOST_ROOT_PATH: path.join(tmp, "host"),
+    },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  exited = once(child, "exit");
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  try {
+    await until("dashboard listen", () => child.exitCode != null || output.includes("server listening"), 8_000);
+    assert.match(output, /server listening/);
+  } catch (error) {
+    throw new Error(`Isolated dashboard did not start:\n${output}`, { cause: error });
+  }
+
+  const base = `http://${HOST}:${port}`;
+  async function api(route, { method = "GET", data, status = 200 } = {}) {
+    const response = await fetch(`${base}${route}`, {
+      method, signal: AbortSignal.timeout(3_000),
+      ...(data === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
+    });
+    const text = await response.text();
+    assert.equal(response.status, status, `${method} ${route}: ${text}`);
+    return JSON.parse(text);
+  }
+  function pulse(advance) {
+    const received = once(child, "message").then(([reply]) => {
+      assert.equal(reply.error, undefined);
+      return reply.clock;
+    });
+    child.send({ advance });
+    return received;
+  }
+  async function events(fixture) {
+    const { events: entries } = await api(`/api/events?sparkId=${fixture.units[0]}&limit=100`);
+    return entries.filter(({ type }) => type.startsWith("llm.recovery.")).reverse();
+  }
+
+  const dispatchers = await Promise.all(fixtures.map(async (fixture) => {
+    const [head, worker] = fixture.units;
+    for (const id of fixture.units) {
+      await api("/api/sparks", { method: "POST", data: {
+        id, name: id, platform: "linux", lanIp: HOST, llmPorts: [fixture.port], llmMonitoring: id !== worker,
+        role: id === worker ? "worker" : worker ? "head" : "standalone",
+        ...(id === worker ? { workerHeadId: head } : {}),
+        ssh: { host: HOST, user: id, auth: "key", port: id === worker ? 2222 : 22 },
+      } });
+    }
+    const route = `/api/sparks/${head}/llm-launchers`;
+    const recovery = {
+      backend: fixture.backend, model: fixture.model, container: `${head}-container`,
+      workers: worker ? [{ sparkId: worker, container: `${worker}-container` }] : [],
+    };
+    const { launcher } = await api(route, { method: "POST", status: 201, data: {
+      name: fixture.model, dir: "~/model", port: fixture.port, recovery,
+    } });
+    assert.deepEqual(launcher.recovery, recovery);
+    return async (action) => {
+      const { job } = await api(`${route}/${launcher.id}/${action}`, { method: "POST", status: 202 });
+      const finished = await until(`${head} manual ${action} script finish`, async () => {
+        const { job: result } = await api(`${route}/jobs/${job.id}`);
+        return result.status !== "running" && result;
+      });
+      assert.equal(finished.status, "completed", `${head} ${action}: ${JSON.stringify(finished)}`);
+      assert.equal(finished.exitCode, 0);
+    };
+  }));
+
+  const [deepseek, vllm] = fixtures;
+  const [, dispatchVllm] = dispatchers;
+  async function ticks(count) {
+    for (let i = 0; i < count; i++) await pulse(15_000);
+  }
+  async function refused(fixture, actions, reason) {
+    await ticks(5);
+    assert.deepEqual(fixture.actions, actions, reason);
+    assert.deepEqual(await events(fixture), []);
+  }
+
+  vllm.launch();
+  await ticks(1);
+  vllm.fail("engine-exit");
+  await refused(vllm, [], "registering an already-running service does not authorize recovery");
+  vllm.startWithEngineDown();
+  await dispatchVllm("start");
+  await refused(vllm, ["start"], "even a completed Start does not arm recovery without a healthy witness");
+
+  await Promise.all(dispatchers.map((dispatch) => dispatch("start")));
+  assert.deepEqual(deepseek.actions, ["start"]);
+  assert.deepEqual(vllm.actions, ["start", "start"]);
+  await ticks(1);
+
+  vllm.fail("engine-exit-healthy");
+  await refused(vllm, ["start", "start"], "healthy HTTP contradicts Docker engine-loss evidence");
+
+  await dispatchVllm("stop");
+  // Keep the previous Docker incarnation visible with its engine gone; the
+  // operator's registered Stop must revoke the earlier start authorization.
+  vllm.fail("engine-exit");
+  await refused(vllm, ["start", "start", "stop"], "manual Stop disarms recovery");
+  await dispatchVllm("start");
+  await ticks(1);
+
+  deepseek.fail("wing-exit");
+  await refused(deepseek, ["start"], "one exited worker is not a full-rank outage");
+
+  const expectedActions = new Map();
+  for (const fixture of fixtures) {
+    const manualActions = [...fixture.actions];
+    const actions = [...manualActions, "stop", "start"];
+    expectedActions.set(fixture, actions);
+    fixture.holdReply();
+    fixture.fail(fixture === vllm ? "engine-exit" : "rank-exit");
+    if (fixture === vllm) {
+      const listing = await fetch(`http://${HOST}:${fixture.port}/v1/models`);
+      assert.equal(listing.status, 200);
+      assert.equal((await listing.json()).data[0].id, fixture.model);
+    }
+    await ticks(4);
+    assert.deepEqual(fixture.actions, manualActions, `${fixture.backend} must wait for outage confirmation`);
+    assert.deepEqual(await events(fixture), []);
+
+    async function verifyStream() {
+      const stream = await until(`${fixture.backend} post-restart SSE request`, () => fixture.completions[0]);
+      const during = await events(fixture);
+      assert.deepEqual(during.map(({ type }) => type), ["llm.recovery.started"]);
+      assert.ok(during[0].ts <= stream.requestedAt, "Activity must record recovery start before the verification request");
+      assert.deepEqual(fixture.actions, actions);
+      assert.equal(stream.request.model, fixture.model);
+      assert.equal(stream.request.stream, true);
+      stream.content();
+      await delay(50);
+      assert.deepEqual((await events(fixture)).map(({ type }) => type), ["llm.recovery.started"], "visible content without [DONE] is not success");
+      const doneAt = Date.now();
+      stream.done();
+      return doneAt;
+    }
+    const [, doneAt] = await Promise.all([pulse(15_000), verifyStream()]);
+    const after = await events(fixture);
+    assert.deepEqual(after.map(({ type }) => type), ["llm.recovery.started", "llm.recovery.completed"]);
+    assert.ok(after[1].ts >= doneAt, "Activity must log success only after the fixture emits [DONE]");
+    assert.equal(after[1].severity, "success");
+    assert.ok(after[1].id > after[0].id);
+  }
+  await ticks(5);
+  for (const fixture of fixtures) {
+    assert.deepEqual(fixture.actions, expectedActions.get(fixture), `only one automatic ${fixture.backend} cycle`);
+    assert.equal(fixture.completions.length, 1);
+    assert.equal((await events(fixture)).length, 2);
+  }
+});

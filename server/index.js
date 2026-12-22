@@ -59,6 +59,7 @@ import {
 } from "./collectors/QualityBench.js";
 import { showcaseManager } from "./collectors/ShowcaseManager.js";
 import { InferenceActivityStore } from "./collectors/InferenceActivity.js";
+import { LauncherRecovery } from "./llmlaunch/LauncherRecovery.js";
 import { llmProbeHost } from "./collectors/llmHost.js";
 import { onceClose, resolveLlmHttpTarget } from "./collectors/llmTunnel.js";
 import { formatLlmBaseUrl, parseLlmTargetInput } from "../src/shared/llmTarget.js";
@@ -441,15 +442,27 @@ const allowToolEval = createRateLimiter(30, 60_000);
 // ─── Monitor map ─────────────────────────────────────────
 const monitors = new Map();
 
-/** True while a bench, showcase or model launch owns the unit: stream-samples pause. */
-function llmStreamSampleBlocked(sparkId) {
+const launcherRecovery = process.env.SPARKDASH_AUTO_RECOVERY === "1" ? new LauncherRecovery({
+  manager: launcherManager,
+  getUnit: (id) => registry.getSpark(id),
+  apiKey: resolveLlmApiKey,
+  blocked: llmBenchActive,
+  record: recordEvent,
+}) : null;
+
+function llmBenchActive(sparkId) {
   return Boolean(
     decodeBenchManager.getActive(sparkId) ||
     prefillBenchManager.getActive(sparkId) ||
     qualityBenchManager.getActive(sparkId) ||
     showcaseManager.getActive(sparkId) ||
-    launcherManager.activeJob(sparkId)
+    toolEvalManager.activeJob(sparkId)
   );
+}
+
+/** True while a bench, showcase, model launch or recovery owns the unit. */
+function llmStreamSampleBlocked(sparkId) {
+  return llmBenchActive(sparkId) || Boolean(launcherManager.activeJob(sparkId) || launcherRecovery?.recovering(sparkId));
 }
 
 // ─── Start monitor for a Spark ───────────────────────────
@@ -1049,6 +1062,7 @@ app.put("/api/sparks/:id/llm-launchers/order", (req, res) => {
 app.put("/api/sparks/:id/llm-launchers/:lid", async (req, res) => {
   const spark = launcherContext(req, res);
   if (!spark) return;
+  if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
   launcherStatusCache.delete(spark.id);
   const result = await launcherManager.updateLauncher(spark, req.params.lid, req.body);
   if (!result.ok) return res.status(result.notFound ? 404 : result.conflict ? 409 : 400).json({ error: result.error });
@@ -1058,12 +1072,14 @@ app.put("/api/sparks/:id/llm-launchers/:lid", async (req, res) => {
 app.delete("/api/sparks/:id/llm-launchers/jobs/active", (req, res) => {
   const spark = launcherContext(req, res);
   if (!spark) return;
+  if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
   res.json({ success: launcherManager.cancel(spark.id) });
 });
 
 app.delete("/api/sparks/:id/llm-launchers/:lid", async (req, res) => {
   const spark = launcherContext(req, res);
   if (!spark) return;
+  if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
   const active = launcherManager.activeJob(spark.id);
   if (active && active.launcherId === req.params.lid) {
     return res.status(409).json({ error: "A job is running for this model. Cancel it first." });
@@ -1089,6 +1105,7 @@ for (const action of ["start", "stop", "attach"]) {
     if (!spark) return;
     const launcher = launcherStore.get(spark.id, req.params.lid);
     if (!launcher) return res.status(404).json({ error: "Model not found" });
+    if (launcherRecovery?.recovering(spark.id)) return res.status(409).json({ error: "Model recovery in progress" });
     const limiter = action === "attach" ? allowLaunchProbe : allowLaunch;
     if (!limiter(principalKey(req))) {
       return rejectLimited(res, "Too many start/stop requests; try again shortly");
@@ -1100,6 +1117,7 @@ for (const action of ["start", "stop", "attach"]) {
         active: result.active,
       });
     }
+    launcherRecovery?.onAction(spark, launcher, action);
     res.status(202).json({ job: result.job });
   });
 }
@@ -3036,6 +3054,7 @@ if (!startupPreflight.fatal) {
       console.warn("[sparkDash] WARNING: remote bind without SPARKDASH_TOKEN is OPEN — anyone who can reach this port can change settings and power units off. Set SPARKDASH_TOKEN to require a token.");
     }
     startAllMonitors();
+    launcherRecovery?.start();
     alertsRuntime.start();
     occupancy.start();
     fleetEnergyRuntime.start();
@@ -3068,6 +3087,7 @@ async function shutdown(signal) {
     console.error("[sparkDash] failed to finalize benchmarks:", err.message);
   }
   try {
+    launcherRecovery?.stop();
     launcherManager.shutdown();
     toolEvalManager.shutdown();
   } catch (err) {
