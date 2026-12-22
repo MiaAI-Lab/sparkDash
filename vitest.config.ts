@@ -11,6 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    css: { include: [/\/kiosk\.css\?raw$/] },
     setupFiles: ["./src/testing/setup.ts"],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     restoreMocks: true,

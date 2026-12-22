@@ -10,7 +10,8 @@ Format: version sections are listed newest first.
 ## [Unreleased]
 
 ### Added
-- **DGPP (`dgpp`) LLM engine monitoring** from `/metrics/prometheus` (`owned_by: "dgpp"` detection, live decode and cached/uncached prefill split, KV pool capacity and occupancy, DFlash-2/MTP speculative acceptance, TTFT/TPOT/E2E p95 histograms, and build version).
+- **Touchscreen kiosk mode improvements.** `/kiosk` selects compact or wall layouts from the viewport, groups fleet decode/slots/queue/models/unified memory and LLM outage status in the header, flags stale collector readings and low memory on node cards, and adds touch-friendly node, fleet decode, and daily totals dialogs with labeled history chart axes. Thanks @VoidSec (#530).
+- **DGPP (`dgpp`) LLM engine monitoring** from `/metrics/prometheus` (`owned_by: "dgpp"` detection, live decode and cached/uncached prefill split, KV pool capacity and occupancy, DFlash-2/MTP speculative acceptance, TTFT/TPOT/E2E p95 histograms, and build version). Thanks @mscnio (#531).
 - **Basalt LLM engine monitoring** from `/health` and OpenMetrics `/metrics` (rates, KV pool, cache hits, spec decoding, latencies, engine version, and short-request recovery). Thanks @PierpaoloPernici (#509, #519).
 - **REXL3 (`rexl3`) LLM engine monitoring** from Prometheus `/metrics` with exact `owned_by` classification ahead of reference `exl3`. Thanks @iromu (#526, #525).
 - **Lemonade Server (`lemonade`) LLM engine monitoring** from `lemonade_model_*` Prometheus counters and loaded-model tracking (#444, #480).

@@ -464,20 +464,22 @@ Service worker caching: hashed `assets/*` are cache-first (immutable), `index.ht
 
 ## Kiosk (wall display)
 
-Open **`/kiosk`** (sidebar → **Kiosk**, or **Kiosk** in the command palette) on a TV or a spare monitor. It has no menus and shows up to six units on one screen in at least two rows (3 × 2 on a 16:9 wall), in whichever column count gives the largest cards; each card sizes its type from its share of the screen, so it reads from across a room on a 720p TV or a 4K wall. A larger fleet keeps that card size and scrolls under the header, snapping a whole row at a time.
+Open **`/kiosk`** (sidebar → **Kiosk**, or **Kiosk** in the command palette) on a touchscreen, TV or spare monitor. On a large display, up to six units fit on one screen (3 × 2 on a 16:9 wall). Each card sizes its type from its share of the screen, so it reads from across a room on a 720p TV or a 4K wall. A larger fleet keeps that card size and scrolls under the header, snapping a whole row at a time.
 
-- **Header:** fleet decode tok/s with its 30-minute trace, GPU power, the hottest GPU, queued requests, energy and output tokens over the last 24 hours (from Fleet energy; marked *est.* when estimated), units online, and the clock in the configured time zone.
-- **A card per unit in large type:** name, role (a worker's names its head), the served model with its context (in a pill on the name line) and IP; memory split as on the Overview (model / system / other, with the space free, and system RAM on a host with a discrete card; a Mac, whose GPU shares the system's memory, shows its unified pool, how much of it is in use and what the system has available); GPU use, temperature and power, CPU use and temperature, free space on the root disk, and live decode and prefill tok/s in one block of figures; and a 30-minute trace of GPU and CPU use and generation / prefill tok/s, drawn as smooth curves that never overshoot a sample, that takes the rest of the card. The figures come from the same code as the Overview card; its smaller extras (per-stream rates, slots, power limits, CPU power, storage used / total, chips and the model launcher) stay on the Overview.
-- **Alerts:** a band at the bottom lists the same alerts as the Overview (the server's firing set while alert notifications are on), and is hidden when there are none.
+- **The header** groups fleet decode tok/s, running slots, and queued requests. It highlights a queue while all reported slots are occupied and shows the inference state alongside each loaded model. It also shows fleet unified memory, GPU power, the hottest GPU, units online, telemetry age, and the clock in the configured time zone. Tap **Last 24 h** to see energy and output tokens, or tap fleet decode for its 30-minute trace.
+- **Unit cards** show the memory breakdown and free capacity, highlight low memory, and mark stale collector readings. Details include the node's role, IP, GPU and CPU metrics, root disk free space, and decode and prefill rates. Tap a trace or use its arrow keys to inspect a minute's readings and timestamp.
+- **Alerts** list the same conditions as the Overview. LLM availability appears as a status message in the header. Tap a node alert to open its details. The alert age comes from the server's start time where available, or from when the kiosk first saw the condition.
 
-Traces come from **Settings → Metrics history** (one-minute averages, refreshed every minute), so a reloaded wall shows the last half hour at once; with history off they start from what the browser has collected. The wall never dims or flashes for a slow or failed update: it keeps its last good frame and the clock shows how old it is. The page keeps the screen awake where the browser supports it (Screen Wake Lock), hides the cursor after three seconds, and **Esc** returns to the dashboard. **Settings → Hide workers** and **Show VRAM breakdown** apply here too. Below 760 px wide (a phone) the cards stack and scroll.
+The kiosk automatically switches between the wall and compact layouts as the viewport resizes. It uses the compact layout at a width of 1100 CSS pixels or less, or a height of 650 CSS pixels or less. Fleet totals wrap, and active alerts appear above the cards. Online cards show GPU and CPU usage and temperatures alongside the memory bar. Cards with enough room also show the node's decode rate. Tap a card to open its detail panel. Cards scroll in up to two columns by default, stacking below 760 CSS pixels wide. Tap the lightning icon to return to the dashboard.
+
+Traces come from **Settings → Metrics history** (one-minute averages, refreshed every minute), so a reloaded wall shows the last half hour at once. With history off they start from what the browser has collected. When updates stop, the kiosk keeps the last received readings and marks them stale. The page keeps the screen awake where the browser supports it (Screen Wake Lock) and hides the cursor after three seconds. **Esc** closes an open panel or returns to the dashboard. **Settings → Hide workers** and **Show VRAM breakdown** apply here too.
 
 URL flags choose the layout without touching settings:
 
 | Flag | Effect |
 |------|--------|
-| `?fit=scroll` | Cards of a fixed 3:2 shape that scroll, instead of fitting one screen (`shrink`, the default) |
-| `?cols=N` | A fixed number of columns (1–8) instead of the layout that gives the largest cards |
+| `?fit=scroll` | On large displays, use scrollable 3:2 cards. `shrink` fits the wall display to the screen by default |
+| `?cols=N` | Set the column count (1–8). The compact layout limits it to the number of columns that fit at a readable width |
 | `?theme=oled` | A theme for this screen only (`white`, `light`, `dark`, `oled`); it is not saved |
 
 ## Glance integration
