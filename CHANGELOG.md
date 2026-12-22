@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Fixed
+- **Hosts with BusyBox `df` (QNAP QTS) list their disks.** BusyBox rejects the GNU flags the storage poll uses and prints nothing, so such a host showed no disks. When the GNU form prints nothing the poll now asks again as `df -k -T -P`, and drops network mounts and repeated filesystems itself.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added

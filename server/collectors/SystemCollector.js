@@ -2491,8 +2491,14 @@ export class SystemCollector {
     try {
       // Include root (/); exclude pseudo filesystems via -x and type filter. The block devices'
       // cumulative sector counters ride in the same round trip, after a marker line.
+      // BusyBox df (QNAP QTS) rejects the GNU flags and prints nothing; it is then asked again as
+      // `df -k -T -P`, which answers in 1024-byte blocks. The test is on empty output, not on the
+      // exit status: GNU df exits 1 with its listing printed when one mount cannot be read.
+      // The second form has no -l, so it also stats network mounts and waits on a dead one.
       const cmd =
-        "df -l -B1 -T -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x proc -x sysfs -x devpts -x cgroup -x cgroup2 2>/dev/null; " +
+        "disks=$(df -l -B1 -T -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x proc -x sysfs -x devpts -x cgroup -x cgroup2 2>/dev/null); " +
+        '[ -n "$disks" ] || disks=$(df -k -T -P 2>/dev/null); ' +
+        'printf \'%s\\n\' "$disks"; ' +
         `echo ${REMOTE_IO_MARKER}; ` +
         'for d in $(find /sys/block -mindepth 1 -maxdepth 1 2>/dev/null | sort); do echo "${d##*/} $(cat "$d/stat" 2>/dev/null)"; ' +
         // Device-mapper volumes (LVM, DSM cachedev_N) mount as /dev/mapper/<name> but count I/O under dm-N.
@@ -2522,7 +2528,10 @@ export class SystemCollector {
         counters.set(f[0], { read: parseInt(f[3], 10), written: parseInt(f[7], 10) });
       }
     }
-    const lines = dfText.trim().split("\n").slice(1); // Skip header
+    const [header = "", ...lines] = dfText.trim().split("\n");
+    // Sizes are bytes (-B1) unless the `df -k -T -P` fallback answered, in 1024-byte blocks.
+    const fallback = /\b1024-blocks\b/.test(header);
+    const blockBytes = fallback ? 1024 : 1;
     const disks = [];
     const disabledDevices = this.spark.disabledDevices || [];
     // A NAS bind-mounts its volumes into app containers (DSM: one mount per
@@ -2551,9 +2560,12 @@ export class SystemCollector {
 
       if (mount === "/boot/efi" || mount.includes("/snap")) continue;
       if (PSEUDO.has((type || "").toLowerCase())) continue;
+      // The fallback has no -l: network mounts (host:/export, //server/share) are dropped here.
+      if (fallback && (fsys.includes(":") || fsys.startsWith("//"))) continue;
 
       if (nas && (/^\/dev\/loop\d/.test(fsys) || mount.startsWith("/tmp/"))) continue;
-      if (nas && seenFs.has(fsys)) {
+      // BusyBox lists a filesystem once per mount, where GNU df lists it once.
+      if ((nas || fallback) && seenFs.has(fsys)) {
         const prev = seenFs.get(fsys);
         if (mount.length >= prev.label.length) continue;
         disks.splice(disks.indexOf(prev), 1);
@@ -2570,15 +2582,15 @@ export class SystemCollector {
       disks.push({
         device,
         label: mount,
-        used: Math.round(parseInt(used) / 1024 / 1024),
-        total: Math.round(parseInt(size) / 1024 / 1024),
-        available: Math.round(parseInt(avail) / 1024 / 1024),
+        used: Math.round((parseInt(used) * blockBytes) / 1024 / 1024),
+        total: Math.round((parseInt(size) * blockBytes) / 1024 / 1024),
+        available: Math.round((parseInt(avail) * blockBytes) / 1024 / 1024),
         percentage: parseInt(pct) || 0,
         readSpeed: io.readSpeed,
         writeSpeed: io.writeSpeed,
         disabled: isDisabled,
       });
-      if (nas) seenFs.set(fsys, disks[disks.length - 1]);
+      if (nas || fallback) seenFs.set(fsys, disks[disks.length - 1]);
     }
 
     return disks;
