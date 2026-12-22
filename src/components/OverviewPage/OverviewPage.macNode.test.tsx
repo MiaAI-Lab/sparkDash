@@ -197,6 +197,24 @@ it("shows recovered measured Mac power despite an older runtime-poll power gap",
   expect(container.querySelector('[title*="powermetrics requires root"]')).toBeNull();
 });
 
+it("labels Mac system power by its source: rails alone are SoC, an added idle floor is System", () => {
+  const base = makeMacSpark();
+  const withPower = (systemDraw: number, systemPowerSource: string): SparkSnapshot =>
+    makeMacSpark({
+      gpu: {
+        ...base.metrics.gpu!,
+        power: { draw: 8, limit: 0, systemDraw, systemPowerSource },
+        powermetricsAvailable: true,
+        unavailable: [],
+      },
+    });
+  const subs = (container: HTMLElement) => [...container.querySelectorAll(".ov-sub")].map((n) => n.textContent);
+  const { container, root } = render(<OverviewPage sparks={[withPower(12, "powermetrics")]} />);
+  expect(subs(container)).toContain("SoC12 W");
+  act(() => root.render(<OverviewPage sparks={[withPower(12, "apple-idle")]} />));
+  expect(subs(container)).toContain("System12 W");
+});
+
 it("gives the Mac CPU power bar a visible fill without a TDP", () => {
   const spark = makeMacSpark({ cpu: { usage: 3, temperature: 40, draw: 2.4, tdp: 0 } });
   const { container } = render(<OverviewPage sparks={[spark]} />);

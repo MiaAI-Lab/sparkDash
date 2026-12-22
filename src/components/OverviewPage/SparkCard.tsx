@@ -589,7 +589,10 @@ function SparkCardImpl({
                       color="var(--color-violet)"
                       sub={
                         !macPower!.muted && macSystemPower > 0
-                          ? { label: t("card.systemPower"), value: `${Math.round(macSystemPower)} W` }
+                          ? {
+                              label: power?.systemPowerSource === "powermetrics" ? t("card.socPower") : t("card.systemPower"),
+                              value: `${Math.round(macSystemPower)} W`,
+                            }
                           : null
                       }
                     />

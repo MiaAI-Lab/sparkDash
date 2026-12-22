@@ -698,3 +698,40 @@ test("MacAgentCollector forwards temperatureSource and CPU temperatureLabel from
   assert.equal(gpu.temperature, 39.2);
   assert.equal(gpu.temperatureSource, "smc");
 });
+
+test("MacAgentCollector adds Apple's idle floor for a listed desktop and labels the source (#383)", async () => {
+  const makeSnapshot = (model, combinedPowerW) => ({
+    ...structuredClone(snapshot),
+    host: { ...snapshot.host, model },
+    gpu: {
+      powermetrics: "ok",
+      activePercent: 25,
+      freqMHz: 1200,
+      powerW: 30,
+      cpuW: 10,
+      combinedPowerW,
+    },
+  });
+  const read = async (data) => {
+    const { collector } = collectorWith("ok", {
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => data }),
+    });
+    return collector.collectGpu();
+  };
+
+  // Mac Studio (M5 Max, 2026): 7 W idle + (40 W - 2.5 W SoC idle share).
+  const desktop = await read(makeSnapshot("Mac17,14", 40));
+  assert.equal(desktop.power.draw, 30);
+  assert.equal(desktop.power.systemDraw, 44.5);
+  assert.equal(desktop.power.systemPowerSource, "apple-idle");
+
+  // The fixture's laptop model has no published idle figure: rails alone.
+  const laptop = await read(makeSnapshot("Mac17,6", 40));
+  assert.equal(laptop.power.systemDraw, 40);
+  assert.equal(laptop.power.systemPowerSource, "powermetrics");
+
+  // No combined reading means no total, from either path.
+  const unread = await read(makeSnapshot("Mac17,14", null));
+  assert.equal(unread.power.systemDraw, null);
+  assert.equal(unread.power.systemPowerSource, null);
+});

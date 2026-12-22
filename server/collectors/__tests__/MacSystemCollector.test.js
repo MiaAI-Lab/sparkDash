@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MacAgentCollector } from "../MacAgentCollector.js";
 import {
   MacSystemCollector,
   parseBootTime,
@@ -25,11 +26,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (name) => fs.readFileSync(path.join(here, "fixtures", "mac", name), "utf8");
 
 const SECTION = "__SPARKDASH_SECTION__";
-const snapshotOutput = ({ netstat = fx("netstat.txt"), gpuMemory = null } = {}) =>
+const snapshotOutput = ({ netstat = fx("netstat.txt"), gpuMemory = null, sysctl = fx("sysctl.txt") } = {}) =>
   [
     ...(gpuMemory == null ? [] : [`${SECTION}gpu_memory`, gpuMemory]),
     `${SECTION}sysctl`,
-    fx("sysctl.txt"),
+    sysctl,
     `${SECTION}vm_stat`,
     fx("vm_stat.txt"),
     `${SECTION}top`,
@@ -234,12 +235,66 @@ test("collector batches non-sudo reads into one SSH call and maps shapes", async
   assert.equal(gpu.temperature, 52.61, "GPU die temperature comes from AppleSMC Tg* in the same probe call");
   assert.deepEqual(gpu.unavailable, [], "a real reading clears the unavailable reason");
   assert.equal(gpu.power.draw, 84.9);
-  assert.equal(gpu.power.systemDraw, 90);
+  // The fixture's sysctl reports Mac17,15 (Mac Studio M5 Ultra, 9 W idle):
+  // 9 W + (90 W measured - 2.5 W SoC idle share).
+  assert.equal(gpu.power.systemDraw, 96.5);
+  assert.equal(gpu.power.systemPowerSource, "apple-idle");
   assert.equal(gpu.vram.total, 262144);
   assert.equal(gpu.vram.used, um.used, "the GPU card shows all unified memory in use");
   assert.equal(gpu.throttle.smClockMHz, 1620);
   assert.equal(gpu.powermetricsAvailable, true);
   assert.equal((await collector.collectCpu()).draw, 5.1);
+});
+
+test("a laptop SSH host keeps the powermetrics rails alone (#383)", async () => {
+  const sysctl = fx("sysctl.txt").replace(/^hw\.model:.*$/m, "hw.model: Mac17,6");
+  const { collector } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return fx("powermetrics-busy.txt");
+    if (cmd.includes("python3")) return fx("mactemp.json");
+    return snapshotOutput({ sysctl });
+  });
+  const gpu = await collector.collectGpu();
+  assert.equal(gpu.power.systemDraw, 90);
+  assert.equal(gpu.power.systemPowerSource, "powermetrics");
+});
+
+test("agent and SSH collectors estimate the same desktop system power (#383)", async () => {
+  const agentSnapshot = JSON.parse(fx("agent-snapshot.json"));
+  const agentData = {
+    ...agentSnapshot,
+    host: { ...agentSnapshot.host, model: "Mac17,14" },
+    gpu: { powermetrics: "ok", activePercent: 25, freqMHz: 1200, powerW: 30, cpuW: 10, combinedPowerW: 40 },
+  };
+  const agent = new MacAgentCollector(spark, {
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => agentData }),
+    exec: async () => snapshotOutput(),
+  });
+  const agentGpu = await agent.collectGpu();
+
+  const powermetrics = [
+    "CPU Power: 10000 mW",
+    "GPU Power: 30000 mW",
+    "ANE Power: 0 mW",
+    "Combined Power (CPU + GPU + ANE): 40000 mW",
+    "**** Thermal pressure ****",
+    "Current pressure level: Nominal",
+    "**** GPU usage ****",
+    "GPU HW active frequency: 1200 MHz",
+    "GPU HW active residency: 25.00%",
+  ].join("\n");
+  const sysctl = fx("sysctl.txt").replace(/^hw\.model:.*$/m, "hw.model: Mac17,14");
+  const { collector } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return powermetrics;
+    if (cmd.includes("python3")) return fx("mactemp.json");
+    return snapshotOutput({ sysctl });
+  });
+  const sshGpu = await collector.collectGpu();
+
+  // Mac Studio (M5 Max, 2026): 7 W idle + (40 W - 2.5 W SoC idle share).
+  for (const gpu of [agentGpu, sshGpu]) {
+    assert.equal(gpu.power.systemDraw, 44.5);
+    assert.equal(gpu.power.systemPowerSource, "apple-idle");
+  }
 });
 
 test("the GPU's share of unified memory is the driver's figure, not wired memory", async () => {
@@ -438,6 +493,7 @@ test("MacSystemCollector falls back to unprivileged macmon when sudo powermetric
   assert.equal(gpu.usage, 42);
   assert.equal(gpu.power.draw, 18.4);
   assert.equal(gpu.power.systemDraw, 31.8);
+  assert.equal(gpu.power.systemPowerSource, "macmon", "macmon's own system power estimate, with no floor added");
   assert.equal(gpu.throttle.smClockMHz, 1398);
   assert.equal(gpu.metricAvailability.usage, true);
   assert.equal(gpu.metricAvailability.powerDraw, true);

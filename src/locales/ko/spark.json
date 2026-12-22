@@ -86,6 +86,8 @@
     "powerDraw": "소비 전력",
     "allCardsPower": "전력 (모든 카드)",
     "systemPower": "시스템 ≈ {{watts}} W",
+    "socPower": "SoC ≈ {{watts}} W",
+    "systemPowerEstimateHelp": "이 데스크탑에 대해 Apple이 공개한 유휴 소비 전력을 더합니다: powermetrics는 CPU, GPU, ANE 레일만 보고하므로 메모리, 저장 장치, 네트워크, 전원 공급 손실은 측정값이 아니라 추정값입니다. 콘센트 전력계를 연결하면 이 수치를 대체합니다.",
     "smClock": "SM 클록",
     "thermalPressureLastRecorded": "열 압력 (마지막 기록)",
     "thermalPressureUnknown": "알 수 없음",

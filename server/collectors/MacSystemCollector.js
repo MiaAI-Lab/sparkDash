@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { SystemCollector, tagCollectionResult, parseMacGpuMemory, macGpuUsedMB } from "./SystemCollector.js";
 import { sshExec } from "./ssh.js";
 import { macMemoryFromOutput, macMemoryPressure } from "./macMemory.js";
+import { estimateSystemPowerW } from "./macModelPower.js";
 
 const macTempProbeUrl = new URL("./macTempProbe.py", import.meta.url);
 
@@ -33,7 +34,7 @@ const SECTION = "__SPARKDASH_SECTION__";
 /** Shell snippet run on the Mac; each section is prefixed with a sentinel line. */
 const SNAPSHOT_CMD = [
   `echo ${SECTION}sysctl`,
-  "sysctl hw.memsize hw.pagesize vm.swapusage kern.boottime vm.page_pageable_internal_count vm.page_pageable_external_count vm.page_free_count vm.page_wired_count vm.page_purgeable_count kern.memorystatus_vm_pressure_level 2>/dev/null",
+  "sysctl hw.model hw.memsize hw.pagesize vm.swapusage kern.boottime vm.page_pageable_internal_count vm.page_pageable_external_count vm.page_free_count vm.page_wired_count vm.page_purgeable_count kern.memorystatus_vm_pressure_level 2>/dev/null",
   `echo ${SECTION}vm_stat`,
   "vm_stat 2>/dev/null",
   `echo ${SECTION}top`,
@@ -497,7 +498,13 @@ export class MacSystemCollector extends SystemCollector {
 
   async collectGpu() {
     try {
-      const [power, mem, temps] = await Promise.all([this._powermetrics(), this._unified(), this._temps()]);
+      const [power, mem, temps, snap] = await Promise.all([
+        this._powermetrics(),
+        this._unified(),
+        this._temps(),
+        this._snapshot(),
+      ]);
+      const model = parseSysctl(snap?.sysctl)["hw.model"];
       const base = this._defaultGpu();
       const macmon = power ? null : await this._macmonFallback();
       const r1 = (n) => Math.round(Number(n) * 10) / 10;
@@ -515,7 +522,7 @@ export class MacSystemCollector extends SystemCollector {
           unavailable: gpuUnavailable,
           temperature: gpuTemperature,
           usage: null,
-          power: { draw: null, limit: 0, systemDraw: null },
+          power: { draw: null, limit: 0, systemDraw: null, systemPowerSource: null },
           vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
           powermetricsAvailable: false,
           metricAvailability: macGpuAvailability({ powermetrics: false, temperature: gpuTemperature }),
@@ -531,7 +538,8 @@ export class MacSystemCollector extends SystemCollector {
           unavailable: gpuUnavailable,
           temperature: gpuTemperature,
           usage,
-          power: { draw, limit: 0, systemDraw },
+          // macmon's sys_power is already its own system power estimate; no floor is added.
+          power: { draw, limit: 0, systemDraw, systemPowerSource: systemDraw == null ? null : "macmon" },
           vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
           processes: [],
           throttle: this._buildThrottle({ swThermal: false, smClockMHz: freq }),
@@ -541,6 +549,8 @@ export class MacSystemCollector extends SystemCollector {
         }, mem.total > 0);
       }
       const thermal = macThermalThrottling(power.thermalPressure);
+      const packageW = Number.isFinite(power.combinedW) ? power.combinedW : null;
+      const systemEstimate = estimateSystemPowerW({ model, packageW });
       return tagCollectionResult({
         ...base,
         unavailable: gpuUnavailable,
@@ -549,7 +559,8 @@ export class MacSystemCollector extends SystemCollector {
         power: {
           draw: Number.isFinite(power.gpuW) ? power.gpuW : null,
           limit: 0,
-          systemDraw: Number.isFinite(power.combinedW) ? power.combinedW : null,
+          systemDraw: systemEstimate?.watts ?? packageW,
+          systemPowerSource: systemEstimate?.source ?? (packageW == null ? null : "powermetrics"),
         },
         vram: { used: mem.used, total: mem.total, percentage: mem.percentage, available: mem.available },
         processes: [],
