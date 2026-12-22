@@ -215,7 +215,8 @@
     "cacheStoreUnreported": "보고되지 않음",
     "peak": "피크 {{watts}} W",
     "powerPeakScale": "이 플랫폼은 전력 한도를 제공하지 않으므로 대시보드를 연 이후 관측된 최고 전력 기준으로 막대를 표시합니다({{peak}} W 피크 유지, 한도 아님).",
-    "systemPower": "시스템"
+    "systemPower": "시스템",
+    "socPower": "SoC"
   },
   "launcher": {
     "modelsUnavailable": "모델을 사용할 수 없음",

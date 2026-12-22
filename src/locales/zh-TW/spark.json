@@ -86,6 +86,8 @@
     "powerDraw": "功耗",
     "allCardsPower": "功耗（所有顯示卡）",
     "systemPower": "系統 ≈ {{watts}} W",
+    "socPower": "SoC ≈ {{watts}} W",
+    "systemPowerEstimateHelp": "此數值加上 Apple 公佈的此機型待機功耗：powermetrics 只能回報 CPU、GPU 與 ANE 功耗軌，記憶體、儲存裝置、網路與電源供應損耗均為估算而非實測。接上市電電表後可替換。",
     "smClock": "SM 時脈",
     "clockCapHelp": "已以 nvidia-smi -lgc 鎖定",
     "clockCap": "上限 {{mhz}} MHz",

@@ -409,7 +409,14 @@ export function GpuPanel({
             )}
           </div>
           {systemDraw != null && systemDraw > 0 ? (
-            <span className="sp-stat__sub mono">{tr("gpu.systemPower", { watts: systemDraw })}</span>
+            <span
+              className="sp-stat__sub mono"
+              title={gpu?.power?.systemPowerSource === "apple-idle" ? tr("gpu.systemPowerEstimateHelp") : undefined}
+            >
+              {gpu?.power?.systemPowerSource === "powermetrics"
+                ? tr("gpu.socPower", { watts: systemDraw })
+                : tr("gpu.systemPower", { watts: systemDraw })}
+            </span>
           ) : null}
         </div>
         <div className="sp-stat" title={throttleDetail}>

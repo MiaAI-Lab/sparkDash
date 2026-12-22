@@ -351,6 +351,12 @@ export interface GpuMetrics {
     limit: number;
     /** Estimated total system power draw (GPU + CPU + CX7/peripherals). */
     systemDraw?: number;
+    /**
+     * What systemDraw rests on: "powermetrics" for the Mac's CPU+GPU+ANE rails alone,
+     * "apple-idle" when Apple's published idle wall figure was added under them,
+     * "macmon" for macmon's own system power estimate, null when there is no total.
+     */
+    systemPowerSource?: string | null;
   };
   vram: {
     used: number;

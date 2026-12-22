@@ -215,7 +215,8 @@
     "cacheStoreUnreported": "未回報",
     "peak": "峰值 {{watts}} W",
     "powerPeakScale": "此平台未提供功耗上限，因此進度條依儀表板開啟以來觀察到的最高功耗縮放（{{peak}} W 峰值保持，並非上限）。",
-    "systemPower": "系統"
+    "systemPower": "系統",
+    "socPower": "SoC"
   },
   "launcher": {
     "modelsUnavailable": "模型無法使用",
