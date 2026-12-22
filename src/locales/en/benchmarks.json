@@ -80,9 +80,7 @@
     "completed": "Completed", "failed": "Failed", "cancelled": "Cancelled"
   },
   "decode": {
-    "structured": "Structured", "structuredHint": "Count 1→200, numbers only — lab structured protocol",
     "prose": "Prose", "proseHint": "Hash-map explanation — lab default bench prompt",
-    "code": "Code", "codeHint": "Distinct Python tasks per stream — different prefixes, no comments",
     "json": "JSON", "jsonHint": "JSON GPU-metrics catalog — output type only, not guided JSON",
     "sampling": "temp {{temperature}} · {{thinking}}", "thinkingOn": "thinking on", "thinkingOff": "thinking off",
     "concurrencySummary": "{{levels}} conc",
@@ -92,7 +90,7 @@
     "type": "Type", "typeAria": "Decode benchmark type", "thinking": "Thinking", "thinkingHint": "On by default. Reasoning tokens count toward decode tok/s.",
     "withThinking": "With thinking", "withoutThinking": "Without thinking", "temperature": "Temperature", "concurrency": "Concurrency", "concurrencyHint": "Levels run sequentially; each opens that many parallel streams.",
     "startContext": "Start context / stream", "startContextAria": "Start context presets", "empty": "Empty", "maxTokens": "Max tokens / stream", "contextAbbr": "ctx", "streams": "streams",
-    "emptyBody": "Pick a prompt type and concurrency levels, then run. Each level opens that many parallel streams and reports aggregate and per-stream decode tok/s.", "errorModel": "Select a currently served model before running the benchmark", "errorConcurrency": "Select at least one concurrency level", "errorMaxTokens": "Max tokens must be an integer between 64 and 2048", "errorTemperature": "Temperature must be a number between 0 and 2", "temperatureHint":"Default 0.7 · 0 is greedy · 0 to 2. Before v2.70 the bench always ran at temp 0 with thinking off: set 0 to compare with those runs. Temp above 0 can be much slower on servers that use speculative decoding.", "contextHint":"Each stream is prefilled to this many tokens first, then decodes from there. Needs prefix caching and KV room for concurrency × context.", "maxHint":"Default 400", "maxStructuredHint":"Default 400 · count 1→200", "legend":"Aggregate — total decode tok/s across all concurrent streams. Stream — per-stream average decode.", "mixedHistory":"These runs use different temperature or thinking settings. Compare tok/s only between runs with the same settings; temp above 0 can be several times slower."
+    "emptyBody": "Pick a prompt type and concurrency levels, then run. Each level opens that many parallel streams and reports aggregate and per-stream decode tok/s.", "errorModel": "Select a currently served model before running the benchmark", "errorConcurrency": "Select at least one concurrency level", "errorMaxTokens": "Max tokens must be an integer between 64 and 2048", "errorTemperature": "Temperature must be a number between 0 and 2", "temperatureHint":"Default 1 · 0 is greedy · 0 to 2. Before v2.70 the bench always ran at temp 0 with thinking off: set 0 to compare with those runs. Temp above 0 can be much slower on servers that use speculative decoding.", "contextHint":"Each stream is prefilled to this many tokens first, then decodes from there. Needs prefix caching and KV room for concurrency × context.", "maxHint":"Default 400", "legend":"Aggregate — total decode tok/s across all concurrent streams. Stream — per-stream average decode.", "mixedHistory":"These runs use different temperature or thinking settings. Compare tok/s only between runs with the same settings; temp above 0 can be several times slower."
   },
   "copy": {
     "idle": "Copy results", "working": "Copying…", "image": "Image copied!", "downloaded": "PNG saved", "shown": "Card shown", "text": "Copied text!", "textShort": "Copied!",

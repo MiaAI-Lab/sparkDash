@@ -1617,7 +1617,7 @@ app.get("/api/sparks/:id/llm/insights", (req, res) => {
  * Decode throughput benchmark (streaming, post-first-token tok/s).
  *
  * POST body: { port?, concurrencies: number[], maxTokens?, promptType? }
- * promptType is structured | prose | code | json (default structured).
+ * promptType is prose | json (default prose).
  * Returns immediately with a bench job; poll GET for progress/results.
  */
 app.post("/api/sparks/:id/llm/bench", async (req, res) => {

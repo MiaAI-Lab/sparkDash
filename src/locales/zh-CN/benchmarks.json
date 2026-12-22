@@ -80,9 +80,7 @@
     "completed": "已完成", "failed": "失败", "cancelled": "已取消"
   },
   "decode": {
-    "structured": "结构化文本", "structuredHint": "从 1 数到 200，只输出数字（实验室结构化测试）",
     "prose": "散文", "proseHint": "解释哈希表的原理，使用实验室默认测试提示词",
-    "code": "代码", "codeHint": "每条流执行不同的 Python 任务，使用不同的前缀，不加注释",
     "json": "JSON", "jsonHint": "以 JSON 格式列出 GPU 指标，仅指定输出格式，不强制约束生成过程",
     "sampling": "温度 {{temperature}} · {{thinking}}", "thinkingOn": "推理已开启", "thinkingOff": "推理已关闭",
     "concurrencySummary": "并发数 {{levels}}",
@@ -92,7 +90,7 @@
     "type": "类型", "typeAria": "解码基准测试类型", "thinking": "思考", "thinkingHint": "默认开启。推理 token 计入解码 tok/s。",
     "withThinking": "开启思考", "withoutThinking": "关闭思考", "temperature": "温度", "concurrency": "并发", "concurrencyHint": "依次测试选中的并发数，每条流对应一个并行请求。",
     "startContext": "每流起始上下文", "startContextAria": "起始上下文预设", "empty": "空", "maxTokens": "每流最大 token 数", "contextAbbr": "上下文", "streams": "流",
-    "emptyBody": "选择提示词类型和并发级别后运行。每个级别会打开相应数量的并行流，并报告聚合及每流解码 tok/s。", "errorModel": "请选择当前正在提供服务的模型后再运行基准测试", "errorConcurrency": "请至少选择一个并发级别", "errorMaxTokens": "最大 token 数必须是 64 到 2048 之间的整数", "errorTemperature": "温度必须是 0 到 2 之间的数字", "temperatureHint":"默认 0.7；0 为贪婪采样，范围 0 到 2。v2.70 之前始终使用温度 0 且关闭思考；与旧运行比较时请设为 0。使用推测解码的服务器在温度高于 0 时可能慢很多。", "contextHint":"每条流先预填充到该 token 数，再从这里解码。需要前缀缓存和足够的 KV 空间容纳并发数 × 上下文。", "maxHint":"默认 400", "maxStructuredHint":"默认 400 · 计数 1→200", "legend":"聚合 — 所有并行流的总解码 tok/s。单流 — 每条流的平均解码速度。", "mixedHistory":"这些记录的温度或思考设置不同。请在设置相同时比较速度，温度高于 0 时生成速度可能慢数倍。"
+    "emptyBody": "选择提示词类型和并发级别后运行。每个级别会打开相应数量的并行流，并报告聚合及每流解码 tok/s。", "errorModel": "请选择当前正在提供服务的模型后再运行基准测试", "errorConcurrency": "请至少选择一个并发级别", "errorMaxTokens": "最大 token 数必须是 64 到 2048 之间的整数", "errorTemperature": "温度必须是 0 到 2 之间的数字", "temperatureHint":"默认 1；0 为贪婪采样，范围 0 到 2。v2.70 之前始终使用温度 0 且关闭思考；与旧运行比较时请设为 0。使用推测解码的服务器在温度高于 0 时可能慢很多。", "contextHint":"每条流先预填充到该 token 数，再从这里解码。需要前缀缓存和足够的 KV 空间容纳并发数 × 上下文。", "maxHint":"默认 400", "legend":"聚合 — 所有并行流的总解码 tok/s。单流 — 每条流的平均解码速度。", "mixedHistory":"这些记录的温度或思考设置不同。请在设置相同时比较速度，温度高于 0 时生成速度可能慢数倍。"
   },
   "copy": {
     "idle": "复制结果", "working": "正在复制…", "image": "图片已复制！", "downloaded": "PNG 已保存", "shown": "已显示卡片", "text": "文本已复制！", "textShort": "已复制！",

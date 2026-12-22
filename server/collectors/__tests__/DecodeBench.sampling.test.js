@@ -15,15 +15,22 @@ function startAndCancel(extra) {
   return config;
 }
 
-test("decode bench defaults to temperature 0.7, with thinking on for every type", () => {
-  assert.equal(DECODE_BENCH_DEFAULTS.defaultTemperature, 0.7);
+test("decode bench defaults to temperature 1 and prose, with thinking on for every type", () => {
+  assert.equal(DECODE_BENCH_DEFAULTS.defaultTemperature, 1);
   assert.equal(DECODE_BENCH_DEFAULTS.defaultThinking, true);
+  assert.deepEqual(DECODE_BENCH_DEFAULTS.promptTypes, ["prose", "json"]);
+  assert.equal(DECODE_BENCH_DEFAULTS.defaultPromptType, "prose");
   const prose = startAndCancel({ promptType: "prose" });
-  assert.equal(prose.temperature, 0.7);
+  assert.equal(prose.temperature, 1);
   assert.equal(prose.thinking, true);
-  const structured = startAndCancel({});
-  assert.equal(structured.temperature, 0.7);
-  assert.equal(structured.thinking, true);
+  assert.equal(prose.promptType, "prose");
+  const fallback = startAndCancel({});
+  assert.equal(fallback.temperature, 1);
+  assert.equal(fallback.thinking, true);
+  assert.equal(fallback.promptType, "prose");
+  // Removed prompt types normalize to prose.
+  assert.equal(startAndCancel({ promptType: "structured" }).promptType, "prose");
+  assert.equal(startAndCancel({ promptType: "code" }).promptType, "prose");
 });
 
 test("temperature and thinking can be chosen per run for every type", () => {
@@ -32,7 +39,7 @@ test("temperature and thinking can be chosen per run for every type", () => {
   assert.equal(off.thinking, false);
   const on = startAndCancel({ promptType: "prose", thinking: true });
   assert.equal(on.thinking, true);
-  for (const promptType of ["structured", "code", "json"]) {
+  for (const promptType of ["prose", "json"]) {
     assert.equal(startAndCancel({ promptType, thinking: true }).thinking, true, promptType);
     assert.equal(startAndCancel({ promptType, thinking: false }).thinking, false, promptType);
   }

@@ -2208,7 +2208,7 @@ export interface ApiError {
 
 // ─── LLM decode benchmark ────────────────────────────────
 /** Output-shape label for decode bench prompts (not guided decoding). */
-export type DecodeBenchPromptType = "structured" | "prose" | "code" | "json";
+export type DecodeBenchPromptType = "prose" | "json";
 
 /** On-demand remote LLM endpoint for decode/prefill benches. */
 export interface LlmBenchTarget {
@@ -2224,7 +2224,7 @@ export interface DecodeBenchConfig {
   maxTokens: number;
   /** Output-shape label only — not guided decoding / JSON schema. */
   promptType?: DecodeBenchPromptType;
-  /** Sampling temperature (default 0.7). Older runs have none: they ran at 0. */
+  /** Sampling temperature (default 1). Older runs have none: they ran at 0. */
   temperature?: number;
   /** Sent only for a detected TensorFold backend; absent means no top_k override. */
   topK?: number;
@@ -2382,9 +2382,9 @@ export interface StartDecodeBenchRequest {
   concurrencies: number[];
   maxTokens?: number;
   modelId?: string | null;
-  /** Output type: structured (default), prose, code, json. Prompt only. */
+  /** Output type: prose (default), json. Prompt only. */
   promptType?: DecodeBenchPromptType;
-  /** 0–2, default 0.7. */
+  /** 0–2, default 1. */
   temperature?: number;
   /** Default true. */
   thinking?: boolean;

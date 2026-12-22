@@ -39,7 +39,7 @@ import {
 const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32] as const;
 const DEFAULT_SELECTED = [1, 2];
 const DEFAULT_MAX_TOKENS = 400;
-const DEFAULT_TEMPERATURE = 0.7;
+const DEFAULT_TEMPERATURE = 1;
 const DEFAULT_THINKING = true;
 const DEFAULT_PROMPT_TYPE: DecodeBenchPromptType = DECODE_BENCH_DEFAULT_TYPE;
 /** Start-context presets (tokens); 0 starts empty. A custom size can be typed too. */
@@ -217,9 +217,7 @@ export function BenchmarkDialog({
   const statusLabel = useBenchStatus();
   const progressLabel = useBenchProgress();
   const types = {
-    structured: { label: t("decode.structured"), hint: t("decode.structuredHint") },
     prose: { label: t("decode.prose"), hint: t("decode.proseHint") },
-    code: { label: t("decode.code"), hint: t("decode.codeHint") },
     json: { label: t("decode.json"), hint: t("decode.jsonHint") },
   };
   const formatSampling = (temperature: string | number, enabled: boolean) =>
@@ -300,7 +298,7 @@ export function BenchmarkDialog({
       setMaxTokensDraft(String(j.config.maxTokens));
     }
     setContextDraft(j.config?.contextTokens ? String(j.config.contextTokens) : "");
-    // Last-run type is shown on results; the picker always defaults to Structured
+    // Last-run type is shown on results; the picker always defaults to Prose
     // for the next Run. Only a still-running job pins the picker.
     if (j.status === "running" && j.config?.promptType) {
       setPromptType(normalizeDecodeBenchType(j.config.promptType));
@@ -734,7 +732,7 @@ export function BenchmarkDialog({
                     {t("decode.maxTokens")}
                   </label>
                   <p className="bench-sheet__hint">
-                    {promptType === "structured" ? t("decode.maxStructuredHint") : t("decode.maxHint")}
+                    {t("decode.maxHint")}
                   </p>
                 </div>
                 <input

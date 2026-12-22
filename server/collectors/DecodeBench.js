@@ -4,12 +4,11 @@
  * Measures real post-first-token decode tok/s against an OpenAI-compatible
  * chat completions endpoint. Concurrency levels run one after another.
  *
- * Output types (structured / prose / code / json) are prompt labels only —
+ * Output types (prose / json) are prompt labels only —
  * never response_format, grammars, or guided JSON.
  *
- * Structured protocol (matches glm-5.3-flash-sm120 tests/bench_decode.py):
- * count 1→200, temperature 0.7 and thinking on by default (both selectable
- * per run), top_p 1, warmup 32 tokens,
+ * Lab sampling protocol: temperature 1 and thinking on by default (both
+ * selectable per run), top_p 1, warmup 32 tokens,
  * decode tok/s = (completion_tokens − 1) / (last − first token).
  * The same sampling protocol applies to every type.
  */
@@ -34,7 +33,6 @@ import {
   normalizeDecodeBenchType,
   DECODE_BENCH_DEFAULT_TYPE,
   DECODE_BENCH_TYPES,
-  DECODE_CODE_WARMUP_PROMPT,
 } from "../../src/shared/llmPrompts.js";
 import { formatLlmBaseUrl } from "../../src/shared/llmTarget.js";
 import {
@@ -54,8 +52,8 @@ const HISTORY_PATH =
 const ACTIVE_PATH =
   process.env.BENCH_ACTIVE_PATH || path.join(ROOT, "config", "bench-active.json");
 
-/** Lab protocol: temperature 0.7, thinking on (both selectable per run); top_p 1. Structured default. */
-const DEFAULT_TEMPERATURE = 0.7;
+/** Lab protocol: temperature 1, thinking on (both selectable per run); top_p 1. Prose default. */
+const DEFAULT_TEMPERATURE = 1;
 const MIN_TEMPERATURE = 0;
 const MAX_TEMPERATURE = 2;
 const DEFAULT_THINKING = true;
@@ -155,8 +153,7 @@ async function warmupDecode({
 }) {
   const url = `${baseUrl}/v1/chat/completions`;
   const kind = normalizeDecodeBenchType(promptType);
-  const warmupPrompt =
-    kind === "code" ? DECODE_CODE_WARMUP_PROMPT : decodeBenchPromptForType(kind);
+  const warmupPrompt = decodeBenchPromptForType(kind);
   const body = decodeRequestBody(modelId, warmupPrompt, WARMUP_MAX_TOKENS, { temperature, thinking, topK });
   const ctrl = new AbortController();
   const onParentAbort = () => ctrl.abort();
