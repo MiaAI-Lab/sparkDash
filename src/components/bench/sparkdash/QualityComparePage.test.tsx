@@ -5,6 +5,10 @@ import type { QualityBenchJob } from "../../../api/types";
 import { flush, render } from "../../../testing/render";
 import { QualityComparePage } from "./QualityComparePage";
 
+vi.mock("../../SparkPage/BenchCopyButton", () => ({
+  BenchCopyButton: ({ text }: { text: string }) => <button data-report={text}>Copy</button>,
+}));
+
 vi.mock("../../../api/client", () => ({
   getQualityBench: vi.fn(),
   getQualityFidelityCompare: vi.fn(),
@@ -80,5 +84,34 @@ describe("QualityComparePage", () => {
     expect(text).toContain("this compares serving configurations, not only weights");
     expect(JSON.parse(localStorage.getItem("sparkdash.quality.compare") ?? "{}")).toEqual({ a: { sparkId: "rtx", benchId: "r1" }, b: { sparkId: "spark3", benchId: "s1" } });
     await act(async () => root.unmount());
+  });
+
+  it("copies localized evidence, serving details and scores when the language changes", async () => {
+    const { setLocale } = await import("../../../i18n");
+    const picks = { a: { sparkId: "rtx", benchId: "r1" }, b: { sparkId: "spark3", benchId: "s1" } };
+    localStorage.setItem("sparkdash.quality.compare", JSON.stringify(picks));
+    const { container } = render(<QualityComparePage />);
+    await flush();
+    const before = JSON.stringify([rtx, spark]);
+    try {
+      for (const [locale, title, area, stream, scoring, completed] of [
+        ["zh-CN", "差异所在", "数学与推理", "单流 120.0 对 60.0", "评分规则 v4", "已完成"],
+        ["zh-TW", "差異所在", "數學與推理", "單一串流 120.0 對 60.0", "評分規則 v4", "已完成"],
+        ["ko", "차이가 나는 부분", "수학과 추론", "단일 스트림 120.0 대 60.0", "채점 기준 v4", "완료"],
+        ["en", "Where it differs", "Maths and reasoning", "120.0 vs 60.0 tok/s single stream", "scoring v4", "Completed"],
+      ] as const) {
+        await act(() => setLocale(locale));
+        const text = container.querySelector("button[data-report]")?.getAttribute("data-report");
+        for (const expected of [title, area, stream, scoring, completed, "GLM-5.3-Flash", "fp8", "exl3", "-22.5", "McNemar", "Holm"]) {
+          expect(text).toContain(expected);
+        }
+        expect(text).not.toMatch(/quality\.|\{\{|undefined/);
+        if (locale !== "en") expect(text).not.toMatch(/Where it differs|Partial run|discordant|Compared with|seed fixed|single stream|only this/);
+        expect(container.querySelector(".q-verdicts")?.textContent).toContain(stream);
+        expect(JSON.stringify([rtx, spark])).toBe(before);
+      }
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 });

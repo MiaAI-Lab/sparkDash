@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { QualityBenchJob, QualityCategory } from "../../api/types";
 import {
   mcnemarExactP,
@@ -58,16 +59,11 @@ export function formatCi(ci: [number, number] | null | undefined): string {
 }
 
 /** Signed points with its interval: "+1.2 pts (−0.4 to 2.8)". */
-export function formatDeltaCi(delta: number | null | undefined, ci: [number, number] | null | undefined): string {
+export function formatDeltaCi(t: TFunction<"benchmarks">, delta: number | null | undefined, ci: [number, number] | null | undefined): string {
   if (delta == null) return "—";
   const sign = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
-  return `${sign(delta)} pts${ci ? ` (${sign(ci[0])} to ${sign(ci[1])})` : ""}`;
-}
-
-function excludedNote(excluded: number): string {
-  return excluded > 0
-    ? ` ${excluded} pair${excluded === 1 ? "" : "s"} left out (request error, cut-off or disputed item in one run).`
-    : "";
+  const range = ci ? t("quality.signedRange", { low: sign(ci[0]), high: sign(ci[1]) }) : "";
+  return formatDelta(t, delta) + (range ? ` (${range})` : "");
 }
 
 /**
@@ -106,6 +102,7 @@ export function insideNoiseBand(delta: number | null | undefined, band: number |
  * floor when it has one. Non-significance is reported as insufficient evidence, never as sameness.
  */
 export function overallVerdict(
+  t: TFunction<"benchmarks">,
   rows: QualityCompareRow[],
   overall: QualityCompareOverall | null = null,
   band: number | null = null
@@ -117,42 +114,36 @@ export function overallVerdict(
   const onlyB = rows.reduce((n, r) => n + r.onlyB, 0);
   const p = mcnemarExactP(onlyA, onlyB);
   const withinNoise = p >= 0.05;
-  const note = excludedNote(excluded);
   const discordant = onlyA + onlyB;
-  const deltaText = overall?.deltaPts != null ? ` Paired delta ${formatDeltaCi(overall.deltaPts, overall.deltaCi)}.` : "";
-  const equivalence = overall?.equivalent ? ` Equivalent within ±${overall.margin} pts.` : "";
   const inBand = insideNoiseBand(overall?.deltaPts, band);
-  const bandText = inBand ? ` The delta is inside this engine's measured noise floor (${band!.toFixed(1)} % of items flip between identical runs).` : "";
-  if (discordant === 0) {
-    return { paired, excluded, onlyA, onlyB, p, withinNoise, tone: "same", text: `Both runs scored every shared item the same.${note}` };
+  const tone = discordant === 0 ? "same" : withinNoise || inBand ? "noise" : onlyA > onlyB ? "better" : "worse";
+  const parts: string[] = [];
+  if (tone === "same") {
+    parts.push(t("quality.report.same"));
+  } else {
+    parts.push(t("quality.report.paired", { p: formatP(p), discordant, paired }));
+    if (withinNoise) parts.push(t("quality.report.insufficient"));
+    if (tone === "better") parts.push(t("quality.report.better"));
+    if (tone === "worse") parts.push(t("quality.report.worse"));
+    if (overall?.deltaPts != null) parts.push(t("quality.report.delta", { delta: formatDeltaCi(t, overall.deltaPts, overall.deltaCi) }));
+    if (withinNoise && overall?.equivalent) parts.push(t("quality.report.equivalent", { margin: overall.margin }));
+    if (inBand && band != null) parts.push(t("quality.report.inNoise", { rate: band.toFixed(1) }));
   }
-  if (withinNoise) {
-    return {
-      paired, excluded, onlyA, onlyB, p, withinNoise, tone: "noise",
-      text: `McNemar p = ${formatP(p)} on ${discordant} discordant of ${paired} paired items: insufficient evidence of a difference.${deltaText}${equivalence}${bandText}${note}`,
-    };
-  }
-  const better = onlyA > onlyB;
-  return {
-    paired, excluded, onlyA, onlyB, p, withinNoise,
-    tone: inBand ? "noise" : better ? "better" : "worse",
-    text: inBand
-      ? `McNemar p = ${formatP(p)} on ${discordant} discordant of ${paired} paired items, but the paired delta ${formatDeltaCi(overall?.deltaPts, overall?.deltaCi)} is inside the measured noise floor (${band!.toFixed(1)} %): read it as noise.${note}`
-      : `McNemar p = ${formatP(p)} on ${discordant} discordant of ${paired} paired items: this run is ${better ? "better" : "worse"} than the other.${deltaText}${note}`,
-  };
+  if (excluded > 0) parts.push(t("quality.report.excluded", { count: excluded }));
+  return { paired, excluded, onlyA, onlyB, p, withinNoise, tone, text: parts.join(" · ") };
 }
 
 /** One category's verdict for the bars and the share text. */
-export function categoryVerdictLine(r: QualityCompareRow, band: number | null = null): string {
+export function categoryVerdictLine(t: TFunction<"benchmarks">, r: QualityCompareRow, band: number | null = null): string {
   const discordant = r.onlyA + r.onlyB;
-  if (discordant === 0) return "no discordant items";
-  const delta = r.deltaPts != null ? formatDeltaCi(r.deltaPts, r.deltaCi) : "";
+  if (discordant === 0) return t("quality.report.noDiscord");
   const inBand = insideNoiseBand(r.deltaPts, band);
-  if (r.verdict === "different" && !inBand) return `different (Holm p ${formatP(r.pAdj)}, ${discordant} discordant)${delta ? ` · ${delta}` : ""}`;
-  const parts = [`insufficient evidence (Holm p ${formatP(r.pAdj)}, ${discordant} discordant)`];
-  if (delta) parts.push(delta);
-  if (r.equivalent) parts.push(`equivalent within ±${r.margin} pts`);
-  if (inBand) parts.push(`inside noise floor ${band!.toFixed(1)} %`);
+  const different = r.verdict === "different" && !inBand;
+  const values = { p: formatP(r.pAdj), n: discordant };
+  const parts = [different ? t("quality.report.different", values) : t("quality.report.uncertain", values)];
+  if (r.deltaPts != null) parts.push(formatDeltaCi(t, r.deltaPts, r.deltaCi));
+  if (!different && r.equivalent) parts.push(t("quality.report.equivalent", { margin: r.margin }));
+  if (inBand && band != null) parts.push(`${t("quality.noiseInside")} ${band.toFixed(1)}%`);
   return parts.join(" · ");
 }
 
@@ -186,8 +177,8 @@ export function deltaPts(a: number | null | undefined, b: number | null | undefi
   return Math.round((a - b) * 10) / 10;
 }
 
-export function formatDelta(d: number): string {
-  return `${d > 0 ? "+" : ""}${d.toFixed(1)} pts`;
+export function formatDelta(t: TFunction<"benchmarks">, d: number): string {
+  return t("quality.report.points", { value: `${d > 0 ? "+" : ""}${d.toFixed(1)}` });
 }
 
 /**

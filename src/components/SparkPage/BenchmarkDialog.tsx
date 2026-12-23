@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { benchErrorLabel, type BenchError } from "./benchRequestMessages";
+import { benchResultMessage, decodeProgressMessage } from "./decodeMessages";
 import { decodeBenchSamplingLabel, decodeBenchSamplingMixed } from "./decodeSampling";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -16,7 +19,7 @@ import { BenchCopyButton } from "./BenchCopyButton";
 import { useBenchProgress, useBenchStatus } from "./useBenchStatus";
 import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
 import { XIcon } from "../ui/icons";
-import { buildDecodeShareCard, shareCardFileName } from "./benchShareCard";
+import { buildDecodeShareCard } from "./benchShareCard";
 import { useShareCardLabels } from "../bench/tooleval/shareCardLabels";
 import { HistoryTable, PageCard, PageEmpty, PageLayout, useHistoryLabels } from "../bench/sparkdash/pageParts";
 import { decodeHistoryRow } from "../bench/sparkdash/historyRows";
@@ -32,7 +35,6 @@ import {
 import {
   DECODE_BENCH_DEFAULT_TYPE,
   DECODE_BENCH_TYPES,
-  decodeBenchTypeLabel,
   normalizeDecodeBenchType,
 } from "../../shared/llmPrompts.js";
 
@@ -114,21 +116,25 @@ function formatTtft(ms: number): string {
  * Format: "<model> | decode tok/s results:" header, then one line per
  * concurrency level with decode tok/s and key metrics.
  */
-function buildShareText(job: DecodeBenchJob, modelId: string | null): string {
-  const name = modelId || "unknown model";
-  const typeLabel = decodeBenchTypeLabel(job.config?.promptType);
-  const ctx = job.config?.contextTokens ? `, starting at ${formatContextSize(job.config.contextTokens)} context` : "";
-  const head = `${name} | decode tok/s results (${typeLabel}, ${decodeBenchSamplingLabel(job.config)}${ctx}):`;
+function buildShareText(
+  job: DecodeBenchJob, modelId: string | null, type: string, sampling: string, t: TFunction<"benchmarks">
+): string {
+  const name = modelId || t("quality.unknownModel");
+  const context = job.config?.contextTokens
+    ? t("decodeSummary.startingContext", { size: formatContextSize(job.config.contextTokens) }) : "";
+  const head = `${name} | ${t("decodeSummary.decodeResults", { type, sampling, context })}`;
 
   const lines = job.results
     .slice()
     .sort((a, b) => a.concurrency - b.concurrency)
     .map((r) => {
       if (r.totalDecodeTokens > 0 || r.totalCompletionTokens > 0) {
-        const agg = r.aggregateDecodeTps > 0 ? r.aggregateDecodeTps : r.meanDecodeTps;
-        return `×${r.concurrency}  ${agg.toFixed(1)} agg  ${r.meanDecodeTps.toFixed(1)}/str  · TTFT ${formatTtft(r.meanTtftMs)}`;
+        const speeds = t("decodeSummary.decodeSpeeds", {
+          aggregate: resultAgg(r).toFixed(1), stream: r.meanDecodeTps.toFixed(1),
+        });
+        return `×${r.concurrency}  ${speeds}  · TTFT ${formatTtft(r.meanTtftMs)}`;
       }
-      return `×${r.concurrency}  failed${r.error ? ` — ${r.error}` : ""}`;
+      return `×${r.concurrency}  ${t("prefill.failed")}${r.error ? ` — ${benchResultMessage(r.error, t)}` : ""}`;
     });
 
   return [head, "", ...lines].join("\n");
@@ -142,7 +148,7 @@ function ResultRow({ r, max }: { r: DecodeBenchJob["results"][number]; max: numb
   const { t } = useTranslation("benchmarks");
   const pct = max > 0 ? Math.max(2, Math.round((resultAgg(r) / max) * 100)) : 0;
   return (
-    <article className="bench-result-row" title={r.error || undefined}>
+    <article className="bench-result-row" title={r.error ? benchResultMessage(r.error, t) : undefined}>
       <div className="bench-result-row__load">
         <span className="bench-result-row__badge">×{r.concurrency}</span>
         <div className="bench-result-row__facts">
@@ -191,7 +197,7 @@ function ResultRow({ r, max }: { r: DecodeBenchJob["results"][number]; max: numb
       <div className="bench-result-row__bar" aria-hidden>
         <i style={{ width: `${pct}%` }} />
       </div>
-      {r.warning && <p className="bench-sheet__hint text-warning">{r.warning}</p>}
+      {r.warning && <p className="bench-sheet__hint text-warning">{benchResultMessage(r.warning, t)}</p>}
     </article>
   );
 }
@@ -235,7 +241,7 @@ export function BenchmarkDialog({
   const [thinking, setThinking] = useState(DEFAULT_THINKING);
   const [contextDraft, setContextDraft] = useState("");
   const [job, setJob] = useState<DecodeBenchJob | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<BenchError | null>(null);
   const [starting, setStarting] = useState(false);
   const [loadingLast, setLoadingLast] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -443,26 +449,26 @@ export function BenchmarkDialog({
   const handleStart = async () => {
     if (startLockRef.current) return;
     if (!modelSelectionValid) {
-      setError(t("decode.errorModel"));
+      setError({ render: (t) => t("decode.errorModel") });
       return;
     }
     if (selected.length === 0) {
-      setError(t("decode.errorConcurrency"));
+      setError({ render: (t) => t("decode.errorConcurrency") });
       return;
     }
     const maxTokens = parseInt(maxTokensDraft.trim(), 10);
     if (!Number.isInteger(maxTokens) || maxTokens < 64 || maxTokens > 2048) {
-      setError(t("decode.errorMaxTokens"));
+      setError({ render: (t) => t("decode.errorMaxTokens") });
       return;
     }
     const temperature = Number(temperatureDraft.trim());
     if (temperatureDraft.trim() === "" || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
-      setError(t("decode.errorTemperature"));
+      setError({ render: (t) => t("decode.errorTemperature") });
       return;
     }
     const contextTokens = parseContextDraft(contextDraft);
     if (contextTokens == null) {
-      setError(t("decode.errorContext", { min: PREFILL_MIN_CONTEXT_SIZE, max: PREFILL_MAX_CONTEXT_SIZE.toLocaleString() }));
+      setError({ render: (t) => t("decode.errorContext", { min: PREFILL_MIN_CONTEXT_SIZE, max: PREFILL_MAX_CONTEXT_SIZE.toLocaleString() }) });
       return;
     }
     startLockRef.current = true;
@@ -545,7 +551,9 @@ export function BenchmarkDialog({
 
   const maxAgg = job ? Math.max(0, ...job.results.map(resultAgg)) : 0;
   const showConfig = (isPage || !job || job.status === "running") && !loadingLast;
-  const errorLabel = error === "Benchmark not found" ? t("dialog.interrupted") : error;
+  const errorLabel = benchErrorLabel(error, t, benchResultMessage);
+  const resultType = types[normalizeDecodeBenchType(job?.config?.promptType)].label;
+  const resultSampling = decodeBenchSamplingLabel(job?.config, formatSampling);
   const showResults = job && job.status !== "running";
 
   const configNode = (
@@ -764,7 +772,7 @@ export function BenchmarkDialog({
                   <span className="bench-progress__status">
                     {t("dialog.running")}
                     {job.config?.promptType
-                      ? ` · ${types[normalizeDecodeBenchType(job.config.promptType)].label}`
+                      ? ` · ${resultType}`
                       : ""}
                     {job.progress.currentConcurrency != null
                       ? ` · ×${job.progress.currentConcurrency}`
@@ -783,7 +791,7 @@ export function BenchmarkDialog({
                   />
                 </div>
                 {job.progress.message ? (
-                  <p className="bench-sheet__hint">{progressLabel(job.progress.message)}</p>
+                  <p className="bench-sheet__hint">{decodeProgressMessage(job.progress.message, t, progressLabel)}</p>
                 ) : null}
               </div>
               <LiveTps tps={job.progress.liveTps ?? liveTps} active />
@@ -811,15 +819,14 @@ export function BenchmarkDialog({
                   {statusLabel(job.status)}
                 </span>
                 <span className="bench-status-meta">
-                  {types[normalizeDecodeBenchType(job.config.promptType)].label} · {job.config.maxTokens} tok ·{" "}
-                  {decodeBenchSamplingLabel(job.config, formatSampling)}
+                  {resultType} · {job.config.maxTokens} tok · {resultSampling}
                   {contextLabel(job.config.contextTokens)} ·{" "}
                   {t("decode.concurrencySummary", { levels: job.config.concurrencies.join(", ") })}
                   {job.durationMs != null ? ` · ${formatDuration(job.durationMs)}` : ""}
                 </span>
               </div>
 
-              {job.error && <p className="bench-sheet__error">{job.error}</p>}
+              {job.error && <p className="bench-sheet__error">{benchResultMessage(job.error, t)}</p>}
 
               {job.results.length > 0 && (
                 <div className="bench-results bench-results--table">
@@ -849,7 +856,7 @@ export function BenchmarkDialog({
   const copyButton =
     job && job.results.length > 0 ? (
       <BenchCopyButton
-        text={buildShareText(job, resultModelId)}
+        text={buildShareText(job, resultModelId, resultType, resultSampling, t)}
         buildCard={() =>
           buildDecodeShareCard(job, {
             llmPort: benchPort,
@@ -968,7 +975,7 @@ export function BenchmarkDialog({
             <p className="bench-sheet__subtitle">
               {remoteTarget
                 ? formatLlmBaseUrl(remoteTarget)
-                : `Port ${llmPort}`}
+                : t("target.port", { port: llmPort })}
               {resultModelId ? ` · ${resultModelId}` : ""}
             </p>
           </div>
@@ -1014,25 +1021,7 @@ export function BenchmarkDialog({
                   {t("dialog.clear")}
                 </button>
               )}
-              {job.results.length > 0 && (
-                <BenchCopyButton
-                  text={buildShareText(job, resultModelId)}
-                  buildCard={() =>
-                    buildDecodeShareCard(job, {
-                      llmPort: benchPort,
-                      modelId: resultModelId,
-                      sparkName,
-                      engine,
-                      posture,
-                      remoteHost: remoteTarget?.host ?? null,
-                      labels: shareCardLabels,
-                    })
-                  }
-                  kind="decode"
-                  shareImage={shareImage}
-                  onError={setError}
-                />
-              )}
+              {copyButton}
               <button type="button" className="bench-btn bench-btn--ghost" onClick={onClose}>
                 {t("dialog.done")}
               </button>

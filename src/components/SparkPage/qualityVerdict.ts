@@ -160,7 +160,7 @@ export function plainVerdict({
         else if (follow.tag === "unknown") call = { tag: "same", evidence: "" };
       }
     }
-    add("instructions", { tag: call.tag, evidence: [call.evidence, structured].filter(Boolean).join("; ") || "not measured in both runs" });
+    add("instructions", { tag: call.tag, evidence: [call.evidence, structured].filter(Boolean).join("; ") || local(translator, "notMeasured", "not measured in both runs") });
   }
   add("longdocs", fromRows(rows, ["long"], band, translator));
   add("facts", fromRows(rows, ["qa", "tokenizer"], band, translator));
@@ -186,13 +186,13 @@ export function plainVerdict({
     if (tpsA == null && memA == null && tpsB == null && memB == null) add("cost", { tag: "unknown", evidence: local(translator, "noCost", "no cost data on these runs") });
     else {
       const bits: string[] = [];
-      if (tpsA != null && tpsB != null) bits.push(`${tpsA.toFixed(1)} vs ${tpsB.toFixed(1)} tok/s single stream`);
-      if (memA != null && memB != null) bits.push(`${memA.toFixed(1)} vs ${memB.toFixed(1)} GB`);
+      if (tpsA != null && tpsB != null) bits.push(local(translator, "stream", `${tpsA.toFixed(1)} vs ${tpsB.toFixed(1)} tok/s single stream`, { a: tpsA.toFixed(1), b: tpsB.toFixed(1) }));
+      if (memA != null && memB != null) bits.push(local(translator, "memory", `${memA.toFixed(1)} vs ${memB.toFixed(1)} GB`, { a: memA.toFixed(1), b: memB.toFixed(1) }));
       const faster = tpsA != null && tpsB != null ? (tpsA > tpsB * 1.1 ? "A" : tpsB > tpsA * 1.1 ? "B" : "same") : null;
       const smaller = memA != null && memB != null ? (memA < memB * 0.9 ? "A" : memB < memA * 0.9 ? "B" : "same") : null;
       const votes = [faster, smaller].filter((v): v is "A" | "B" | "same" => v != null);
       const tag: AreaVerdict["tag"] = !votes.length ? "unknown" : votes.every((v) => v === "A" || v === "same") && votes.includes("A") ? "A" : votes.every((v) => v === "B" || v === "same") && votes.includes("B") ? "B" : votes.includes("A") && votes.includes("B") ? "same" : "same";
-      add("cost", { tag, evidence: `${bits.join(", ")}${votes.includes("A") && votes.includes("B") ? " (one is faster, the other smaller)" : ""}` });
+      add("cost", { tag, evidence: `${bits.join(", ")}${votes.includes("A") && votes.includes("B") ? ` (${local(translator, "tradeoff", "one is faster, the other smaller")})` : ""}` });
     }
   }
   const count = (tag: AreaVerdict["tag"]) => areas.filter((a) => a.tag === tag).length;

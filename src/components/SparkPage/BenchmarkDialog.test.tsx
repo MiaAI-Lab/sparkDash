@@ -87,14 +87,47 @@ describe("decode translations", () => {
     expect(history()).toContain("已取消");
     expect(history()).toContain("失败");
     expect(history()).not.toMatch(/thinking|temp |cancelled|failed/);
-    expect(button("Copy results").dataset.shareText).toContain("Prose, temp 0.7 · thinking on · top_k 20");
+    expect(button("Copy results").dataset.shareText).toContain("散文，温度 0.7 · 推理已开启 · top_k 20，起始上下文 128k");
     await act(() => setLocale("en"));
     expect(summary()).toContain("128k ctx · 1 conc");
     expect(history()).toContain("temp 0 · thinking off");
+    expect(button("Copy results").dataset.shareText).toContain("Prose, temp 0.7 · thinking on · top_k 20, starting at 128k context");
+  });
+
+  it("localizes the modal port and copied decode lines without changing raw IDs, order or measurements", async () => {
+    const saved = job("raw/model-A@rev-9");
+    saved.config.concurrencies = [4, 2, 1];
+    Object.assign(saved.config, { temperature: 0.25, thinking: false, topK: 17 });
+    const bad = { ...saved.results[0], totalDecodeTokens: 0, totalCompletionTokens: 0 };
+    saved.results.unshift(
+      { ...bad, concurrency: 4, error: "HTTP 503: raw (test) & retry" },
+      { ...bad, concurrency: 2, error: "All streams failed" },
+    );
+    vi.mocked(listDecodeBench).mockResolvedValue({ active: null, defaults, last: saved, history: [saved] });
+    render(<BenchmarkDialog {...props} />);
+    await flush();
+    for (const [locale, port, title, metrics, failure, reason] of [
+      ["zh-CN", "端口", "解码 tok/s 结果（散文，温度 0.25 · 推理已关闭 · top_k 17）：", "总计 10.0  每路 10.0", "失败", "所有请求流均失败"],
+      ["zh-TW", "連接埠", "解碼 tok/s 結果（散文，溫度 0.25 · 已關閉思考 · top_k 17）：", "合計 10.0  每串流 10.0", "失敗", "所有串流皆失敗"],
+      ["ko", "포트", "디코딩 tok/s 결과 (산문, 온도 0.25 · 사고 꺼짐 · top_k 17):", "전체 10.0  스트림당 10.0", "실패", "모든 스트림이 실패했습니다"],
+      ["en", "Port", "decode tok/s results (Prose, temp 0.25 · thinking off · top_k 17):", "10.0 agg  10.0/str", "failed", "All streams failed"],
+    ] as const) {
+      await act(() => setLocale(locale));
+      expect(document.querySelector(".bench-sheet__subtitle")?.textContent).toBe(`${port} 8888 · raw/model-A@rev-9`);
+      expect(button("Copy results").dataset.shareText).toBe([
+        `raw/model-A@rev-9 | ${title}`, "",
+        `×1  ${metrics}  · TTFT 100ms`,
+        `×2  ${failure} — ${reason}`,
+        `×4  ${failure} — HTTP 503: raw (test) & retry`,
+      ].join("\n"));
+    }
+    expect(saved.results.map((r) => r.concurrency)).toEqual([4, 2, 1]);
+    expect(listDecodeBench).toHaveBeenCalledTimes(1);
   });
 
   it.each([
     ["Running concurrency 4…", "正在测试并发数 4…"],
+    ["Prefilling 128k context 2/3 for ×4…", "正在为 ×4 并发预填充 128k 上下文（第 2/3 路）…"],
     ["Warming up via SSH tunnel…", "正在通过 SSH 隧道预热…"],
     ["remote diagnostic (raw)", "remote diagnostic (raw)"],
   ])("translates only recognized progress messages: %s", async (message, expected) => {

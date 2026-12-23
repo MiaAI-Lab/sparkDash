@@ -6,7 +6,7 @@ import { qualityFamilyKey } from "../../../shared/qualityBench.js";
 import { formatDateTime } from "../../../shared/timeFormat";
 import { BenchCopyButton } from "../../SparkPage/BenchCopyButton";
 import { buildQualityShareCard } from "../../SparkPage/benchShareCard";
-import { QualityRunComparison, qualityComparisonText } from "../../SparkPage/QualityBenchDialog";
+import { QualityRunComparison, qualityComparisonText, useQualityReportLabels } from "../../SparkPage/QualityBenchDialog";
 import { useShareCardLabels } from "../tooleval/shareCardLabels";
 import { PageCard, PageEmpty } from "./pageParts";
 
@@ -61,6 +61,7 @@ function runOptionLabel(job: QualityBenchJob): string {
 export function QualityComparePage() {
   const { t } = useTranslation("benchmarks");
   const shareCardLabels = useShareCardLabels();
+  const report = useQualityReportLabels();
   const [runs, setRuns] = useState<QualityBenchJob[]>([]);
   const [references, setReferences] = useState<Record<string, QualityReference>>({});
   const [loaded, setLoaded] = useState(false);
@@ -168,7 +169,7 @@ export function QualityComparePage() {
           <>
             {ready ? (
               <BenchCopyButton
-                text={qualityComparisonText(jobA, jobB)}
+                text={qualityComparisonText(jobA, jobB, report)}
                 buildCard={() =>
                   buildQualityShareCard(jobA, jobB, {
                     llmPort: jobA.config.port,
