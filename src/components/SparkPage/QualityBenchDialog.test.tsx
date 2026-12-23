@@ -515,6 +515,42 @@ describe("QualityBenchDialog", () => {
     maxConcurrency: 16,
   };
 
+  it("keeps the history filter and selected benchmark port distinct across languages", async () => {
+    const saved = run("prior", "quant check", [true], "a");
+    const other = run("other", "custom label", [false], "b");
+    other.config.port = 8000;
+    vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: saved, history: [saved, other], defaults });
+    const { container } = render(
+      <QualityBenchDialog open variant="page" sparkId="s1" llmPort={8888} modelId="m" contextLength={32768} onClose={() => {}} />
+    );
+    await flush();
+    const scope = container.querySelector<HTMLSelectElement>('select[aria-label="History scope"]')!;
+    await act(async () => {
+      scope.value = "8000";
+      scope.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(listQualityBench).toHaveBeenCalledWith("s1", 8888, 8000);
+    const calls = vi.mocked(listQualityBench).mock.calls.length;
+    try {
+      for (const [locale, currentPort, otherPort] of [
+        ["zh-CN", "端口 8888（已选择）", "端口 8000"],
+        ["zh-TW", "連接埠 8888（已選取）", "連接埠 8000"],
+        ["ko", "포트 8888(선택됨)", "포트 8000"],
+        ["en", "Port 8888 (selected)", "Port 8000"],
+      ] as const) {
+        await act(() => setLocale(locale));
+        expect([...scope.options].slice(1).map((o) => [o.value, o.textContent])).toEqual([
+          ["8000", otherPort], ["8888", currentPort],
+        ]);
+        expect(scope.value).toBe("8000");
+        expect(listQualityBench).toHaveBeenCalledTimes(calls);
+      }
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
   it("lists and compares saved runs from every port, not only the selected one", async () => {
     const current = run("b2", "model B", [true, true, true, false], "a");
     const other = run("b1", "model A", [true, false, true, true], "b");
