@@ -122,6 +122,7 @@
     "servingMismatch":"這兩次執行在 {{keys}} 上不同：此比較涵蓋服務設定，不只是權重。", "servingSame":"兩邊的節點、引擎、建置版本與設定都相同：差異來自權重。",
     "quantHead":"量化儀表板", "quantSub":"A = 本次執行，B = 比較的執行", "quantHint":"ΔNLL 與困惑度來自保真度語料；完全相同的回覆、首次分歧與迴圈來自散度資料集；推理 token 與截斷次數取自兩次執行都計分的生成類別；各類別的配對差值與 95% 區間；解碼 tok/s 來自該連接埠最近一次解碼基準測試（或即時探測），記憶體則來自執行開始時的探測。",
     "quantReasoning":"平均推理 token 數", "quantTruncated":"被截斷的回覆", "quantDecode":"解碼 tok/s", "quantMemory":"記憶體",
+    "quantPresetLabel": "量化檢查",
     "quantPreset":"量化檢查", "quantPresetTitle":"算術鏈、狀態追蹤、長上下文召回、保真度與散度，並行數為 1：這些類別能看出量化的影響，且不受批次雜訊干擾",
     "partialRun":"部分執行 — 沒有總體總分", "partialRunHint":"只有預設與完整設定檔會產生總分；這次執行計分了 {{categories}}。",
     "thinkingWarning":"{{model}} 在 {{category}} 中未遵守關閉思考的設定：{{rows}} 筆回覆中有 {{reasoningRows}} 筆帶有推理內容，另有 {{truncated}} 筆被截斷。此類別的分數反映的是預算限制，而非模型能力。",

@@ -1389,7 +1389,9 @@ export function QualityBenchDialog({
   const [longSizes, setLongSizes] = useState<number[]>([...QUALITY_DEFAULT_LONG_SIZES]);
   const [longItems, setLongItems] = useState(String(QUALITY_DEFAULT_LONG_ITEMS));
   const [concurrency, setConcurrency] = useState(String(QUALITY_DEFAULT_CONCURRENCY));
-  const [label, setLabel] = useState("");
+  // Only an untouched preset follows language changes. User and saved labels are literal.
+  const [labelInput, setLabelInput] = useState<string | null>("");
+  const label = labelInput ?? t("quality.quantPresetLabel");
   const [noiseFloor, setNoiseFloor] = useState(false);
   const [job, setJob] = useState<QualityBenchJob | null>(null);
   const [history, setHistory] = useState<QualityBenchJob[]>([]);
@@ -1555,7 +1557,7 @@ export function QualityBenchDialog({
             if (c?.concurrency) setConcurrency(String(c.concurrency));
           }
           // A finished run's label belongs to that run; a new run starts blank.
-          setLabel(current.status === "running" ? (c?.label ?? "") : "");
+          setLabelInput(current.status === "running" ? (c?.label ?? "") : "");
           if (current.status === "running") startPolling(current.benchId);
         } else {
           setJob(null);
@@ -1890,7 +1892,7 @@ export function QualityBenchDialog({
                           setCategories(["arith", "track", "long", "fidelity", "divergence"]);
                           setConcurrency("1");
                           setNoiseFloor(false);
-                          if (!label.trim()) setLabel("quant check");
+                          if (!label.trim()) setLabelInput(null);
                         }}
                       >
                         {t("quality.quantPreset")}
@@ -2055,7 +2057,7 @@ export function QualityBenchDialog({
                     maxLength={QUALITY_LABEL_MAX}
                     disabled={starting || isRunning}
                     placeholder={t("quality.runLabelPlaceholder")}
-                    onChange={(e) => setLabel(e.target.value)}
+                    onChange={(e) => setLabelInput(e.target.value)}
                     className="bench-input bench-input--wide"
                   />
                 </label>

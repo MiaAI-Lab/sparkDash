@@ -332,6 +332,7 @@
     "servingMismatch":"The runs differ in {{keys}}: this compares serving configurations, not only weights.", "servingSame":"Same unit, engine, build and settings on both sides: the differences are the weights'.",
     "quantHead":"Quantisation dashboard", "quantSub":"A = this run, B = the compared run", "quantHint":"ΔNLL and perplexity from the fidelity corpus; identical replies, first divergence and loops from the divergence set; reasoning tokens and truncations over the generation categories both runs scored; per-category paired deltas with 95% intervals; decode tok/s from the last decode benchmark on the port (or the live probe) and memory from the probe at run start.",
     "quantReasoning":"Mean reasoning tokens", "quantTruncated":"Truncated replies", "quantDecode":"Decode tok/s", "quantMemory":"Memory",
+    "quantPresetLabel": "quant check",
     "quantPreset":"Quant check", "quantPresetTitle":"Arithmetic chain, state tracking, long-context recall, fidelity and divergence at concurrency 1: the categories that see a quantisation, without batching noise",
     "partialRun":"Partial run — no headline overall", "partialRunHint":"Only the default and full profiles carry an overall score; this run scored {{categories}}.",
     "thinkingWarning":"Thinking off was not honoured by {{model}} in {{category}}: {{reasoningRows}} of {{rows}} replies carried reasoning and {{truncated}} were cut off. This category's score reflects the budget, not the model.",

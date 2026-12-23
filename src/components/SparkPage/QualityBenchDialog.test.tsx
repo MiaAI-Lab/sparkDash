@@ -577,6 +577,42 @@ describe("QualityBenchDialog", () => {
     expect(dialog.textContent).not.toContain("McNemar p =");
   });
 
+  it("updates the automatic quantization label while preserving saved and typed labels", async () => {
+    const saved = run("prior", "quant check", [true], "a");
+    vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: saved, history: [saved], defaults });
+    const { container } = render(
+      <QualityBenchDialog open variant="page" sparkId="s1" llmPort={8888} modelId="m" contextLength={32768} onClose={() => {}} />
+    );
+    await flush();
+    const preset = [...container.querySelectorAll("button")].find((b) => b.textContent === "Quant check")!;
+    const label = container.querySelector<HTMLInputElement>(".qrun__field input[type=text]")!;
+    expect(label.value).toBe("");
+    await act(async () => preset.click());
+    try {
+      for (const [locale, expected] of [
+        ["zh-CN", "量化检查"], ["zh-TW", "量化檢查"], ["ko", "양자화 확인"], ["en", "quant check"],
+      ] as const) {
+        await act(() => setLocale(locale));
+        expect(label.value).toBe(expected);
+        expect(container.textContent).toContain("quant check");
+      }
+      // Deliberately enter the original English label, which must now be literal.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      for (const value of ["my label", "quant check"]) {
+        await act(async () => {
+          setValue.call(label, value);
+          label.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(() => setLocale("zh-CN"));
+        await act(async () => preset.click());
+        expect(label.value).toBe(value);
+        await act(() => setLocale("en"));
+      }
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
   it("starts a new run with a blank label and marks the item filters as toggles", async () => {
     const current = run("b2", "fp4 KV", [true, false], "a");
     vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: current, history: [current], defaults });
