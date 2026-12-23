@@ -466,6 +466,12 @@ export interface StorageMetrics {
   percentage: number;
   readSpeed: number;
   writeSpeed: number;
+  /** Drive temperature in °C from kernel hwmon (nvme / drivetemp). Absent/null when unavailable. */
+  temperatureC?: number | null;
+  /** Drive warning threshold in °C (hwmon temp1_max), when reported. */
+  tempWarnC?: number | null;
+  /** Drive critical threshold in °C (hwmon temp1_crit), when reported. */
+  tempCritC?: number | null;
   /** Present when device is in disabledDevices; still returned for Settings UI */
   disabled?: boolean;
 }

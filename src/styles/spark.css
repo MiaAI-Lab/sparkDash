@@ -1268,6 +1268,16 @@
 .sp-actions__lead {
   margin-right: auto;
 }
+.sp-storage-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.sp-storage-temp {
+  font-size: 11px;
+  font-weight: 500;
+}
 .sp-chart__controls {
   display: flex;
   flex-wrap: wrap;

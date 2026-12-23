@@ -133,6 +133,8 @@
   "storage.auto": "Auto-refresh",
   "storage.noneMounted": "No mounted disks",
   "storage.free": "{{value}} free",
+  "storage.tempTitle": "Drive temperature: {{temp}}",
+  "storage.tempTitleLimits": "Drive temperature: {{temp}} (warn {{warn}} / critical {{crit}})",
   "network.title": "Network",
   "network.done": "Done",
   "network.settingsTitle": "Interface settings",

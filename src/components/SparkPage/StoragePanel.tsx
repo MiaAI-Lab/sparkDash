@@ -5,14 +5,26 @@ import { updateDisabledDevices, refreshSparkMetric, updateSpark } from "../../ap
 import { Panel } from "../ui/Panel";
 import { DiskIcon, GearIcon, RotateIcon } from "../ui/icons";
 import { formatBytesPerSec, formatGb } from "../../shared/formatBytes";
+import { DEFAULT_NAS_OPTIONS, formatDriveTemp } from "../../shared/nasDefaults";
 
 interface StoragePanelProps {
   storage: StorageMetrics[];
   sparkId: string;
+  temperatureUnit?: "celsius" | "fahrenheit";
   disabledDevices: string[];
   onDisabledChange: (devices: string[]) => void;
   storagePollDisabled?: boolean;
   onStoragePollModeChange?: (disabled: boolean) => void;
+}
+
+function diskTempTone(disk: StorageMetrics): "bad" | "warn" | "normal" {
+  const c = disk.temperatureC;
+  if (c == null || !Number.isFinite(c)) return "normal";
+  const warn = Math.min(DEFAULT_NAS_OPTIONS.ssdWarnC, disk.tempWarnC ?? DEFAULT_NAS_OPTIONS.ssdWarnC);
+  const crit = Math.min(DEFAULT_NAS_OPTIONS.ssdCriticalC, disk.tempCritC ?? DEFAULT_NAS_OPTIONS.ssdCriticalC);
+  if (c >= crit) return "bad";
+  if (c >= warn) return "warn";
+  return "normal";
 }
 
 function UsageBar({ value, max }: { value: number; max: number }) {
@@ -68,6 +80,7 @@ function SettingsButton({
 export function StoragePanel({
   storage,
   sparkId,
+  temperatureUnit = "celsius",
   disabledDevices,
   onDisabledChange,
   storagePollDisabled = false,
@@ -197,15 +210,41 @@ export function StoragePanel({
           ) : (
             <div className="sp-stack">
               {visibleDisks.map((disk) => {
+                const hasTemp = typeof disk.temperatureC === "number" && Number.isFinite(disk.temperatureC);
+                const tempTone = hasTemp ? diskTempTone(disk) : "normal";
+                const tempClass =
+                  tempTone === "bad"
+                    ? "text-danger"
+                    : tempTone === "warn"
+                      ? "text-warning"
+                      : "sp-muted";
+                const tempTitle = hasTemp
+                  ? disk.tempWarnC != null && disk.tempCritC != null
+                    ? t("storage.tempTitleLimits", {
+                        temp: formatDriveTemp(disk.temperatureC!, temperatureUnit),
+                        warn: formatDriveTemp(disk.tempWarnC, temperatureUnit),
+                        crit: formatDriveTemp(disk.tempCritC, temperatureUnit),
+                      })
+                    : t("storage.tempTitle", {
+                        temp: formatDriveTemp(disk.temperatureC!, temperatureUnit),
+                      })
+                  : undefined;
                 return (
                   <div key={`${disk.device}:${disk.label}`}>
                     <div className="sp-lbl">
                       <span className="sp-clip">
                         {disk.label} · {disk.device}
                       </span>
-                      <b>
-                        {formatGb(disk.used)} / {formatGb(disk.total)}
-                      </b>
+                      <span className="sp-storage-meta">
+                        {hasTemp && (
+                          <span className={`mono sp-storage-temp ${tempClass}`} title={tempTitle}>
+                            {formatDriveTemp(disk.temperatureC!, temperatureUnit)}
+                          </span>
+                        )}
+                        <b>
+                          {formatGb(disk.used)} / {formatGb(disk.total)}
+                        </b>
+                      </span>
                     </div>
                     <UsageBar value={disk.used} max={disk.total} />
                     <div className="sp-lbl sp-lbl--sub">

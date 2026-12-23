@@ -50,3 +50,49 @@ test("a swap file system is skipped even when it has a real mount point", async 
   assert.equal(disks.length, 1);
   assert.equal(disks[0].label, "/");
 });
+
+test("reads NVMe and SATA drivetemp hwmon temperatures from sysfs without returning 0 when absent", () => {
+  const sysRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sparkdash-sysfs-"));
+  try {
+    // NVMe layout: /sys/block/nvme0n1/device/hwmon0/temp1_{input,max,crit}
+    const nvmeHwmon = path.join(sysRoot, "block", "nvme0n1", "device", "hwmon0");
+    fs.mkdirSync(nvmeHwmon, { recursive: true });
+    fs.writeFileSync(path.join(nvmeHwmon, "temp1_input"), "36850\n");
+    fs.writeFileSync(path.join(nvmeHwmon, "temp1_max"), "82850\n");
+    fs.writeFileSync(path.join(nvmeHwmon, "temp1_crit"), "84850\n");
+
+    // SATA drivetemp layout: /sys/block/sda/device/hwmon/hwmon3/temp1_input
+    const sataHwmon = path.join(sysRoot, "block", "sda", "device", "hwmon", "hwmon3");
+    fs.mkdirSync(sataHwmon, { recursive: true });
+    fs.writeFileSync(path.join(sataHwmon, "temp1_input"), "31000\n");
+
+    // Implausible / zero sensor must return null, never 0
+    const badHwmon = path.join(sysRoot, "block", "sdb", "device", "hwmon0");
+    fs.mkdirSync(badHwmon, { recursive: true });
+    fs.writeFileSync(path.join(badHwmon, "temp1_input"), "0\n");
+
+    const c = collector();
+    assert.deepEqual(c._readLocalDiskTemp("nvme0n1", sysRoot), {
+      temperatureC: 36.9,
+      tempWarnC: 82.9,
+      tempCritC: 84.9,
+    });
+    assert.deepEqual(c._readLocalDiskTemp("sda", sysRoot), {
+      temperatureC: 31,
+      tempWarnC: null,
+      tempCritC: null,
+    });
+    assert.deepEqual(c._readLocalDiskTemp("sdb", sysRoot), {
+      temperatureC: null,
+      tempWarnC: null,
+      tempCritC: null,
+    });
+    assert.deepEqual(c._readLocalDiskTemp("sdc", sysRoot), {
+      temperatureC: null,
+      tempWarnC: null,
+      tempCritC: null,
+    });
+  } finally {
+    fs.rmSync(sysRoot, { recursive: true, force: true });
+  }
+});

@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **Per-drive Linux hwmon temperatures in the Storage panel.** Reads NVMe and SATA (`drivetemp`) drive temperatures and warning/critical limits directly from kernel sysfs (`hwmon`) on both local and remote Linux hosts without `sudo` or `smartctl`, formatted in °C/°F alongside drive capacity.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added
