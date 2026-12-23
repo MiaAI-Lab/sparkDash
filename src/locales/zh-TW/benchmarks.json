@@ -86,6 +86,19 @@
     "showHint": "此頁面透過區域網路的 http 位址提供，在這種情況下網頁無法將圖片寫入剪貼簿。因此改為顯示卡片圖片 — 請按右鍵 →「複製圖片」，或將圖片拖曳到你的貼文中。",
     "cardLabel": "基準測試分享卡片", "cardAlt": "基準測試結果卡片 — 按右鍵即可複製", "previewBefore": "按右鍵 → ", "copyImage": "複製圖片", "previewAfter": "，或將卡片拖曳到你的貼文中。瀏覽器只允許網頁在 HTTPS 或 localhost 下複製圖片，因此這裡改為顯示卡片，讓你的瀏覽器自行複製。"
   },
+  "prefillSummary": {
+    "prefillResults": "預填充 tok/s 結果：",
+    "noMeasuredRate": "未測得預填充速率",
+    "lowConfidence": "可信度低",
+    "samples": "樣本 {{done}}/{{total}}",
+    "prefillActive": "此 Spark 正在執行預填充基準測試",
+    "partial": "{{total}} 次取樣中有 {{done}} 次成功（{{reason}}），已略過後續取樣",
+    "partialCancelled": "取消執行前已完成 {{done}}/{{total}} 次取樣",
+    "skipped": "已略過 {{size}}，加上範本和回覆後超出模型上下文上限（{{limit}} 個 token）",
+    "minimumSize": "請至少選取一個上下文大小（至少 {{min}} 個 token）",
+    "sizeRange": "請至少選取一個上下文大小（{{min}}–{{max}} 個 token）",
+    "prefillBudget": "預填充基準測試超出 {{limit}} 個 token 的工作量上限"
+  },
   "prefill": {
     "title": "預填充基準測試", "contextSize": "上下文大小", "contextSizes": "上下文大小", "contextHint": "輸入自訂的 token 數即可新增。",
     "custom": "自訂", "customAria": "自訂上下文大小（token 數）", "add": "新增", "progressAria": "預填充基準測試進度", "completedSizes": "已完成的大小", "context": "上下文", "ttft": "TTFT", "tokens": "token", "failed": "失敗", "noRate": "未測得預填充速率", "contextLimit": "模型上下文為 {{context}} — 更大的大小已停用。", "contextUnknownHint": "使用唯一前綴的提示詞；TTFT 為首個 token 的時間。128k–300k 可能需數十分鐘。", "contextOption": "{{count}} 個 token", "contextTooLarge": "加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorCustomSize": "自訂大小必須是 {{min}} 到 {{max}} 個 token 之間的整數（例如 131072 或 128k）", "errorDoesNotFit": "自訂大小加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorSelectFittingSize": "請至少選擇一個符合此模型上下文的大小", "legend":"預填充 — 若伺服器有回報，則採用其提示詞處理計時；否則以 token ÷（TTFT − 校正後的請求額外開銷）計算，並排除前綴快取命中，且校正值上限為 TTFT 的一半。TTFT — 從請求開始到首個串流 token 的時間。token、TTFT 與 tok/s 取自各大小的中位速率樣本。每個大小都使用唯一前綴，以免前綴快取虛增後續大小的數值。信心度偏低 — 額外開銷超過 TTFT 的 30%，因此速率高度依賴校正值；n/m 個樣本 — 部分重複測試失敗。", "emptyBody":"選擇要測試的上下文大小後執行。每個大小會送出唯一提示詞，並回報預填充 tok/s 與首個 token 時間。",
@@ -379,6 +392,26 @@
     "loading": "正在載入兩次執行…",
     "emptyTitle": "尚無可比較的內容",
     "emptyBody": "選擇受測執行與參考執行。若 A 的模型系列已有釘選的參考執行，系統會自動填入 B。"
+  },
+  "benchRequest": {
+    "restarted": "評測期間伺服器重新啟動，評測已中斷。",
+    "shuttingDown": "伺服器正在關閉，基準測試已中斷",
+    "cancelledByUser": "使用者已取消評測",
+    "invalidPort": "LLM 連接埠無效",
+    "cached": "整段提示詞皆命中前綴快取",
+    "cachedNoMeasurement": "整段提示詞皆命中前綴快取，未測得預填充資料",
+    "noTiming": "串流回應未傳回首個 token，無法測量預填充時間",
+    "noTtft": "伺服器已回報提示詞 token 數，但串流回應未傳回首個 token，無法測量 TTFT",
+    "noFirstToken": "未收到首個 token",
+    "noComputedRate": "無法計算預填充速率",
+    "noMeasuredRate": "未測得預填充速率",
+    "requestFailed": "請求失敗",
+    "requestAborted": "請求已中止或逾時",
+    "emptyResponse": "回應本文為空（可能不支援串流輸出）",
+    "fetchFailed": "網路請求失敗（{{error}}）",
+    "timeout": "上下文為 {{size}} 時，等候首個 token 逾時（{{seconds}} 秒）",
+    "timedOut": "請求在 {{seconds}} 秒後逾時",
+    "idleTimeout": "HTTP 閒置逾時（{{code}}），已連續 {{minutes}} 分鐘未收到 LLM 資料"
   },
   "progress": {
     "cancelling": "正在取消…",
