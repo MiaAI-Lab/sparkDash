@@ -83,3 +83,35 @@ test("a device-mapper volume (DSM cachedev, LVM) reads its rate from the dm-N co
   assert.equal(vol.readSpeed, 1024 * 512);
   assert.equal(vol.writeSpeed, 1024 * 512);
 });
+
+test("remote storage attaches per-device hwmon temperatures from @temp markers", () => {
+  const df = [
+    "Filesystem      Type  1B-blocks         Used     Available Use% Mounted on",
+    "/dev/nvme0n1p2  ext4  1000000000000 500000000000 500000000000  50% /",
+    "/dev/sda1       xfs   2000000000000 400000000000 1600000000000 20% /data",
+  ].join("\n");
+  const out = [
+    df,
+    MARKER,
+    stat("nvme0n1", 1000, 1000),
+    "@temp nvme0n1 37850 82850 84850",
+    stat("sda", 500, 500),
+    "@temp sda 0 - -",
+  ].join("\n");
+  const [root, data] = remote()._parseRemoteStorage(out, 10_000);
+  assert.equal(root.temperatureC, 37.9);
+  assert.equal(root.tempWarnC, 82.9);
+  assert.equal(root.tempCritC, 84.9);
+  assert.equal(data.temperatureC, undefined);
+});
+
+test("remote storage probe uses find instead of bare hwmon shell globs (zsh safe)", async () => {
+  let seenCmd = "";
+  const c = remote();
+  await c._getRemoteStorage(async (_spark, cmd) => {
+    seenCmd = cmd;
+    return "";
+  });
+  assert.match(seenCmd, /find "\$d\/device\/" -maxdepth 2 -name "hwmon\[0-9\]\*"/);
+  assert.doesNotMatch(seenCmd, /for h in "\$d"\/device\/hwmon/);
+});

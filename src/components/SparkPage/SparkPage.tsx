@@ -451,6 +451,7 @@ export function SparkPage({
               <StoragePanel
                 storage={metrics.storage}
                 sparkId={spark.id}
+                temperatureUnit={temperatureUnit}
                 disabledDevices={disabledDevices}
                 onDisabledChange={setDisabledDevices}
                 storagePollDisabled={storagePollDisabled}

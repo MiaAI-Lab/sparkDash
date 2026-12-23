@@ -117,6 +117,8 @@
   "storage.auto": "자동 새로고침",
   "storage.noneMounted": "마운트된 디스크 없음",
   "storage.free": "{{value}} 여유",
+  "storage.tempTitle": "드라이브 온도: {{temp}}",
+  "storage.tempTitleLimits": "드라이브 온도: {{temp}} (경고 {{warn}} / 위험 {{crit}})",
   "network.title": "네트워크",
   "network.done": "완료",
   "network.settingsTitle": "인터페이스 설정",

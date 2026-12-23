@@ -1846,9 +1846,10 @@ export class SystemCollector {
         const available = stat.bavail * stat.bsize;
         const percentage = used + available > 0 ? Math.round((used / (used + available)) * 100) : 0;
 
-        // Get disk I/O speeds from /sys/block/<dev>/stat
+        // Get disk I/O speeds from /sys/block/<dev>/stat and hwmon temperature
         const parentDev = this._blockParentDevice(name);
         const io = await this._getDiskIO(parentDev);
+        const thermal = this._readLocalDiskTemp(parentDev);
 
         disks.push({
           device: name,
@@ -1859,6 +1860,7 @@ export class SystemCollector {
           percentage,
           readSpeed: io.readSpeed,
           writeSpeed: io.writeSpeed,
+          ...(thermal.temperatureC != null ? thermal : {}),
           disabled: isDisabled,
         });
       } catch (err) {
@@ -1883,6 +1885,55 @@ export class SystemCollector {
     // SCSI / virtio / sd*: strip trailing partition digits
     if (/^[a-z]+[a-z0-9]*\d+$/i.test(name)) return name.replace(/\d+$/, "");
     return name;
+  }
+
+  /**
+   * Read a physical block device's temperature (°C) from kernel hwmon sysfs
+   * (nvme: /sys/block/<dev>/device/hwmon*, SATA drivetemp: .../device/hwmon/hwmon*).
+   * Returns nulls when no plausible sensor is exposed — never 0.
+   */
+  _readLocalDiskTemp(parentDev, sysRoot = this._sysRoot()) {
+    const empty = { temperatureC: null, tempWarnC: null, tempCritC: null };
+    if (!parentDev || /[/\\]/.test(parentDev)) return empty;
+    const devDir = path.join(sysRoot, "block", parentDev, "device");
+    const parseMilli = (file) => {
+      try {
+        const raw = parseInt(fs.readFileSync(file, "utf-8").trim(), 10);
+        if (!Number.isFinite(raw) || raw <= 0 || raw >= 200_000) return null;
+        return Math.round((raw / 1000) * 10) / 10;
+      } catch {
+        return null;
+      }
+    };
+    const hwmonDirs = [];
+    try {
+      for (const entry of fs.readdirSync(devDir)) {
+        if (/^hwmon\d+$/.test(entry)) {
+          hwmonDirs.push(path.join(devDir, entry));
+        } else if (entry === "hwmon") {
+          const nested = path.join(devDir, "hwmon");
+          try {
+            for (const sub of fs.readdirSync(nested)) {
+              if (/^hwmon\d+$/.test(sub)) hwmonDirs.push(path.join(nested, sub));
+            }
+          } catch {}
+        }
+      }
+    } catch {
+      return empty;
+    }
+    hwmonDirs.sort();
+    for (const dir of hwmonDirs) {
+      const temperatureC = parseMilli(path.join(dir, "temp1_input"));
+      if (temperatureC != null) {
+        return {
+          temperatureC,
+          tempWarnC: parseMilli(path.join(dir, "temp1_max")),
+          tempCritC: parseMilli(path.join(dir, "temp1_crit")),
+        };
+      }
+    }
+    return empty;
   }
 
   /** Read host cron-written GPU memory file (path from config / env). */
@@ -2497,7 +2548,12 @@ export class SystemCollector {
         'for d in $(find /sys/block -mindepth 1 -maxdepth 1 2>/dev/null | sort); do echo "${d##*/} $(cat "$d/stat" 2>/dev/null)"; ' +
         // Device-mapper volumes (LVM, DSM cachedev_N) mount as /dev/mapper/<name> but count I/O under dm-N.
         // `if` (not `&&`) so a non-dm last device does not turn the exit status into a failure.
-        'if [ -r "$d/dm/name" ]; then echo "@dm ${d##*/} $(cat "$d/dm/name" 2>/dev/null)"; fi; done 2>/dev/null';
+        'if [ -r "$d/dm/name" ]; then echo "@dm ${d##*/} $(cat "$d/dm/name" 2>/dev/null)"; fi; ' +
+        // Physical drive temperature from kernel hwmon (nvme / drivetemp). Trailing slash traverses the device symlink;
+        // `find` avoids bare globs so remote zsh hosts do not abort on unmatched patterns.
+        'for h in $(find "$d/device/" -maxdepth 2 -name "hwmon[0-9]*" 2>/dev/null | sort); do ' +
+        'if [ -r "$h/temp1_input" ]; then echo "@temp ${d##*/} $(cat "$h/temp1_input" 2>/dev/null) $(cat "$h/temp1_max" 2>/dev/null || echo -) $(cat "$h/temp1_crit" 2>/dev/null || echo -)"; break; fi; done; ' +
+        "done 2>/dev/null";
       const output = await execute(this.spark, cmd);
       return this._parseRemoteStorage(output);
     } catch (err) {
@@ -2511,10 +2567,28 @@ export class SystemCollector {
     const [dfText, ioText = ""] = String(output).split(REMOTE_IO_MARKER);
     const counters = new Map();
     const dmNames = new Map(); // mapper name -> dm-N
+    const temps = new Map(); // parentDev -> { temperatureC, tempWarnC, tempCritC }
+    const parseMilli = (v) => {
+      if (!v || !/^\d+$/.test(v)) return null;
+      const raw = parseInt(v, 10);
+      if (!Number.isFinite(raw) || raw <= 0 || raw >= 200_000) return null;
+      return Math.round((raw / 1000) * 10) / 10;
+    };
     for (const line of ioText.split("\n")) {
       const f = line.trim().split(/\s+/);
       if (f[0] === "@dm" && f.length === 3) {
         dmNames.set(f[2], f[1]);
+        continue;
+      }
+      if (f[0] === "@temp" && f.length >= 3) {
+        const temperatureC = parseMilli(f[2]);
+        if (temperatureC != null) {
+          temps.set(f[1], {
+            temperatureC,
+            tempWarnC: parseMilli(f[3]),
+            tempCritC: parseMilli(f[4]),
+          });
+        }
         continue;
       }
       // name, then the kernel's stat fields: sectors read is the 3rd, sectors written the 7th.
@@ -2566,6 +2640,7 @@ export class SystemCollector {
       const c = counters.get(parent);
       let io = { readSpeed: 0, writeSpeed: 0 };
       if (c) io = this._diskRate(parent, c.read, c.written, now);
+      const thermal = temps.get(parent);
 
       disks.push({
         device,
@@ -2576,6 +2651,7 @@ export class SystemCollector {
         percentage: parseInt(pct) || 0,
         readSpeed: io.readSpeed,
         writeSpeed: io.writeSpeed,
+        ...(thermal ? thermal : {}),
         disabled: isDisabled,
       });
       if (nas) seenFs.set(fsys, disks[disks.length - 1]);

@@ -43,6 +43,8 @@
   "storage.auto": "自動重新整理",
   "storage.noneMounted": "沒有已掛載的磁碟",
   "storage.free": "{{value}} 可用",
+  "storage.tempTitle": "硬碟溫度：{{temp}}",
+  "storage.tempTitleLimits": "硬碟溫度：{{temp}}（警戒 {{warn}} / 臨界 {{crit}}）",
   "network.title": "網路",
   "network.done": "完成",
   "network.settingsTitle": "介面設定",

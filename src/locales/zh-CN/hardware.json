@@ -133,6 +133,8 @@
   "storage.auto": "自动刷新",
   "storage.noneMounted": "无已挂载磁盘",
   "storage.free": "可用 {{value}}",
+  "storage.tempTitle": "硬盘温度：{{temp}}",
+  "storage.tempTitleLimits": "硬盘温度：{{temp}}（警戒 {{warn}} / 临界 {{crit}}）",
   "network.title": "网络",
   "network.done": "完成",
   "network.settingsTitle": "网卡设置",
