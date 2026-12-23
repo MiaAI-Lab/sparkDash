@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useShowcaseText } from "./showcaseText";
+import { showcaseStatusLabel, useShowcaseText } from "./showcaseText";
 import "../../styles/showcase.css";
 import {
   cancelShowcase,
@@ -120,27 +121,21 @@ function readModelQuery(): string | null {
   }
 }
 
-function buildTerminalPlainText(s: LocalStream): string {
-  const parts: string[] = [`## ${s.label || s.streamId}`, `status: ${s.status}`];
+function buildTerminalPlainText(s: LocalStream, t: TFunction<"showcase">): string {
+  const header = [`## ${s.label || s.streamId}`, t("text.status", { status: showcaseStatusLabel(s.status, t) })];
   if (s.liveTokPerSec > 0 || s.decodeTps > 0 || s.peakTokPerSec > 0) {
     const live = s.liveTokPerSec || s.decodeTps;
-    parts.push(
+    header.push(
       `tok/s: ${live > 0 ? live.toFixed(1) : "—"}` +
-        (s.peakTokPerSec > 0 ? `  peak ${s.peakTokPerSec.toFixed(1)}` : "") +
+        (s.peakTokPerSec > 0 ? `  ${t("text.peak")} ${s.peakTokPerSec.toFixed(1)}` : "") +
         (s.ttftMs != null ? `  TTFT ${s.ttftMs.toFixed(0)}ms` : "")
     );
   }
-  parts.push("");
-  if (s.reasoning) {
-    parts.push("### Thinking", s.reasoning, "");
-  }
-  if (s.content) {
-    parts.push("### Answer", s.content);
-  }
-  if (s.error) {
-    parts.push("", `[error] ${s.error}`);
-  }
-  return parts.join("\n").trimEnd();
+  const sections = [header.join("\n")];
+  if (s.reasoning) sections.push(`### ${t("text.thinking")}\n${s.reasoning}`);
+  if (s.content) sections.push(`${t("text.answer")}\n${s.content}`);
+  if (s.error) sections.push(t("text.error", { error: s.error }));
+  return sections.join("\n\n");
 }
 
 function buildAllPlainText(
@@ -151,21 +146,20 @@ function buildAllPlainText(
     modelId: string | null;
     serverTps: number | null;
     sessionAvgTps?: number | null;
-  }
+  },
+  t: TFunction<"showcase">
 ): string {
   const head = [
-    `${meta.name} | prompt showcase`,
-    `port ${meta.port}` +
+    t("text.showcaseTitle", { name: meta.name }),
+    t("text.portValue", { port: meta.port }) +
       (meta.modelId ? `  ·  ${meta.modelId}` : "") +
       (meta.sessionAvgTps != null && meta.sessionAvgTps > 0
-        ? `  · avg ${meta.sessionAvgTps.toFixed(0)} tok/s/stream`
+        ? t("text.avgStream", { value: meta.sessionAvgTps.toFixed(0) })
         : "") +
-      (meta.serverTps != null ? `  · server ${meta.serverTps.toFixed(0)} tok/s` : ""),
+      (meta.serverTps != null ? t("text.serverTps", { value: meta.serverTps.toFixed(0) }) : ""),
     "",
   ];
-  return [...head, ...streams.map((s) => buildTerminalPlainText(s)), ""]
-    .join("\n")
-    .trimEnd();
+  return [...head, ...streams.map((s) => buildTerminalPlainText(s, t))].join("\n");
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -451,11 +445,11 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
 
   const handleCopyOne = useCallback(
     async (s: LocalStream) => {
-      const ok = await copyText(buildTerminalPlainText(s));
+      const ok = await copyText(buildTerminalPlainText(s, t));
       if (ok) flashCopied(s.streamId);
       else setRunError("Could not copy to clipboard");
     },
-    [flashCopied]
+    [flashCopied, t]
   );
 
   const handleCopyAll = useCallback(async () => {
@@ -469,11 +463,11 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
         modelId,
         serverTps,
         sessionAvgTps: runFinished ? sessionAvgTps : null,
-      })
+      }, t)
     );
     if (ok) flashCopied("all");
     else setRunError("Could not copy to clipboard");
-  }, [spark, displayStreams, port, modelId, serverTps, runFinished, sessionAvgTps, flashCopied]);
+  }, [spark, displayStreams, port, modelId, serverTps, runFinished, sessionAvgTps, flashCopied, t]);
 
   const applySession = useCallback((data: ShowcaseSessionState, full: boolean) => {
     setSessionStatus(data.status);
