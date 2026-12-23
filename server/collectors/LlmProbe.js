@@ -73,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "tessera", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -208,7 +208,7 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'tessera' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -217,7 +217,7 @@ export class LlmProbe {
     this.modelPath = null;
     this.models = [];
     this.installedModels = null;
-    /** Engine version reported by vLLM's GET /version; null until read. */
+    /** Engine version reported by the engine's GET /version; null until read. */
     this.engineVersion = null;
     this._engineVersionAt = 0;
     this.contextLength = null;
@@ -460,6 +460,8 @@ export class LlmProbe {
     this._splashBase = null;
     /** ignis: the last scrape's emitted-token counter; null until one is read. */
     this._ignisBase = null;
+    /** Tessera: the last complete prompt/generation/cached counter sample. */
+    this._tesseraBase = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
 
@@ -805,6 +807,7 @@ export class LlmProbe {
     this._localsBase = null;
     this._splashBase = null;
     this._ignisBase = null;
+    this._tesseraBase = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
     this.slotState.clear();
@@ -967,7 +970,8 @@ export class LlmProbe {
       this.backendType !== "basalt" &&
       this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
-      this.backendType !== "lemonade"
+      this.backendType !== "lemonade" &&
+      this.backendType !== "tessera"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
       try {
@@ -1028,11 +1032,11 @@ export class LlmProbe {
 
   /**
    * Classify an OpenAI-compatible server: LM Studio, Ollama, ds4, SGLang,
-   * EXL3, rexl3, q27, TensorFold, FreeToken, Flare, Pico, or vLLM (default).
+   * EXL3, rexl3, q27, TensorFold, Tessera, FreeToken, Flare, Pico, or vLLM (default).
    * @param {unknown} ownedBy
    * @param {boolean} [flareCard] `/v1/models` carried Flare's `flare` object (its
    *   `owned_by` is the generic "local", so the card shape is the signal)
-   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "rexl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "flare" | "pico" | "basalt" | "vllm">}
+   * @returns {Promise<"lmstudio" | "ollama" | "ds4" | "sglang" | "exl3" | "rexl3" | "q27" | "tensorfold" | "tessera" | "freetoken" | "radiance" | "flare" | "pico" | "basalt" | "vllm">}
    */
   async _classifyOpenAIBackend(ownedBy, flareCard = false) {
     // An owned_by that is exactly an engine's own name is classified from the card alone: detection
@@ -1299,6 +1303,13 @@ export class LlmProbe {
     );
   }
 
+  /** True when Prometheus /metrics exposes Tessera's own series. */
+  static _metricsLookLikeTessera(body) {
+    return /(?:^|\n)tessera:(?:generation_tokens_total|prompt_tokens_total|requests_running)(?:\{|\s)/m.test(
+      String(body || "")
+    );
+  }
+
   // ─── llama-swap (mostlygeek/llama-swap) ──────────────────
   /**
    * llama-swap lists every configured model on /v1/models and loads one on demand. Its
@@ -1448,6 +1459,8 @@ export class LlmProbe {
         this.backendType = "strata";
       } else if (/^lemonade$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "lemonade";
+      } else if (/^tessera$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "tessera";
       } else if (/^dgpp$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "dgpp";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
@@ -1834,6 +1847,7 @@ export class LlmProbe {
       this.backendType === "q27" ||
       this.backendType === "splash" ||
       this.backendType === "infernix" ||
+      this.backendType === "tessera" ||
       this.backendType === "sglang";
     if (wantsPrometheus) {
       this.prefillProgressTokens = null;
@@ -1866,6 +1880,12 @@ export class LlmProbe {
           ) {
             this.backendType = "infernix";
             this._applyInfernixMetrics(txt, dtSec);
+          } else if (
+            this.backendType === "tessera" ||
+            LlmProbe._metricsLookLikeTessera(txt)
+          ) {
+            this.backendType = "tessera";
+            this._applyTesseraMetrics(txt, dtSec);
           } else {
             // Only claim vLLM when the backend is still unclassified — a
             // positively-identified backend (LM Studio, tensorfold, …) must not
@@ -1885,6 +1905,8 @@ export class LlmProbe {
               }
             }
           }
+        } else if (this.backendType === "tessera") {
+          this._markTesseraFetchFailure(`metrics endpoint answered ${metricsRes.status}`);
         } else if (this.backendType === "splash" || this.backendType === "infernix") {
           this._markUnmeasured(`metrics endpoint answered ${metricsRes.status}`);
         } else if (
@@ -1896,7 +1918,9 @@ export class LlmProbe {
           this.backendType = "vllm";
         }
       } catch {
-        if (this.backendType === "splash" || this.backendType === "infernix") {
+        if (this.backendType === "tessera") {
+          this._markTesseraFetchFailure("metrics request failed");
+        } else if (this.backendType === "splash" || this.backendType === "infernix") {
           this._markUnmeasured("metrics request failed");
         } else if (
           (this.backendType == null || this.backendType === "vllm") &&
@@ -1909,7 +1933,7 @@ export class LlmProbe {
       }
     }
 
-    if (this.backendType === "vllm") await this._refreshEngineVersion();
+    if (this.backendType === "vllm" || this.backendType === "tessera") await this._refreshEngineVersion();
 
     // Pico has no live counters of its own… unless the front end is a build that
     // publishes them: pico-dgx-ds4 >= f36af01 serves `GET /metrics` with
@@ -2396,6 +2420,9 @@ export class LlmProbe {
     this.e2eP95Seconds = null;
     this.mtpAcceptanceRate = null;
     this._seedNext = reseed;
+    const hasTesseraBaseline = this._tesseraBase != null;
+    this._tesseraBase = null;
+    if (this.backendType === "tessera" || hasTesseraBaseline) this._clearTesseraLive();
   }
 
   /**
@@ -2606,6 +2633,194 @@ export class LlmProbe {
     const e2eHist = this._parseHistogram(txt, "ignis_request_duration_seconds", "ignis_request_duration_seconds_count");
     const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+  }
+
+  // ─── Tessera (kindlingai/tessera) ─────────────────────────
+  _clearTesseraLive() {
+    this._tesseraBase = null;
+    this.lastTokenCounts = { input: 0, output: 0 };
+    this._tokenCountsSeeded = false;
+    this.lastTtftSum = null;
+    this.lastTtftCount = null;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this.ttftSeconds = null;
+    this.prefillTps = null;
+    this.prefillTpsSource = null;
+    this.slotsActive = null;
+    this._runningSince = null;
+    this.inFlightSeconds = null;
+    this.prefillActive = false;
+    this.decodeActive = false;
+  }
+
+  _markTesseraFetchFailure(reason) {
+    this._markUnmeasured(reason);
+    this._clearTesseraLive();
+  }
+
+  /** Read Tessera counters; prompt deltas are not prefill throughput. */
+  _applyTesseraMetrics(txt, dtSec) {
+    const counter = (name) => {
+      const value = this._getPromMetric(txt, `tessera:${name}`);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const vllmGauge = (name) => {
+      const value = this._getPromMetric(txt, `vllm:${name}`);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+
+    this._clearCumulativeCounters();
+    const prompt = counter("prompt_tokens_total");
+    const generated = counter("generation_tokens_total");
+    const cached = counter("prompt_tokens_cached_total");
+    const running = counter("requests_running");
+    const waiting = counter("requests_waiting");
+    const before = this._tesseraBase;
+    const missing = prompt == null || generated == null;
+    const reseed = this._seedNext === true;
+    const previousTtftSum = this.lastTtftSum;
+    const previousTtftCount = this.lastTtftCount;
+    let reason = missing ? "metrics had no tessera token counters" : null;
+    let deltaOut = null;
+    let restarted = false;
+
+    if (!missing) {
+      deltaOut = before ? generated - before.output : null;
+      const deltaIn = before ? prompt - before.prompt : null;
+      const cachedReset = before?.cached != null && cached != null && cached < before.cached;
+      if (deltaOut < 0 || deltaIn < 0 || cachedReset) {
+        reason = "engine counters restarted";
+        restarted = true;
+      } else if (!reseed && before && !(dtSec > 0 && dtSec < 10)) {
+        reason = "no earlier sample within 10 s to measure against";
+      }
+    }
+
+    if (!reason && (!before || reseed)) {
+      reason = "no earlier sample to measure against";
+    }
+
+    if (!missing) {
+      this._seedNext = false;
+      this._tesseraBase = { prompt, output: generated, cached };
+      this.lastTokenCounts.input = prompt;
+      this.lastTokenCounts.output = generated;
+      this._tokenCountsSeeded = true;
+      this.totalOutputTokens = generated;
+      this.totalPromptTokens = prompt;
+    } else {
+      this._tesseraBase = null;
+      this._tokenCountsSeeded = false;
+      this.totalPromptTokens = prompt;
+      this.totalOutputTokens = generated;
+    }
+    this.totalCachedTokens = prompt != null ? cached : null;
+    this.totalCachedTokensSource = null;
+
+    if (missing || reason || reseed || !before) {
+      this.lastTtftSum = null;
+      this.lastTtftCount = null;
+    }
+    if (reason) {
+      this._markUnmeasured(reason, { reseed: missing });
+      this._clearTesseraLive();
+      if (!missing) {
+        // This scrape is the new baseline even though its rates are unknown.
+        this._tesseraBase = { prompt, output: generated, cached };
+        this.lastTokenCounts.input = prompt;
+        this.lastTokenCounts.output = generated;
+        this._tokenCountsSeeded = true;
+        this._seedNext = false;
+      }
+      if (restarted) {
+        this.preemptionsTotal = counter("preemptions_total");
+        return;
+      }
+    } else {
+      this.measurementValid = true;
+      this.measurementError = null;
+      this.generationTps = before && !reseed && deltaOut != null && dtSec > 0 && dtSec < 10
+        ? Math.max(0, Math.round((deltaOut / dtSec) * 100) / 100)
+        : 0;
+    }
+    this._seedNext = missing ? true : false;
+
+    // Scheduler and other current gauges remain readable on a partial scrape.
+    this.requestsRunning = running;
+    this.requestsWaiting = waiting;
+    this.slotsActive = running == null ? null : Math.round(running);
+    this.slotsTotal = 0;
+    if (Number.isFinite(running) && running > 0) {
+      if (this._runningSince == null) this._runningSince = Date.now();
+    } else {
+      this._runningSince = null;
+    }
+    this.inFlightSeconds = this._runningSince == null
+      ? null
+      : Math.round((Date.now() - this._runningSince) / 100) / 10;
+    this.gpuMemoryUtilization = null;
+    this.prefillTps = null;
+    this.prefillTpsSource = null;
+    const hasDecodeDelta = !reason && before && !reseed && deltaOut != null;
+    this.prefillActive = Boolean(
+      hasDecodeDelta && Number.isFinite(running) && running > 0 && deltaOut <= 0
+    );
+    this.decodeActive = Boolean(
+      hasDecodeDelta && deltaOut > 0 && Number.isFinite(running) && running > 0
+    );
+    this.cachedPrefillTps = null;
+    this.uncachedPrefillTps = null;
+    this.lastPrefillKinds = null;
+    this.perStreamTps = null;
+    this.perStreamPrefillTps = null;
+    this.prefixCacheHitRate = null;
+
+    this.kvPoolUsage = null;
+    this.kvCacheUsage =
+      vllmGauge("kv_cache_usage_perc") ?? vllmGauge("gpu_cache_usage_perc");
+    this._applyVllmKvPool(txt);
+
+    this.preemptionsTotal = counter("preemptions_total");
+    const drafted = counter("spec_draft_tokens_total");
+    const accepted = counter("spec_accepted_tokens_total");
+    this.mtpDraftedTotal = drafted;
+    this.mtpAcceptedTotal = accepted;
+    this.mtpAcceptanceRate = drafted != null && accepted != null && drafted > 0
+      ? Math.round((accepted / drafted) * 10000) / 10000
+      : null;
+
+    const ttftSum = counter("time_to_first_token_seconds_sum");
+    const ttftCount = counter("time_to_first_token_seconds_count");
+    this.ttftSecondsTotal = ttftSum;
+    this.ttftCountTotal = ttftCount;
+    const canMeasureTtft = !reason && before && !reseed &&
+      previousTtftSum != null && previousTtftCount != null &&
+      ttftSum != null && ttftCount != null;
+    if (canMeasureTtft) {
+      const deltaSum = ttftSum - previousTtftSum;
+      const deltaCount = ttftCount - previousTtftCount;
+      this.ttftSeconds = deltaCount > 0 && deltaSum >= 0
+        ? Math.round((deltaSum / deltaCount) * 1000) / 1000
+        : null;
+    } else {
+      this.ttftSeconds = null;
+    }
+    this.lastTtftSum = ttftSum;
+    this.lastTtftCount = ttftCount;
+    const ttftHist = this._parseHistogram(
+      txt,
+      "tessera:time_to_first_token_seconds",
+      "tessera:time_to_first_token_seconds_count"
+    );
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+
+    // Tessera TPOT is one average per completed request, not per-token latency.
+    this.itlP95Seconds = null;
+    this.tpotSecondsTotal = null;
+    this.tpotCountTotal = null;
+    this.e2eP95Seconds = null;
   }
 
   // ─── infernix (the infernix engine) ────────────────────────────
@@ -6246,7 +6461,7 @@ export class LlmProbe {
   }
 
   /**
-   * vLLM answers GET /version with `{ "version": "0.11.0" }`. Read it at most
+   * vLLM and Tessera answer GET /version with `{ "version": "..." }`. Read it at most
    * once per ENGINE_VERSION_TTL_MS — the version cannot change between polls,
    * and an engine that does not implement the endpoint must not be asked every
    * poll either. A failed or malformed answer keeps the last known version.
@@ -6276,7 +6491,7 @@ export class LlmProbe {
       modelId: this.modelId || (this.models.length > 0 ? this.models[0] : null),
       modelPath: this.modelPath || null,
       /**
-       * Only vLLM, TensorFold, ignis, llama.cpp, basalt and rexl3 report a version we read today; other backends stay null.
+       * Only vLLM, Tessera, TensorFold, ignis, llama.cpp, basalt and rexl3 report a version we read today; other backends stay null.
        * A probe that is no longer measuring (the endpoint closed, or an API key was added so
        * authOpen is false) must not keep presenting the version it last read, for the same
        * reason `models` is cleared below.
@@ -6284,6 +6499,7 @@ export class LlmProbe {
       engineVersion:
         metricsLive &&
         (this.backendType === "vllm" ||
+          this.backendType === "tessera" ||
           this.backendType === "tensorfold" ||
           this.backendType === "ignis" ||
           this.backendType === "llama.cpp" ||
@@ -6411,7 +6627,7 @@ export class LlmProbe {
       perStreamTps: null,
       perStreamPrefillTps: null,
       prefillTpsSource: null,
-      prefillTps: 0,
+      prefillTps: this.backendType === "tessera" ? null : 0,
       decodeActive: false,
       generationTpsSource: null,
       prefillActive: false,

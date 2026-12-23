@@ -430,21 +430,27 @@ export function LlmPanel({
   }, [clearEngineInfoTimer]);
 
   const generationTps = llm?.generationTps ?? 0;
-  const prefillTps = llm?.prefillTps ?? 0;
+  const prefillTps = llm?.prefillTps ?? null;
   const isStrata = llm?.backend === "strata";
   const isTensorFold = llm?.backend === "tensorfold";
   const isPico = llm?.backend === "pico";
   const sampledDecode = llm?.generationTpsSource === "probe-sample";
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
+  const prefillUnknown =
+    prefillTps == null ||
+    ((isTensorFold || isPico) && (prefillTps ?? 0) <= 0 && !completedPrefill);
   const showPrefillSplit = llm?.cachedPrefillTps != null || llm?.uncachedPrefillTps != null;
   const cachedPrefillTps = llm?.cachedPrefillTps ?? 0;
   const uncachedPrefillTps = llm?.uncachedPrefillTps ?? 0;
   const available = llm?.available ?? false;
   // The endpoint answered but its stats could not be read: show no rate rather than 0.
   const measured = llm?.measurementValid !== false;
+  const showPrefillUnknownNote =
+    ((isTensorFold || isPico) && !completedPrefill && (prefillTps ?? 0) <= 0 && !llm?.prefillActive) ||
+    (llm?.backend === "tessera" && measured && prefillTps == null && !llm?.prefillActive);
   // While nothing is flowing, say when the endpoint last served.
   const idleSince = formatSince(llm?.lastActiveAt);
-  const idleNote = available && measured && isLlmIdle({ generationTps, prefillTps, prefillActive: llm?.prefillActive, decodeActive: llm?.decodeActive })
+  const idleNote = available && measured && isLlmIdle({ generationTps, prefillTps: prefillTps ?? 0, prefillActive: llm?.prefillActive, decodeActive: llm?.decodeActive })
     ? idleSince ? t("llm.idleLastServed", { age: idleSince }) : t("llm.idle")
     : null;
 
@@ -514,7 +520,7 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "tessera" || llm.backend === "dgpp");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
@@ -883,24 +889,24 @@ export function LlmPanel({
               <div className="big-num sp-big-lg">
                 {!measured ? (
                   <span title={llm?.measurementError ?? undefined}>—</span>
-                ) : llm?.prefillActive && prefillTps <= 0 ? (
+                ) : llm?.prefillActive && (prefillTps ?? 0) <= 0 ? (
                   <>
                     <span className="ov-tps__dots" aria-hidden />
                     <small title={isStrata ? t("llm.strataPrefillingHelp") : t("llm.prefillingHelp")}>{t("llm.prefilling")}</small>
                   </>
-                ) : (isTensorFold || isPico) && prefillTps <= 0 && !completedPrefill ? (
+                ) : prefillUnknown ? (
                   <span title={t("llm.prefillNotMeasuredHelp")}>—</span>
                 ) : (
                   <>
-                    {fmtTps(prefillTps)}
+                    {fmtTps(prefillTps ?? 0)}
                     <small>tok/s</small>
                   </>
                 )}
               </div>
               <TrendLine data={prefillHistory} height={44} color="var(--color-info)" />
               {prefillAvg != null && <span className="sp-avg mono">{t("llm.average", { value: fmtAvg(prefillAvg) })}</span>}
-              {isStrata && prefillTps > 0 && <span className="sp-avg">{t("llm.lastReportedMean")}</span>}
-              {(isTensorFold || isPico) && !completedPrefill && prefillTps <= 0 && !llm?.prefillActive && (
+              {isStrata && (prefillTps ?? 0) > 0 && <span className="sp-avg">{t("llm.lastReportedMean")}</span>}
+              {showPrefillUnknownNote && (
                 <span className="sp-avg">{t("llm.notMeasuredLive")}</span>
               )}
               {measured && completedPrefill && (

@@ -687,12 +687,12 @@ export interface LlmMetrics {
   measurementValid?: boolean;
   /** Why the last poll's stats could not be read; null while they can. */
   measurementError?: string | null;
-  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "lemonade" | "dgpp" | "llama-swap" | null;
+  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "tessera" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "lemonade" | "dgpp" | "llama-swap" | null;
   /** How the monitor reaches the engine: its own address, or an SSH forward when only SSH gets there. */
   via?: "direct" | "ssh-tunnel";
   modelId: string | null;
   modelPath: string | null;
-  /** Engine version from vLLM's GET /version; null when the backend reports none or it could not be read. */
+  /** Engine version from GET /version (vLLM and Tessera); null when unavailable. */
   engineVersion?: string | null;
   /** Exact served request IDs from /v1/models, in response order. */
   models?: string[];
@@ -724,7 +724,8 @@ export interface LlmMetrics {
   perStreamPrefillTps?: number | null;
   /** TensorFold: live throughput or a held, cache-inclusive completed-request window. */
   prefillTpsSource?: "live" | "completed-effective" | "completed-split" | null;
-  prefillTps: number;
+  /** Prefill tok/s, or null when the backend does not report a live prefill rate. */
+  prefillTps: number | null;
   /** History-only rate for prompt work missed between live samples, excluding cache hits. */
   completedPrefillTps?: number;
   /** A prompt is being processed right now. With no live rate available (TensorFold reports totals only for finished requests) the UI says "prefilling" instead of 0. */

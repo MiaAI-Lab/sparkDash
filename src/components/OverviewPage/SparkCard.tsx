@@ -317,6 +317,14 @@ function SparkCardImpl({
   const isPico = llm?.backend === "pico";
   const picoUnmeasured = isPico && llm?.generationTpsSource == null;
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
+  const prefillUnknown = llm != null && (
+    llm.prefillTps == null ||
+    ((isTensorFold || isPico) && (llm.prefillTps ?? 0) <= 0 && !completedPrefill)
+  );
+  const showPrefillUnknownNote = llm != null && (
+    ((isTensorFold || isPico) && !completedPrefill && (llm.prefillTps ?? 0) <= 0 && !llm.prefillActive) ||
+    (llm.backend === "tessera" && llm.measurementValid !== false && llm.prefillTps == null && !llm.prefillActive)
+  );
   // Engines that report requests (TensorFold, Strata, …) used to hide their parallelism behind
   // "N running": a unit set to --parallel 4 and one set to 8 read the same. Name the capacity too.
   const parallel = llm && llm.slotsTotal > 0 ? llm.slotsTotal : null;
@@ -654,7 +662,7 @@ function SparkCardImpl({
                       backend: backendLabel(headLlm.backend) ?? headLlm.backend ?? "LLM",
                       decode: headLlm.measurementValid === false ? "—" : headLlm.generationTps.toFixed(1),
                       perStream: headLlm.perStreamTps != null ? t("card.workerHeadCompletedDecode", { value: headLlm.perStreamTps.toFixed(1) }) : "",
-                      prefill: headLlm.prefillTpsSource?.startsWith("completed-") ? t("card.workerHeadCompletedPrefill", { value: Math.round(headLlm.prefillTps).toLocaleString() }) : "",
+                      prefill: headLlm.prefillTpsSource?.startsWith("completed-") ? t("card.workerHeadCompletedPrefill", { value: Math.round(headLlm.prefillTps ?? 0).toLocaleString() }) : "",
                     })
                   : headSpark
                     ? headSpark.online
@@ -720,17 +728,17 @@ function SparkCardImpl({
                 <div className="eyebrow">{completedPrefill ? t("card.prefillCompleted") : t("card.prefill")}</div>
                 {llm.measurementValid === false ? (
                   <div className="big-num ov-tps__num" title={llm.measurementError ?? t("card.statsCouldNotBeRead")}>—</div>
-                ) : llm.prefillActive && llm.prefillTps <= 0 ? (
+                ) : llm.prefillActive && (llm.prefillTps ?? 0) <= 0 ? (
                   <div className="big-num ov-tps__num ov-tps__num--live" title={isStrata ? t("card.prefillProcessingStrata") : t("card.prefillProcessing")}>
                     <span className="ov-tps__dots" aria-hidden />
                     <small>{t("card.prefilling")}</small>
                   </div>
-                ) : isTensorFold && llm.prefillTps <= 0 && !completedPrefill ? (
+                ) : prefillUnknown ? (
                   <div className="big-num ov-tps__num" title={t("card.prefillNotMeasuredHelp")}>—</div>
                 ) : (
-                  <div className="big-num ov-tps__num">{Math.round(llm.prefillTps).toLocaleString()}<small>{t("card.tokPerSecond")}</small></div>
+                  <div className="big-num ov-tps__num">{Math.round(llm.prefillTps ?? 0).toLocaleString()}<small>{t("card.tokPerSecond")}</small></div>
                 )}
-                {isTensorFold && !completedPrefill && llm.prefillTps <= 0 && <small className="text-muted">{t("card.notMeasuredLive")}</small>}
+                {showPrefillUnknownNote && <small className="text-muted">{t("card.notMeasuredLive")}</small>}
                 {llm.measurementValid !== false && completedPrefill && (
                   <small className="text-muted" title={t("card.completedPrefillHelp")}>
                     {llm.prefillTpsSource === "completed-split"
@@ -738,7 +746,7 @@ function SparkCardImpl({
                       : t("card.effectiveIncludesCached")}
                   </small>
                 )}
-                {isStrata && llm.prefillTps > 0 && <small className="text-muted">{t("card.lastReportedMean")}</small>}
+                {isStrata && (llm.prefillTps ?? 0) > 0 && <small className="text-muted">{t("card.lastReportedMean")}</small>}
               </div>
             </div>
           ) : null}

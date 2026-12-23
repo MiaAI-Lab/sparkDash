@@ -24,7 +24,7 @@ const CAP_LADDER = [128, 20, 5];
 
 /** owned_by values that name the engine itself (mirrors LlmProbe's set). */
 const OWNED_BY_ENGINES = new Set([
-  "locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "dgpp", "vllm",
+  "locals", "splash", "tensorfold", "tessera", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "dgpp", "vllm",
 ]);
 
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : null);
@@ -33,7 +33,7 @@ const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
 /**
  * @param {any} modelsJson the `/v1/models` body
  * @param {{ backend?: string | null, health?: any, version?: any, modelId?: string | null }} [extras]
- *   `health`: TensorFold's `/health` body; `version`: vLLM's `/version` body; `backend`: the probe's id.
+ *   `health`: TensorFold's `/health` body; `version`: vLLM/Tessera's `/version` body; `backend`: the probe's id.
  */
 export function engineRecordFromModels(modelsJson, extras = {}) {
   const list = Array.isArray(modelsJson?.data) ? modelsJson.data : [];
@@ -220,7 +220,9 @@ export async function probeEngine(baseUrl, { modelId = null, apiKey = null, sign
   const kind = str(backend)?.toLowerCase() || owned;
   // Only the engines that have these endpoints are asked; the others would answer 404 or a web page.
   const health = kind === "tensorfold" ? await getJson(fetchImpl, `${baseUrl}/health`, { apiKey: key, signal }) : null;
-  const version = kind === "vllm" ? await getJson(fetchImpl, `${baseUrl}/version`, { apiKey: key, signal }) : null;
+  const version = kind === "vllm" || kind === "tessera"
+    ? await getJson(fetchImpl, `${baseUrl}/version`, { apiKey: key, signal })
+    : null;
   const record = engineRecordFromModels(models, { backend, health, version, modelId });
   let capabilities = null;
   if (logprobs && !signal?.aborted) {
