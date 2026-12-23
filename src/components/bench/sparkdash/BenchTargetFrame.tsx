@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import "../../../styles/benchpages.css";
 import type { LlmBenchTarget, SparkSnapshot } from "../../../api/types";
 import {
@@ -15,6 +16,21 @@ import { useTranslation } from "react-i18next";
 
 /** Same key the Spark page's Remote launcher uses, so a typed host carries over. */
 const REMOTE_STORAGE_KEY = "sparkdash.remote-bench-target";
+
+/** Match the probe's own messages only. A remote diagnostic may contain arbitrary text. */
+function targetFailure(message: string, t: TFunction<"benchmarks">): string {
+  switch (message) {
+    case "LLM server not reachable": return t("targetFailure.llmUnreachable");
+    case "Invalid Strata slot metrics": return t("targetFailure.invalidSlots");
+  }
+  const endpoint = /^(OpenAI-compatible \/v1\/models|Strata \/metrics|llama\.cpp \/slots) unreachable$/.exec(message);
+  if (endpoint) return t("targetFailure.endpointUnreachable", { endpoint: endpoint[1] });
+  const payload = /^Invalid (Strata) \/metrics payload$/.exec(message);
+  if (payload) return t("targetFailure.invalidMetrics", { engine: payload[1] });
+  const swap = /^llama-swap \/running answered (\d+)$/.exec(message);
+  if (swap) return t("targetFailure.swapStatus", { status: swap[1] });
+  return message;
+}
 
 function readStoredRemote(): { host: string; port: string; tls: boolean } {
   try {
@@ -98,9 +114,11 @@ export function BenchTargetFrame({
         error: null,
       };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       return {
         target: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: message === "Invalid URL" ? t("targetFailure.invalidUrl")
+          : message === "Enter a host" ? t("target.enterHost") : message,
       };
     }
   }, [mode, hostDraft, portDraft, tls, t]);
@@ -165,7 +183,7 @@ export function BenchTargetFrame({
     notice = (
       <p className="bp-notice bp-notice--warn">
         <strong>{t("target.unreachableTitle", { port: llmPort })}</strong>{" "}
-        {llm?.error ? `${llm.error}. ` : ""}{t("target.unreachableBody")}
+        {llm?.error ? `${targetFailure(llm.error, t)} ` : ""}{t("target.unreachableBody")}
       </p>
     );
   }

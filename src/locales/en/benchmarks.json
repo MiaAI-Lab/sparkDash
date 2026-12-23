@@ -23,6 +23,14 @@
     "offlineTitle": "{{name}} is offline",
     "worker": "worker"
   },
+  "targetFailure": {
+    "llmUnreachable": "LLM server not reachable.",
+    "invalidSlots": "Invalid Strata slot metrics.",
+    "endpointUnreachable": "{{endpoint}} unreachable.",
+    "invalidMetrics": "Invalid {{engine}} /metrics payload.",
+    "swapStatus": "llama-swap /running answered {{status}}.",
+    "invalidUrl": "Invalid URL"
+  },
   "target": {
     "enterHost": "Enter the host of the LLM endpoint to benchmark.",
     "noSparkTitle": "No Spark to benchmark",

@@ -23,6 +23,14 @@
     "offlineTitle": "{{name}} 已離線",
     "worker": "工作節點"
   },
+  "targetFailure": {
+    "llmUnreachable": "無法連線至 LLM 伺服器。",
+    "invalidSlots": "Strata 槽位指標無效。",
+    "endpointUnreachable": "無法連線至 {{endpoint}}。",
+    "invalidMetrics": "{{engine}} /metrics 傳回的資料無效。",
+    "swapStatus": "llama-swap /running 傳回狀態碼 {{status}}。",
+    "invalidUrl": "網址無效"
+  },
   "target": {
     "enterHost": "輸入要測試的 LLM 端點主機。",
     "noSparkTitle": "沒有可測試的 Spark",
