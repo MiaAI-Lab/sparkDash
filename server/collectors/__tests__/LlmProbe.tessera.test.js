@@ -25,8 +25,8 @@ tessera:time_per_output_token_seconds_bucket{le="0.1"} 100
 tessera:time_per_output_token_seconds_bucket{le="+Inf"} 100
 tessera:time_per_output_token_seconds_sum 0.8
 tessera:time_per_output_token_seconds_count 100
-vllm:kv_cache_size_tokens 1000000
-vllm:kv_active_tokens 250000
+vllm:kv_cache_usage_perc 0.25
+vllm:cache_config_info{kv_cache_size_tokens="1000000",kv_cache_memory_bytes="1073741824"} 1
 `;
 
 const TESSERA_MODEL = {
@@ -103,6 +103,7 @@ test("Tessera reader populates totals, scheduler, KV, MTP and histograms", () =>
   assert.equal(probe.mtpAcceptedTotal, 300);
   assert.equal(probe.mtpAcceptanceRate, 0.6);
   assert.equal(probe.kvCacheTokens, 1000000);
+  assert.equal(probe.kvCacheMemoryBytes, 1073741824);
   assert.equal(probe.kvCacheUsage, 0.25);
   assert.equal(probe.kvCacheTokensAvailable, 750000);
   assert.equal(probe.ttftP95Seconds, 0.375);
@@ -144,7 +145,7 @@ test("Tessera two-poll generation rate uses emitted-token deltas, not prompt or 
     "tessera:time_per_output_token_seconds_bucket{le=\"+Inf\"}": 102,
     "tessera:time_per_output_token_seconds_sum": 0.82,
     "tessera:time_per_output_token_seconds_count": 102,
-    "vllm:kv_active_tokens": 300000,
+    "vllm:kv_cache_usage_perc": 0.3,
   });
   probe._applyTesseraMetrics(next, 2);
 
@@ -164,20 +165,41 @@ test("Tessera two-poll generation rate uses emitted-token deltas, not prompt or 
   assert.equal(probe.tpotCountTotal, null);
   assert.equal(probe.prefillTps, null);
   assert.equal(probe.perStreamTps, null);
+  probe._markUnmeasured("direct failure");
+  assert.equal(probe.prefillTps, null);
+  assert.equal(probe.kvCacheUsage, null);
+  assert.equal(probe.kvCacheTokens, null);
+  assert.equal(probe.ttftSeconds, null);
+  assert.equal(probe._tesseraBase, null);
 });
 
-test("Tessera missing generation counter is unmeasured; missing optional counters stay null", () => {
+test("Tessera missing generation counter is unmeasured and clears stale totals", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8894);
   probe._applyTesseraMetrics(TESSERA_METRICS, 2);
   const withoutGeneration = TESSERA_METRICS.replace(/^tessera:generation_tokens_total .*$/m, "");
   probe._applyTesseraMetrics(withoutGeneration, 2);
   assert.equal(probe.measurementValid, false);
+  assert.equal(probe.prefillTps, null);
   assert.equal(probe.generationTps, 0);
+  assert.equal(probe.totalOutputTokens, null);
+  assert.equal(probe.totalPromptTokens, 5000);
   assert.equal(probe._seedNext, true);
+
+  const bothMissingProbe = new LlmProbe({ lanIp: "127.0.0.1" }, 8894);
+  bothMissingProbe._applyTesseraMetrics(TESSERA_METRICS, 2);
+  const withoutTokenCounters = TESSERA_METRICS
+    .replace(/^tessera:generation_tokens_total .*$/m, "")
+    .replace(/^tessera:prompt_tokens_total .*$/m, "");
+  bothMissingProbe._applyTesseraMetrics(withoutTokenCounters, 2);
+  assert.equal(bothMissingProbe.measurementValid, false);
+  assert.equal(bothMissingProbe.prefillTps, null);
+  assert.equal(bothMissingProbe.totalOutputTokens, null);
+  assert.equal(bothMissingProbe.totalPromptTokens, null);
+  assert.equal(bothMissingProbe.totalCachedTokens, null);
 
   const optional = new LlmProbe({ lanIp: "127.0.0.1" }, 8894);
   const withoutOptional = TESSERA_METRICS.split("\n").filter((line) =>
-    !/^(?:tessera:(?:prompt_tokens_total|prompt_tokens_cached_total|requests_running|requests_waiting|preemptions_total|spec_draft_tokens_total|spec_accepted_tokens_total)|vllm:kv_cache_(?:size|active)_tokens)/.test(line)
+    !/^(?:tessera:(?:prompt_tokens_total|prompt_tokens_cached_total|requests_running|requests_waiting|preemptions_total|spec_draft_tokens_total|spec_accepted_tokens_total)|vllm:(?:kv_cache_usage_perc|cache_config_info))/.test(line)
   ).join("\n");
   optional._applyTesseraMetrics(withoutOptional, 2);
   assert.equal(optional.totalPromptTokens, null);
@@ -216,10 +238,15 @@ test("Tessera probe keeps the backend on failed scrapes, re-seeds, and reads /ve
     assert.equal(first.generationTps, 0);
 
     mock.timers.tick(2000);
-    metrics = advance(metrics, { "tessera:generation_tokens_total": 1600 });
+    metrics = advance(metrics, {
+      "tessera:generation_tokens_total": 1600,
+      "tessera:time_to_first_token_seconds_sum": 14.5,
+      "tessera:time_to_first_token_seconds_count": 102,
+    });
     const second = await probe.probe();
     assert.equal(second.generationTps, 200);
     assert.equal(second.measurementValid, true);
+    assert.equal(second.ttftSeconds, 1);
 
     mock.timers.tick(2000);
     metricsStatus = 503;
@@ -232,6 +259,13 @@ test("Tessera probe keeps the backend on failed scrapes, re-seeds, and reads /ve
     assert.equal(failed.requestsRunning, null);
     assert.equal(failed.requestsWaiting, null);
     assert.equal(failed.inFlightSeconds, null);
+    assert.equal(failed.kvCacheUsage, null);
+    assert.equal(failed.kvCacheTokens, null);
+    assert.equal(failed.kvCacheTokensAvailable, null);
+    assert.equal(failed.ttftSeconds, null);
+    assert.equal(failed.totalOutputTokens, 1600);
+    assert.equal(failed.ttftSecondsTotal, 14.5);
+    assert.equal(probe._tesseraBase, null);
 
     mock.timers.tick(2000);
     metricsStatus = 200;
@@ -250,12 +284,93 @@ test("Tessera probe keeps the backend on failed scrapes, re-seeds, and reads /ve
   }
 });
 
-test("readServerGenerationTokens reads tessera:generation_tokens_total", async () => {
+test("a known Tessera backend is unmeasured for 200 bodies without its fingerprint", async () => {
+  const bodies = [
+    "",
+    '{"error":"metrics unavailable"}',
+    "vllm:generation_tokens_total 9999\n",
+  ];
+  for (const body of bodies) {
+    const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8894);
+    probe.backendType = "tessera";
+    probe.serverIsOpenAI = true;
+    probe._applyTesseraMetrics(TESSERA_METRICS, 2);
+    probe._applyTesseraMetrics(advance(TESSERA_METRICS, {
+      "tessera:generation_tokens_total": 1600,
+    }), 2);
+    assert.equal(probe.measurementValid, true);
+    probe._fetch = tesseraServerFetch({ metrics: () => body });
+
+    const snap = await probe._probeOpenAICompatible();
+    assert.equal(snap.backend, "tessera");
+    assert.equal(snap.measurementValid, false);
+    assert.equal(snap.generationTps, 0);
+    assert.equal(snap.prefillTps, null);
+    assert.equal(snap.totalOutputTokens, null);
+    assert.equal(snap.totalPromptTokens, null);
+    assert.equal(snap.ttftSecondsTotal, null);
+    assert.equal(snap.kvCacheUsage, null);
+    assert.equal(snap.kvCacheTokens, null);
+    assert.equal(snap.ttftSeconds, null);
+    assert.equal(probe._tesseraBase, null);
+  }
+});
+
+test("Tessera counter restart is unmeasured and the next poll measures new deltas", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8894);
+  probe._applyTesseraMetrics(TESSERA_METRICS, 2);
+  const advanced = advance(TESSERA_METRICS, {
+    "tessera:generation_tokens_total": 1600,
+    "tessera:prompt_tokens_total": 7000,
+    "tessera:prompt_tokens_cached_total": 4200,
+  });
+  probe._applyTesseraMetrics(advanced, 2);
+  assert.equal(probe.measurementValid, true);
+  assert.equal(probe.generationTps, 200);
+
+  const restarted = advance(advanced, {
+    "tessera:generation_tokens_total": 100,
+    "tessera:prompt_tokens_total": 200,
+    "tessera:prompt_tokens_cached_total": 100,
+    "tessera:preemptions_total": 9,
+    "tessera:requests_running": 5,
+    "vllm:kv_cache_usage_perc": 0.75,
+  });
+  probe._applyTesseraMetrics(restarted, 2);
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.prefillTps, null);
+  assert.equal(probe.generationTps, 0);
+  assert.equal(probe.requestsRunning, null);
+  assert.equal(probe.slotsActive, null);
+  assert.equal(probe.inFlightSeconds, null);
+  assert.equal(probe.prefillActive, false);
+  assert.equal(probe.decodeActive, false);
+  assert.equal(probe.kvCacheUsage, null);
+  assert.equal(probe.ttftSeconds, null);
+  assert.equal(probe.totalOutputTokens, 100);
+  assert.equal(probe.preemptionsTotal, 9);
+  assert.deepEqual(probe._tesseraBase, { prompt: 200, output: 100, cached: 100 });
+
+  const recovered = advance(restarted, {
+    "tessera:generation_tokens_total": 150,
+    "tessera:prompt_tokens_total": 250,
+    "tessera:prompt_tokens_cached_total": 150,
+  });
+  probe._applyTesseraMetrics(recovered, 2);
+  assert.equal(probe.measurementValid, true);
+  assert.equal(probe.generationTps, 25);
+});
+
+test("readServerGenerationTokens prefers tessera:generation_tokens_total over vLLM", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const u = String(url);
     if (u.endsWith("/metrics")) {
-      return { ok: true, status: 200, text: async () => TESSERA_METRICS };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `${TESSERA_METRICS}\nvllm:generation_tokens_total 9999`,
+      };
     }
     return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
   };

@@ -147,14 +147,14 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
         /^ds4_tokens_decoded_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
       if (ds4 != null) return ds4;
-      const vllm = fromSeries(
-        /^vllm:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
-      );
-      if (vllm != null) return vllm;
       const tessera = fromSeries(
         /^tessera:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
       if (tessera != null) return tessera;
+      const vllm = fromSeries(
+        /^vllm:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
+      );
+      if (vllm != null) return vllm;
       const sglang =
         fromSeries(
           /^sglang:generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm

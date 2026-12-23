@@ -317,10 +317,10 @@ function SparkCardImpl({
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
   const prefillUnknown = llm != null && (
     llm.prefillTps == null ||
-    (isTensorFold && (llm.prefillTps ?? 0) <= 0 && !completedPrefill)
+    ((isTensorFold || isPico) && (llm.prefillTps ?? 0) <= 0 && !completedPrefill)
   );
   const showPrefillUnknownNote = llm != null && (
-    (isTensorFold && !completedPrefill && (llm.prefillTps ?? 0) <= 0 && !llm.prefillActive) ||
+    ((isTensorFold || isPico) && !completedPrefill && (llm.prefillTps ?? 0) <= 0 && !llm.prefillActive) ||
     (llm.backend === "tessera" && llm.measurementValid !== false && llm.prefillTps == null && !llm.prefillActive)
   );
   // Engines that report requests (TensorFold, Strata, …) used to hide their parallelism behind

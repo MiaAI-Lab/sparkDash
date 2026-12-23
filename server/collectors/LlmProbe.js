@@ -2397,6 +2397,9 @@ export class LlmProbe {
     this.e2eP95Seconds = null;
     this.mtpAcceptanceRate = null;
     this._seedNext = reseed;
+    const hasTesseraBaseline = this._tesseraBase != null;
+    this._tesseraBase = null;
+    if (this.backendType === "tessera" || hasTesseraBaseline) this._clearTesseraLive();
   }
 
   /**
@@ -2610,15 +2613,27 @@ export class LlmProbe {
   }
 
   // ─── Tessera (kindlingai/tessera) ─────────────────────────
-  _markTesseraFetchFailure(reason) {
+  _clearTesseraLive() {
+    this._tesseraBase = null;
+    this.lastTokenCounts = { input: 0, output: 0 };
+    this._tokenCountsSeeded = false;
+    this.lastTtftSum = null;
+    this.lastTtftCount = null;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this.ttftSeconds = null;
+    this.prefillTps = null;
+    this.prefillTpsSource = null;
     this.slotsActive = null;
     this._runningSince = null;
     this.inFlightSeconds = null;
     this.prefillActive = false;
     this.decodeActive = false;
+  }
+
+  _markTesseraFetchFailure(reason) {
     this._markUnmeasured(reason);
-    this.prefillTps = null;
-    this.prefillTpsSource = null;
+    this._clearTesseraLive();
   }
 
   /** Read Tessera counters; prompt deltas are not prefill throughput. */
@@ -2645,13 +2660,16 @@ export class LlmProbe {
     const previousTtftCount = this.lastTtftCount;
     let reason = missing ? "metrics had no tessera token counters" : null;
     let deltaOut = null;
+    let restarted = false;
 
     if (!missing) {
       deltaOut = before ? generated - before.output : null;
       const deltaIn = before ? prompt - before.prompt : null;
       const cachedReset = before?.cached != null && cached != null && cached < before.cached;
-      if (deltaOut < 0 || deltaIn < 0 || cachedReset) reason = "engine counters restarted";
-      else if (!reseed && before && !(dtSec > 0 && dtSec < 10)) {
+      if (deltaOut < 0 || deltaIn < 0 || cachedReset) {
+        reason = "engine counters restarted";
+        restarted = true;
+      } else if (!reseed && before && !(dtSec > 0 && dtSec < 10)) {
         reason = "no earlier sample within 10 s to measure against";
       }
     }
@@ -2672,9 +2690,9 @@ export class LlmProbe {
       this._tesseraBase = null;
       this._tokenCountsSeeded = false;
       this.totalPromptTokens = prompt;
-      if (generated != null) this.totalOutputTokens = generated;
+      this.totalOutputTokens = generated;
     }
-    this.totalCachedTokens = cached;
+    this.totalCachedTokens = prompt != null ? cached : null;
     this.totalCachedTokensSource = null;
 
     if (missing || reason || reseed || !before) {
@@ -2683,6 +2701,19 @@ export class LlmProbe {
     }
     if (reason) {
       this._markUnmeasured(reason, { reseed: missing });
+      this._clearTesseraLive();
+      if (!missing) {
+        // This scrape is the new baseline even though its rates are unknown.
+        this._tesseraBase = { prompt, output: generated, cached };
+        this.lastTokenCounts.input = prompt;
+        this.lastTokenCounts.output = generated;
+        this._tokenCountsSeeded = true;
+        this._seedNext = false;
+      }
+      if (restarted) {
+        this.preemptionsTotal = counter("preemptions_total");
+        return;
+      }
     } else {
       this.measurementValid = true;
       this.measurementError = null;
@@ -2722,18 +2753,10 @@ export class LlmProbe {
     this.perStreamPrefillTps = null;
     this.prefixCacheHitRate = null;
 
-    const kvSize = vllmGauge("kv_cache_size_tokens");
-    const kvActive = vllmGauge("kv_active_tokens");
-    this._clearKvPool();
     this.kvPoolUsage = null;
-    this.kvCacheTokens = kvSize;
-    this.kvCacheUsageBasis = kvSize != null ? "pool" : null;
-    this.kvCacheUsage = kvSize != null && kvSize > 0 && kvActive != null
-      ? Math.min(1, Math.max(0, kvActive / kvSize))
-      : null;
-    this.kvCacheTokensAvailable = kvSize != null && kvActive != null
-      ? Math.max(0, Math.round(kvSize - kvActive))
-      : null;
+    this.kvCacheUsage =
+      vllmGauge("kv_cache_usage_perc") ?? vllmGauge("gpu_cache_usage_perc");
+    this._applyVllmKvPool(txt);
 
     this.preemptionsTotal = counter("preemptions_total");
     const drafted = counter("spec_draft_tokens_total");
