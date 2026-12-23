@@ -1,6 +1,6 @@
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { deleteQualityBenchRun, getQualityBench, getQualityFidelityCompare, listQualityBench, listQualityBenchFleet, pauseQualityBench, resumeQualityBench } from "../../api/client";
+import { deleteQualityBenchRun, getQualityBench, getQualityFidelityCompare, listQualityBench, listQualityBenchFleet, pauseQualityBench, resumeQualityBench, startQualityBench } from "../../api/client";
 import type { QualityBenchDefaults, QualityBenchJob } from "../../api/types";
 import { mcnemarExactP } from "../../shared/qualityBench.js";
 import { flush, render } from "../../testing/render";
@@ -659,6 +659,41 @@ describe("QualityBenchDialog", () => {
     await flush();
     expect(resumeQualityBench).toHaveBeenCalledWith("s1", "b4");
     expect(document.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain("Running");
+  });
+
+  it("translates the unknown limit and the no-fitting-size warning without starting a run", async () => {
+    vi.mocked(listQualityBench).mockResolvedValue({ active: null, last: null, history: [], defaults });
+    vi.mocked(startQualityBench).mockClear();
+    const page = (contextLength: number | null) => (
+      <QualityBenchDialog open variant="page" sparkId="s1" llmPort={8888} modelId="m" contextLength={contextLength} onClose={() => {}} />
+    );
+    const { container, root } = render(page(null));
+    await flush();
+    const preset = [...container.querySelectorAll("button")].find((b) => b.textContent === "Quant check")!;
+    await act(async () => preset.click());
+    const hints = [
+      ["zh-CN", "每个测试项可能需要几分钟", "请至少选择一种该模型支持的长上下文长度"],
+      ["zh-TW", "每個測試項目可能需要幾分鐘", "請至少選取一種此模型支援的長上下文長度"],
+      ["ko", "항목당 몇 분이 걸릴 수 있습니다", "긴 컨텍스트 크기를 하나 이상 선택하세요"],
+      ["en", "Large sizes can take many minutes per item.", "Select at least one long-context size that fits this model"],
+    ] as const;
+    try {
+      for (const [locale, hint] of hints) {
+        await act(() => setLocale(locale));
+        expect(container.textContent).toContain(hint);
+      }
+      await act(async () => root.render(page(32768)));
+      expect(container.textContent).toContain("Model context 32k");
+      await act(async () => root.render(page(1024)));
+      await act(async () => container.querySelector<HTMLButtonElement>(".qrun__go .btn--primary")!.click());
+      for (const [locale, , warning] of hints) {
+        await act(() => setLocale(locale));
+        expect(container.querySelector(".bench-sheet__error")?.textContent).toContain(warning);
+      }
+      expect(startQualityBench).not.toHaveBeenCalled();
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("disables long sizes with the server's context rule (1.2x + 512)", async () => {
