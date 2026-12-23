@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Fixed
+- **A genuine vLLM is no longer probed as LM Studio, Ollama, SGLang and FreeToken every minute.** Detection re-runs every minute on a `vllm` label, and each pass asked `/api/v0/models`, `/api/tags`, `/server_info`, `/get_server_info` and `/v1/stats` (five 404s) and read `/health` twice and `/metrics` three times. A server whose card says exactly `owned_by: "vllm"` and whose `/metrics` carries `vllm:` sample lines, with no ds4, q27, Flare, Splash or infernix series, is now classified from those two reads: a re-detect costs `/health`, `/v1/models` and `/metrics`. Anything else still goes through every probe, and `vllm` keeps its one-minute re-detect so a mislabeled Strata still self-heals.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added
