@@ -1401,7 +1401,10 @@ export function QualityBenchDialog({
   const [compareJob, setCompareJob] = useState<QualityBenchJob | null>(null);
   /** WP4: the fidelity comparison the card fetched, shared with the quant dashboard. */
   const [fidelityCmp, setFidelityCmp] = useState<QualityFidelityCompare | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { kind: "longContextRequired" | "compareGone" } | null>(null);
+  const errorText = typeof error === "string" || !error
+    ? error
+    : error.kind === "longContextRequired" ? t("quality.longContextRequired") : t("quality.compareGone");
   // Which category's "How it works" panel is open.
   const [infoFor, setInfoFor] = useState<QualityCategory | null>(null);
   const categoryInfo = infoFor ? QUALITY_CATEGORY_INFO[infoFor](t) : null;
@@ -1606,7 +1609,7 @@ export function QualityBenchDialog({
         // instead of surfacing the raw 404 and keeping the dead target selected.
         if (err.message === "Benchmark not found") {
           setCompareId("");
-          setError(t("quality.compareGone"));
+          setError({ kind: "compareGone" });
           return;
         }
         setError(err.message);
@@ -1614,7 +1617,7 @@ export function QualityBenchDialog({
     return () => {
       cancelled = true;
     };
-  }, [sparkId, compareId, compareSparkOf, t]);
+  }, [sparkId, compareId, compareSparkOf]);
 
   // Only the run picked in "compare with" counts (a stale compareJob must not leak into the card or text).
   const activeCompare = compareJob && compareJob.benchId === compareId ? compareJob : null;
@@ -1668,7 +1671,7 @@ export function QualityBenchDialog({
     if (startLockRef.current) return;
     const sizes = longSizes.filter(sizeFits);
     if (categories.includes("long") && sizes.length === 0) {
-      setError("Select at least one long-context size that fits this model");
+      setError({ kind: "longContextRequired" });
       return;
     }
     const conc = Math.min(QUALITY_MAX_CONCURRENCY, Math.max(1, parseInt(concurrency, 10) || 1));
@@ -1983,8 +1986,8 @@ export function QualityBenchDialog({
                     <h3 className="bench-sheet__section-title">{t("quality.longSizes")}</h3>
                     <p className="bench-sheet__hint">
                       {contextLength != null && contextLength > 0
-                        ? `Model context ${formatContextSize(contextLength)} — larger sizes are disabled.`
-                        : "Large sizes can take many minutes per item."}
+                        ? t("quality.longContextLimit", { context: formatContextSize(contextLength) })
+                        : t("quality.longContextUnknown")}
                     </p>
                   </div>
                   <div className="bench-conc-grid" role="group" aria-label={t("quality.longSizes")}>
@@ -2001,7 +2004,7 @@ export function QualityBenchDialog({
                       </button>
                     ))}
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-muted">
+                  <label className="flex items-center gap-2 whitespace-nowrap text-xs text-muted">
                     {t("quality.itemsPerSize")}
                     <input
                       type="number"
@@ -2011,7 +2014,7 @@ export function QualityBenchDialog({
                       value={longItems}
                       disabled={starting || isRunning}
                       onChange={(e) => setLongItems(e.target.value)}
-                      className="bench-input"
+                      className="bench-input min-w-0 flex-1"
                     />
                   </label>
                 </div>
@@ -2220,7 +2223,7 @@ export function QualityBenchDialog({
         }
         runBar={null}
       >
-        {error && <p className="bench-sheet__error">{error}</p>}
+        {errorText && <p className="bench-sheet__error">{errorText}</p>}
         {isRunning && <PageCard title={t("dialog.progress")}>{progressNode}</PageCard>}
         {showResults && (
           <PageCard
@@ -2320,7 +2323,7 @@ export function QualityBenchDialog({
 
           {configNode}
 
-          {error && <p className="bench-sheet__error">{error}</p>}
+          {errorText && <p className="bench-sheet__error">{errorText}</p>}
 
           {progressNode}
 
