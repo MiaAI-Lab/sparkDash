@@ -26,6 +26,10 @@ const REDETECT_INTERVAL_MS = 60_000;
  * is still the true average rate, and a 10 s cut-off would discard nearly every sample.
  */
 const IGNIS_MAX_SAMPLE_GAP_SEC = 30;
+/** ds41-fast: longest gap between two reads that still yields a rate (same reason as ignis). */
+const DS41_MAX_SAMPLE_GAP_SEC = 30;
+/** ds41-fast: prefill rates cover the requests that got their first token this recently. */
+const DS41_PREFILL_WINDOW_MS = 60_000;
 /** How long a vLLM `/version` answer is reused before it is asked for again. */
 const ENGINE_VERSION_TTL_MS = 10 * 60_000;
 /**
@@ -73,7 +77,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "ds41", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -460,6 +464,9 @@ export class LlmProbe {
     this._splashBase = null;
     /** ignis: the last scrape's emitted-token counter; null until one is read. */
     this._ignisBase = null;
+    /** ds41-fast: the last scrape's counters, and the prefill groups not yet expired. */
+    this._ds41Base = null;
+    this._ds41Prefill = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
 
@@ -805,6 +812,8 @@ export class LlmProbe {
     this._localsBase = null;
     this._splashBase = null;
     this._ignisBase = null;
+    this._ds41Base = null;
+    this._ds41Prefill = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
     this.slotState.clear();
@@ -952,6 +961,7 @@ export class LlmProbe {
       this.backendType !== "lmstudio" &&
       this.backendType !== "ollama" &&
       this.backendType !== "ds4" &&
+      this.backendType !== "ds41" &&
       this.backendType !== "exl3" &&
       this.backendType !== "rexl3" &&
       this.backendType !== "q27" &&
@@ -1424,7 +1434,9 @@ export class LlmProbe {
     if (flareCard && this.backendType !== "ds4") {
       this.backendType = "flare";
     } else if (typeof owned === "string") {
-      if (/ds4/i.test(owned)) this.backendType = "ds4";
+      // Exact match first: "ds41" contains the substring "ds4" and must not ride that branch.
+      if (/^ds41$/i.test(owned)) this.backendType = "ds41";
+      else if (/ds4/i.test(owned)) this.backendType = "ds4";
       else if (/sglang/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "sglang";
       } else if (/^rexl3$/i.test(owned) && this.backendType !== "ds4") {
@@ -1831,6 +1843,7 @@ export class LlmProbe {
       this.backendType === "vllm" ||
       this.backendType === "radiance" ||
       this.backendType === "ds4" ||
+      this.backendType === "ds41" ||
       this.backendType === "q27" ||
       this.backendType === "splash" ||
       this.backendType === "infernix" ||
@@ -1843,6 +1856,15 @@ export class LlmProbe {
         if (metricsRes.ok) {
           const txt = await metricsRes.text();
           if (
+            this.backendType === "ds41" ||
+            LlmProbe._metricsLookLikeDs41(txt)
+          ) {
+            this.backendType = "ds41";
+            // After a fatal engine error the process keeps answering /metrics with frozen counters,
+            // which would read as idle. Only /health (503) tells the two apart.
+            if (await this._ds41Faulted()) this._dropDs41Sample("engine reports a fault on /health");
+            else this._applyDs41Metrics(txt, dtSec);
+          } else if (
             this.backendType === "ds4" ||
             LlmProbe._metricsLookLikeDs4(txt)
           ) {
@@ -1885,7 +1907,7 @@ export class LlmProbe {
               }
             }
           }
-        } else if (this.backendType === "splash" || this.backendType === "infernix") {
+        } else if (this.backendType === "splash" || this.backendType === "infernix" || this.backendType === "ds41") {
           this._markUnmeasured(`metrics endpoint answered ${metricsRes.status}`);
         } else if (
           (this.backendType == null || this.backendType === "vllm") &&
@@ -1896,7 +1918,7 @@ export class LlmProbe {
           this.backendType = "vllm";
         }
       } catch {
-        if (this.backendType === "splash" || this.backendType === "infernix") {
+        if (this.backendType === "splash" || this.backendType === "infernix" || this.backendType === "ds41") {
           this._markUnmeasured("metrics request failed");
         } else if (
           (this.backendType == null || this.backendType === "vllm") &&
@@ -2759,6 +2781,209 @@ export class LlmProbe {
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
     // infernix publishes no per-token latency series: ITL stays unreported, not 0.
     this.itlP95Seconds = null;
+  }
+
+  // ─── ds41-fast ───────────────────────────────────────────────
+  /** True when Prometheus /metrics exposes ds41-fast series (never ds4-server's `ds4_*`). */
+  static _metricsLookLikeDs41(body) {
+    return /(?:^|\n)ds41_(?:emitted_tokens_total|active_slots)(?:\{|\s)/m.test(String(body || ""));
+  }
+
+  async _ds41Faulted() {
+    try {
+      return (await this._fetch(`${this.baseUrl}/health`)).status === 503;
+    } catch {
+      return false; // /metrics just answered: a slow /health is not a fault
+    }
+  }
+
+  /** This poll has no usable ds41-fast reading: nothing measured, nothing left over from the last one. */
+  _dropDs41Sample(reason) {
+    this._ds41Base = null;
+    this._ds41Prefill = null;
+    this.prefillTpsSource = null;
+    this.ttftSeconds = null;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this.slotsActive = 0;
+    this._markUnmeasured(reason);
+  }
+
+  /**
+   * Apply ds41-fast's Prometheus /metrics (`owned_by: "ds41"`, ds41_* series).
+   *
+   * Decode tok/s is the delta of `ds41_emitted_tokens_total`, which moves on every engine step.
+   * The prefix counters move when a request is ADMITTED, with its whole prompt, so their delta
+   * over a poll is not a prefill rate; see _applyDs41Prefill.
+   * @param {string} txt
+   * @param {number} dtSec
+   */
+  _applyDs41Metrics(txt, dtSec) {
+    // A counter is a finite, non-negative number; a series that is absent or malformed is not 0.
+    const valid = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+    const counter = (name) => valid(this._getPromMetric(txt, name));
+    const outcome = (value) =>
+      valid(this._getPromMetricLabeled(txt, "ds41_requests_completed_total", "outcome", value));
+    this._clearCumulativeCounters();
+
+    const version = /^ds41_build_info\{[^}]*\bversion="([^"]+)"[^}]*\}/m.exec(String(txt || ""));
+    this.engineVersion = version ? version[1] : null;
+
+    const decoded = counter("ds41_emitted_tokens_total");
+    if (decoded == null) {
+      this._dropDs41Sample("metrics had no ds41 token counters");
+      return;
+    }
+    const cancelled = outcome("cancelled");
+    const errored = outcome("error");
+    const cur = {
+      out: decoded,
+      admitted: counter("ds41_prefix_requests_total"),
+      cached: counter("ds41_prefix_reused_tokens_total"),
+      computed: counter("ds41_prefix_prefilled_tokens_total"),
+      ttftSum: counter("ds41_time_to_first_token_seconds_sum"),
+      ttftCount: counter("ds41_time_to_first_token_seconds_count"),
+      lost: cancelled != null && errored != null ? cancelled + errored : null,
+      // Newer builds count both halves of the rate at the same event, the first token.
+      pairCount: counter("ds41_request_prefill_time_seconds_count"),
+      pairSec: counter("ds41_request_prefill_time_seconds_sum"),
+      pairComputed: valid(this._getPromMetricLabeled(txt, "ds41_request_prefill_tokens_total", "kind", "computed")),
+      pairCached: valid(this._getPromMetricLabeled(txt, "ds41_request_prefill_tokens_total", "kind", "cached")),
+    };
+    const before = this._ds41Base;
+    let why = null;
+    if (this._seedNext) why = "re-seeding counters after an interruption";
+    else if (!before) why = "no earlier sample to measure against";
+    else if (!(dtSec > 0 && dtSec < DS41_MAX_SAMPLE_GAP_SEC)) why = "no earlier sample within 30 s to measure against";
+    else if (Object.keys(cur).some((k) => cur[k] != null && before[k] != null && cur[k] < before[k])) why = "engine counters restarted";
+    this._seedNext = false;
+    this._ds41Base = cur;
+    const running = counter("ds41_active_slots");
+    this.ttftSeconds = null;
+    if (why) {
+      // No rate on this poll, and it says so; the next one measures against these counters.
+      this._markUnmeasured(why, { reseed: false });
+      this._ds41Prefill = null;
+      this.prefillTpsSource = null;
+    } else {
+      this.measurementValid = true;
+      this.measurementError = null;
+      const deltaOut = decoded - before.out;
+      this.generationTps = Math.round((deltaOut / dtSec) * 100) / 100;
+      const firstTokens = cur.ttftCount != null && before.ttftCount != null ? cur.ttftCount - before.ttftCount : 0;
+      if (firstTokens > 0 && cur.ttftSum != null && before.ttftSum != null) {
+        this.ttftSeconds = Math.round(((cur.ttftSum - before.ttftSum) / firstTokens) * 1000) / 1000;
+      }
+      const waitingFirst = this._applyDs41Prefill(cur, before);
+      this.decodeActive = running > 0 && deltaOut > 0;
+      this.prefillActive = running > 0 && (waitingFirst || deltaOut === 0);
+    }
+
+    this.totalOutputTokens = decoded;
+    const prompt = counter("ds41_prompt_tokens_total");
+    this.totalPromptTokens = prompt;
+    this.totalCachedTokens = cur.cached != null && prompt != null ? Math.min(cur.cached, prompt) : cur.cached;
+    const queried = cur.cached != null && cur.computed != null ? cur.cached + cur.computed : null;
+    this.prefixCacheQueriesTotal = queried;
+    this.prefixCacheHitsTotal = cur.cached;
+    this.prefixCacheHitRate = queried > 0 ? Math.round((cur.cached / queried) * 10000) / 10000 : null;
+
+    const lanes = counter("ds41_slots_total");
+    this.requestsRunning = running;
+    this.requestsWaiting = counter("ds41_queue_depth");
+    this.slotsActive = running != null ? Math.round(running) : 0;
+    this.slotsTotal = lanes != null ? Math.round(lanes) : 0;
+    if (running > 0) this._runningSince ??= Date.now();
+    else this._runningSince = null;
+    this.inFlightSeconds =
+      this._runningSince == null ? null : Math.round((Date.now() - this._runningSince) / 100) / 10;
+
+    // The used gauge counts running requests only; parked (reusable) conversations hold pool rows it
+    // does not report. So the share is of the pool, but no "free" figure may be derived from it.
+    const pool = counter("ds41_kv_pool_tokens");
+    const used = counter("ds41_kv_used_tokens");
+    this._clearKvPool();
+    this.kvCacheTokens = pool > 0 ? pool : null;
+    this.kvCacheUsage = pool > 0 && used != null ? Math.min(1, used / pool) : null;
+
+    // Accepted counts draft tokens only, without the verifier's own token.
+    const drafted = counter("ds41_draft_tokens_total");
+    const accepted = counter("ds41_accepted_tokens_total");
+    this.mtpDraftedTotal = drafted;
+    this.mtpAcceptedTotal = accepted;
+    this.mtpAcceptanceRate =
+      drafted > 0 && accepted != null ? Math.round((accepted / drafted) * 10000) / 10000 : null;
+
+    // Same rule as vLLM's "abort"/"error": a cancelled request did not finish ok.
+    this.requestStats = this._requestWindow.record(outcome("ok"), cur.lost, Date.now());
+    this.clientDisconnectionsTotal = cancelled;
+
+    const p95 = (name) => {
+      const hist = this._parseHistogram(txt, name, `${name}_count`);
+      const value = this._histogramQuantile(hist.buckets, hist.total, 0.95);
+      return value == null ? null : Math.round(value * 1000) / 1000;
+    };
+    this.ttftP95Seconds = p95("ds41_time_to_first_token_seconds");
+    this.e2eP95Seconds = p95("ds41_request_duration_seconds");
+    this.itlP95Seconds = p95("ds41_request_time_per_output_token_seconds");
+    this.ttftSecondsTotal = cur.ttftSum;
+    this.ttftCountTotal = cur.ttftCount;
+    this.prefillSecondsTotal = cur.pairSec;
+    this.prefillCountTotal = cur.pairCount;
+    this.latencySecondsTotal = counter("ds41_request_duration_seconds_sum");
+    this.latencyCountTotal = counter("ds41_request_duration_seconds_count");
+    this.tpotSecondsTotal = counter("ds41_request_time_per_output_token_seconds_sum");
+    this.tpotCountTotal = counter("ds41_request_time_per_output_token_seconds_count");
+  }
+
+  /**
+   * ds41-fast prefill rate over the requests that got their first token in the last minute.
+   *
+   * Tokens are counted at admission and seconds (TTFT, queue wait included) at the first token, so
+   * the two only describe the same requests once nobody admitted is still waiting for one. Deltas are
+   * therefore collected until first tokens catch up with admissions. A group in which a request was
+   * cancelled or failed cannot be paired and is dropped, not guessed.
+   * @returns {boolean} whether an admitted request still waits for its first token
+   */
+  _applyDs41Prefill(cur, before) {
+    const now = Date.now();
+    const state = (this._ds41Prefill ??= { open: null, window: [] });
+    const keys = ["admitted", "ttftCount", "ttftSum", "computed", "cached", "lost"];
+    if (keys.some((k) => cur[k] == null || before[k] == null)) {
+      this._ds41Prefill = null;
+      this.prefillTps = 0;
+      this.prefillTpsSource = null;
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+      return false;
+    }
+    const open = (state.open ??= Object.fromEntries(keys.map((k) => [k, 0])));
+    for (const k of keys) open[k] += cur[k] - before[k];
+    const waiting = open.ttftCount + open.lost < open.admitted;
+    const paired = ["pairCount", "pairSec", "pairComputed", "pairCached"].every((k) => cur[k] != null && before[k] != null);
+    if (paired && cur.pairCount > before.pairCount) {
+      state.window.push({
+        computed: cur.pairComputed - before.pairComputed,
+        cached: cur.pairCached - before.pairCached,
+        sec: cur.pairSec - before.pairSec,
+        at: now,
+      });
+    }
+    if (!waiting) {
+      if (!paired && open.lost === 0 && open.admitted > 0 && open.ttftCount === open.admitted && open.ttftSum > 0) {
+        state.window.push({ computed: open.computed, cached: open.cached, sec: open.ttftSum, at: now });
+      }
+      state.open = null;
+    }
+    state.window = state.window.filter((w) => now - w.at < DS41_PREFILL_WINDOW_MS);
+    const sum = (k) => state.window.reduce((n, w) => n + w[k], 0);
+    const sec = sum("sec");
+    const rate = (tokens) => (sec > 0 ? Math.round((tokens / sec) * 100) / 100 : null);
+    this.uncachedPrefillTps = rate(sum("computed"));
+    this.cachedPrefillTps = rate(sum("cached"));
+    this.prefillTps = this.uncachedPrefillTps ?? 0;
+    this.prefillTpsSource = sec > 0 ? "completed-split" : null;
+    return waiting;
   }
 
   // ─── DGPP (HawkBearPig/dgpp) ───────────────────────────────────
@@ -6289,7 +6514,8 @@ export class LlmProbe {
           this.backendType === "llama.cpp" ||
           this.backendType === "basalt" ||
           this.backendType === "rexl3" ||
-          this.backendType === "dgpp")
+          this.backendType === "dgpp" ||
+          this.backendType === "ds41")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],

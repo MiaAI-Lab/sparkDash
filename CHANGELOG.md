@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **ds41-fast (`ds41`) LLM engine monitoring** from `/v1/models`, `/health`, and Prometheus `/metrics` (fixes `owned_by: "ds41"` matching `/ds4/i`; adds live decode and completed cached/uncached prefill rates, KV pool usage, active/waiting slots, speculative acceptance rate, TTFT/E2E p95 histograms, 24h OK/fail counters, faulted-engine 503 handling, and one-click `ds41-fast :8199` port presets).
+
 ## [2.95.0] — 2026-12-22
 
 ### Added

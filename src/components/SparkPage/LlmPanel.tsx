@@ -514,7 +514,7 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp" || llm.backend === "ds41");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
@@ -709,6 +709,14 @@ export function LlmPanel({
               className="btn btn--sm"
             >
               Infernix :8080
+            </button>
+            <button
+              type="button"
+              title={t("llm.settings.ds41Preset")}
+              onClick={() => setPortDraft("8199")}
+              className="btn btn--sm"
+            >
+              ds41-fast :8199
             </button>
           </div>
           <label className="sp-field">
