@@ -3,7 +3,6 @@ import { formatDateTime } from "../../shared/timeFormat";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { i18n } from "../../i18n";
 import "../../styles/dialogs.css";
 import {
   clearQualityReference,
@@ -39,6 +38,7 @@ import {
   disagreements,
   formatCi,
   formatDelta,
+  formatDeltaCi,
   formatP,
   noiseBand,
   overallVerdict,
@@ -49,7 +49,6 @@ import { Ring } from "../ui/Ring";
 import { qualityLongFitsContext } from "../../shared/contextFit.js";
 import {
   QUALITY_CATEGORIES,
-  QUALITY_CATEGORY_LABELS,
   QUALITY_DEFAULT_CATEGORIES,
   QUALITY_DEFAULT_CONCURRENCY,
   QUALITY_DEFAULT_LONG_ITEMS,
@@ -146,7 +145,7 @@ function comparisonReason(t: TFunction<"benchmarks">) {
     kind === "suite" ? t("quality.suiteMismatch", { a, b }) : t("quality.scoringMismatch", { a, b });
 }
 
-function runLabel(job: QualityBenchJob, t?: TFunction<"benchmarks">, locale?: string): string {
+function runLabel(job: QualityBenchJob, t: TFunction<"benchmarks">, locale: string): string {
   const when = formatDateTime(job.startedAt, {
     locale,
     month: "short",
@@ -156,8 +155,8 @@ function runLabel(job: QualityBenchJob, t?: TFunction<"benchmarks">, locale?: st
   });
   const parts = [when];
   if (job.config.label) parts.push(job.config.label);
-  parts.push(job.config.modelId || t?.("quality.unknownModel") || "unknown model");
-  if (Number.isInteger(job.config.port)) parts.push(t?.("quality.runPort", { port: job.config.port }) || `port ${job.config.port}`);
+  parts.push(job.config.modelId || t("quality.unknownModel"));
+  if (Number.isInteger(job.config.port)) parts.push(t("quality.runPort", { port: job.config.port }));
   parts.push(pct(job.results?.overallPct));
   return parts.join(" · ");
 }
@@ -179,11 +178,6 @@ function overallOf(job: QualityBenchJob): { pct: number | null; ci: [number, num
   if (pct == null) return { pct: null, ci: null };
   const ci = job.results.overallCi ?? (job.results.items?.length ? overallBootstrapCi(job.results.items) : null);
   return { pct, ci };
-}
-
-/** The verdict line of one category in a comparison, read against the run's noise floor. */
-function verdictLine(r: QualityCompareRow, band: number | null = null): string {
-  return categoryVerdictLine(r, band);
 }
 
 function categoryNotes(cat: QualityCategory, s: QualityCategorySummary, t: TFunction<"benchmarks">): string {
@@ -233,82 +227,118 @@ function categoryNotes(cat: QualityCategory, s: QualityCategorySummary, t: TFunc
   return notes.join(" · ");
 }
 
+export function useQualityReportLabels() {
+  const { t, i18n } = useTranslation("benchmarks");
+  const statusLabel = useBenchStatus();
+  const qualityCategories = useQualityCategoryLabels();
+  return { t, i18n, statusLabel, qualityCategories };
+}
+
+type ReportLabels = ReturnType<typeof useQualityReportLabels>;
+
+function fidelityReason(reason: string | null | undefined, t: TFunction<"benchmarks">) {
+  if (reason === "the engine returns no prompt log-probabilities") return t("quality.report.noLogprobs");
+  return reason ?? t("quality.fidelityUnsupportedReason");
+}
+
 function buildShareText(
   job: QualityBenchJob,
   compareJob: QualityBenchJob | null,
-  compareRows: QualityCompareRow[]
+  compareRows: QualityCompareRow[],
+  { t, i18n, statusLabel, qualityCategories }: ReportLabels
 ): string {
-  const lines: string[] = [];
-  const model = job.config.modelId || "unknown model";
-  lines.push(`${model}${job.config.label ? ` [${job.config.label}]` : ""} | quality bench`);
+  const model = job.config.modelId || t("quality.unknownModel");
+  const lines = [`${model}${job.config.label ? ` [${job.config.label}]` : ""} | ${t("quality.title")}`];
   const overall = overallOf(job);
-  lines.push(
-    overall.pct == null
-      ? `Partial run (${Object.keys(job.results.categories ?? {}).map((c) => QUALITY_CATEGORY_LABELS[c as QualityCategory]).join(", ")}) — no headline overall`
-      : `Overall ${pct(overall.pct)}${overall.ci ? ` (95% CI ${formatCi(overall.ci)})` : ""} (mean of category %, ${jobProfile(job)} profile)`
-  );
+  if (overall.pct == null) {
+    const categories = QUALITY_CATEGORIES.filter((c) => job.results.categories?.[c]).map((c) => qualityCategories[c]);
+    lines.push(t("quality.report.partial", { categories: categories.join(", ") }));
+  } else {
+    const ci = overall.ci ? ` (${t("quality.ci")} ${formatCi(overall.ci)})` : "";
+    const profile = jobProfile(job);
+    const profileName = profile === "full" ? t("quality.report.fullProfile")
+      : profile === "fidelity" ? t("quality.fidelityHead") : t("quality.report.defaultProfile");
+    lines.push(t("quality.report.overall", { score: `${t("quality.overall")} ${pct(overall.pct)}${ci}`, profile: profileName }));
+  }
   for (const w of job.results.warnings ?? []) {
-    lines.push(`WARNING thinking off not honoured in ${QUALITY_CATEGORY_LABELS[w.category]}: ${w.reasoningRows}/${w.rows} replies carried reasoning, ${w.truncated} cut off`);
+    lines.push(t("quality.thinkingWarning", {
+      model, category: qualityCategories[w.category], reasoningRows: w.reasoningRows, rows: w.rows, truncated: w.truncated,
+    }));
   }
   const engineLine = engineRecordLine(job.engine?.record);
   const cap = job.engine?.capabilities;
   if (engineLine || cap) {
-    lines.push(
-      `Engine ${engineLine || "unknown"}${cap ? ` · prompt logprobs ${cap.promptLogprobs ? `yes (K ≤ ${cap.cap ?? "?"})` : "no"}` : ""}`
-    );
+    const info = engineLine ? `${t("quality.engine")} ${engineLine}` : t("quality.engineUnknown");
+    const capability = cap?.promptLogprobs ? t("quality.fidelityYes", { cap: cap.cap ?? "?" })
+      : cap ? t("quality.fidelityNo", { reason: fidelityReason(cap.reason, t) }) : "";
+    lines.push([info, capability].filter(Boolean).join(" · "));
   }
   lines.push("");
   for (const cat of QUALITY_CATEGORIES) {
     const s = job.results.categories?.[cat];
     if (!s) continue;
-    const notes = categoryNotes(cat, s, i18n.getFixedT("en", "benchmarks"));
+    const notes = categoryNotes(cat, s, t);
+    const label = qualityCategories[cat].padEnd(20);
+    const value = s.scored ?? s.total;
     if (cat === "fidelity" || cat === "divergence") {
-      lines.push(`${QUALITY_CATEGORY_LABELS[cat].padEnd(20)} ${`${s.scored ?? s.total} ${cat === "fidelity" ? "docs" : "items"}`.padStart(9)}  ${notes}`);
+      const count = cat === "fidelity" ? t("quality.report.documents", { value }) : t("quality.categoryItems", { value });
+      lines.push(`${label} ${count.padStart(9)}  ${notes}`);
       continue;
     }
     const ci = categoryCi(s);
     lines.push(
-      `${QUALITY_CATEGORY_LABELS[cat].padEnd(20)} ${`${s.passed}/${s.scored ?? s.total}`.padStart(7)}  ${pct(s.pct).padStart(6)}${ci ? ` (${formatCi(ci)})` : ""}${notes ? `  · ${notes}` : ""}`
+      `${label} ${`${s.passed}/${value}`.padStart(7)}  ${pct(s.pct).padStart(6)}${ci ? ` (${formatCi(ci)})` : ""}${notes ? `  · ${notes}` : ""}`
     );
   }
-  if (job.results.fidelityUnsupported) lines.push(`Fidelity skipped: ${job.results.fidelityUnsupported}`);
+  if (job.results.fidelityUnsupported) lines.push(t("quality.fidelityUnsupported", { reason: fidelityReason(job.results.fidelityUnsupported, t) }));
   if (job.results.skippedLongSizes?.length) {
-    lines.push(`Long sizes skipped (above context): ${job.results.skippedLongSizes.map(formatContextSize).join(", ")}`);
+    lines.push(t("quality.skippedLong", { sizes: job.results.skippedLongSizes.map(formatContextSize).join(", ") }));
   }
-  if (compareJob && compareRows.length) {
-    lines.push("");
-    lines.push(`Compared with: ${runLabel(compareJob)}`);
+  const div = compareJob && compareDivergence(job, compareJob);
+  if (compareJob && (compareRows.length || div)) {
+    lines.push("", t("quality.report.compare", { run: runLabel(compareJob, t, i18n.language) }));
     const band = noiseBand(job, compareJob);
-    const verdict = overallVerdict(compareRows, compareQualityOverall(job, compareJob), band?.overall ?? null);
-    if (verdict) lines.push(`Overall: ${verdict.text}`);
-    const div = compareDivergence(job, compareJob);
+    const verdict = overallVerdict(t, compareRows, compareQualityOverall(job, compareJob), band?.overall ?? null);
+    if (verdict) lines.push(`${t("quality.overall")} · ${verdict.text}`);
     if (div) {
-      lines.push(
-        `Divergence: identical ${pct(div.identicalPct)} (${div.identical}/${div.paired}) · median first divergence ${div.medianFirstDivergence == null ? "—" : `${Math.round(div.medianFirstDivergence)} ch`} · edit distance ${div.meanEditNorm.toFixed(3)} · length ratio ${div.meanLenRatio?.toFixed(2) ?? "—"} · loops ${div.loopsA}/${div.loopsB} · terminated ${div.terminatedA}/${div.terminatedB}${div.drift.length ? ` · drift ${div.drift.map((x) => `${pct(x.identicalPct)}@${x.chars}ch`).join(" ")}` : ""}`
-      );
+      const chars = (value: number) => t("quality.report.chars", { value: value.toLocaleString(i18n.language) });
+      const measures = [
+        t("quality.divergenceHead"),
+        `${t("quality.divIdentical")} ${pct(div.identicalPct)} (${div.identical}/${div.paired})`,
+        `${t("quality.divFirst")} ${div.medianFirstDivergence == null ? "—" : chars(Math.round(div.medianFirstDivergence))}`,
+        `${t("quality.divEdit")} ${div.meanEditNorm.toFixed(3)}`,
+        `${t("quality.divLenRatio")} ${div.meanLenRatio?.toFixed(2) ?? "—"}`,
+        `${t("quality.divLoops")} ${div.loopsA}/${div.loopsB}`,
+        `${t("quality.divTerminated")} ${div.terminatedA}/${div.terminatedB}`,
+      ];
+      if (div.drift.length) measures.push(`${t("quality.divDrift")} ${div.drift.map((x) => `${pct(x.identicalPct)}@${chars(x.chars)}`).join(" ")}`);
+      lines.push(measures.join(" · "));
     }
     for (const r of compareRows) {
-      lines.push(
-        `${QUALITY_CATEGORY_LABELS[r.category].padEnd(20)} ${pct(r.pctA).padStart(6)} vs ${pct(r.pctB).padStart(6)}  identical ${r.identical}/${r.paired}  only-this ${r.onlyA}  only-other ${r.onlyB}  p=${formatP(r.p)}  ${verdictLine(r, band?.categories[r.category] ?? null)}`
-      );
+      lines.push([
+        `${qualityCategories[r.category].padEnd(20)} A ${pct(r.pctA).padStart(6)}  B ${pct(r.pctB).padStart(6)}`,
+        t("quality.sameReply", { identical: r.identical, paired: r.paired }),
+        t("quality.onlyThis", { count: r.onlyA }), t("quality.onlyOther", { count: r.onlyB }),
+        `p=${formatP(r.p)}`, categoryVerdictLine(t, r, band?.categories[r.category] ?? null),
+      ].join("  "));
     }
   }
   const noise = job.results.noise;
   if (noise?.passes.length) {
-    lines.push("");
-    lines.push(
-      `Noise floor: run-to-run ${pct(noise.repeatFlipPct)} flipped${noise.batchFlipPct != null ? ` · batch effect ${pct(noise.batchFlipPct)} flipped` : ""}`
-    );
+    const repeat = pct(noise.repeatFlipPct);
+    const summary = noise.batchFlipPct != null ? t("quality.noiseSummary", { repeat, batch: pct(noise.batchFlipPct) })
+      : t("quality.noiseRepeatOnly", { repeat });
+    lines.push("", `${t("quality.noiseHead")} · ${summary}`);
     for (const p of noise.passes) {
-      lines.push(
-        `${(p.kind === "repeat" ? `repeat @${p.concurrency}` : "serial @1").padEnd(20)} flipped ${p.discordant}/${p.pairs} (${pct(p.flipPct)})  identical replies ${pct(p.identicalPct)}`
-      );
+      const pass = p.kind === "repeat" ? t("quality.noisePassRepeat", { concurrency: p.concurrency }) : t("quality.noisePassSerial");
+      lines.push(`${pass.padEnd(20)} ${t("quality.noiseFlipped")} ${p.discordant}/${p.pairs} (${pct(p.flipPct)})  ${t("quality.noiseIdentical")} ${pct(p.identicalPct)}`);
     }
   }
-  lines.push("");
-  lines.push(
-    `temp 0 · seed fixed · suite v${job.config.suiteVersion}${job.config.scoringVersion != null ? ` · scoring v${job.config.scoringVersion}` : ""} · concurrency ${job.config.concurrency} · ${job.status} in ${formatDuration(job.durationMs)}`
-  );
+  const versions = [t("quality.report.suiteVersion", { suite: job.config.suiteVersion ?? 1 })];
+  if (job.config.scoringVersion != null) versions.push(t("quality.report.scoring", { version: job.config.scoringVersion }));
+  lines.push("", t("quality.report.settings", {
+    versions: versions.join(" · "), concurrency: job.config.concurrency, status: statusLabel(job.status), duration: formatDuration(job.durationMs),
+  }));
   return lines.join("\n");
 }
 
@@ -323,7 +353,7 @@ function EngineLine({ job }: { job: QualityBenchJob }) {
   const fidelity = cap
     ? cap.promptLogprobs
       ? t("quality.fidelityYes", { cap: cap.cap ?? "?" })
-      : t("quality.fidelityNo", { reason: cap.reason ?? t("quality.fidelityUnsupportedReason") })
+      : t("quality.fidelityNo", { reason: fidelityReason(cap.reason, t) })
     : null;
   const details: Array<[string, string]> = [];
   const push = (k: string, v: unknown) => {
@@ -450,7 +480,7 @@ function FidelityCard({
           <span className="q-muted">{t("quality.fidelityTokens", { count: f.tokens.toLocaleString(), docs: f.docs, k: f.k })}</span>
         ) : null}
       </div>
-      {unsupported ? <p className="bench-sheet__hint q-fid__unsupported">{t("quality.fidelityUnsupported", { reason: unsupported })}</p> : null}
+      {unsupported ? <p className="bench-sheet__hint q-fid__unsupported">{t("quality.fidelityUnsupported", { reason: fidelityReason(unsupported, t) })}</p> : null}
       {f?.nll != null && (
         <div className="q-fid__stats">
           <div className="q-fid__stat">
@@ -580,7 +610,7 @@ function DivergenceCard({ job, compareJob }: { job: QualityBenchJob; compareJob:
         <>
           <div className="q-fid__stats">
             {stat(t("quality.divIdentical"), pct(cmp.identicalPct), `${cmp.identical}/${cmp.paired}`)}
-            {stat(t("quality.divFirst"), cmp.medianFirstDivergence == null ? "—" : `${Math.round(cmp.medianFirstDivergence).toLocaleString()} ch`)}
+            {stat(t("quality.divFirst"), cmp.medianFirstDivergence == null ? "—" : t("quality.report.chars", { value: Math.round(cmp.medianFirstDivergence).toLocaleString() }))}
             {stat(t("quality.divEdit"), cmp.meanEditNorm.toFixed(3))}
             {stat(t("quality.divLenRatio"), cmp.meanLenRatio == null ? "—" : cmp.meanLenRatio.toFixed(2))}
             {stat(t("quality.divLoops"), `${cmp.loopsA} / ${cmp.loopsB}`, "A / B")}
@@ -589,7 +619,7 @@ function DivergenceCard({ job, compareJob }: { job: QualityBenchJob; compareJob:
           {cmp.drift.length > 0 && (
             <p className="q-div__drift">
               {t("quality.divDrift")}:{" "}
-              {cmp.drift.map((x) => `${pct(x.identicalPct)} @ ${x.chars.toLocaleString()} ch`).join(" · ")}
+              {cmp.drift.map((x) => `${pct(x.identicalPct)} @ ${t("quality.report.chars", { value: x.chars.toLocaleString() })}`).join(" · ")}
             </p>
           )}
           <table className="q-cat-table q-div__kinds">
@@ -608,7 +638,7 @@ function DivergenceCard({ job, compareJob }: { job: QualityBenchJob; compareJob:
                   <td className="q-cat-table__name">{kind}</td>
                   <td className="is-num">{k.paired}</td>
                   <td className="is-num is-strong">{pct(k.identicalPct)}</td>
-                  <td className="is-num">{k.medianFirstDivergence == null ? "—" : `${Math.round(k.medianFirstDivergence).toLocaleString()} ch`}</td>
+                  <td className="is-num">{k.medianFirstDivergence == null ? "—" : t("quality.report.chars", { value: Math.round(k.medianFirstDivergence).toLocaleString() })}</td>
                   <td className="is-num">{k.meanEditNorm == null ? "—" : k.meanEditNorm.toFixed(3)}</td>
                 </tr>
               ))}
@@ -648,9 +678,21 @@ const SERVING_KEYS = new Set(["unit", "engine", "build", "KV cache", "tensor par
  * configurations rather than of weights.
  */
 function ComparisonHeader({ job, compareJob }: { job: QualityBenchJob; compareJob: QualityBenchJob }) {
-  const { t } = useTranslation("benchmarks");
+  const { t, i18n } = useTranslation("benchmarks");
   const a = servingFacts(job);
   const b = new Map(servingFacts(compareJob));
+  const fields: Record<string, string> = {
+    unit: t("quality.report.unit"),
+    model: t("quality.engineFields.model"),
+    engine: t("quality.engine"),
+    build: t("quality.report.build"),
+    quantisation: t("quality.engineFields.quantization"),
+    checkpoint: t("quality.engineFields.checkpoint"),
+    "KV cache": t("quality.engineFields.kvCache"),
+    "tensor parallel": t("quality.engineFields.tensorParallel"),
+    concurrency: t("quality.engineFields.concurrency"),
+    "suite / scoring": t("quality.engineFields.suiteScoring"),
+  };
   const differing = a.filter(([k, v]) => b.get(k) !== v).map(([k]) => k);
   const serving = differing.filter((k) => SERVING_KEYS.has(k));
   return (
@@ -659,14 +701,14 @@ function ComparisonHeader({ job, compareJob }: { job: QualityBenchJob; compareJo
         <thead>
           <tr>
             <th />
-            <th>A · {shortRunName(job, t("quality.thisRun"))}</th>
-            <th>B · {shortRunName(compareJob, t("quality.otherRun"))}</th>
+            <th>A · {shortRunName(job, t("quality.thisRun"), i18n.language)}</th>
+            <th>B · {shortRunName(compareJob, t("quality.otherRun"), i18n.language)}</th>
           </tr>
         </thead>
         <tbody>
           {a.map(([k, v]) => (
             <tr key={k} className={b.get(k) !== v ? "is-diff" : undefined}>
-              <td className="q-cat-table__name">{k}</td>
+              <td className="q-cat-table__name">{fields[k]}</td>
               <td>{v}</td>
               <td>{b.get(k) ?? "—"}</td>
             </tr>
@@ -674,7 +716,7 @@ function ComparisonHeader({ job, compareJob }: { job: QualityBenchJob; compareJo
         </tbody>
       </table>
       {serving.length > 0 ? (
-        <p className="q-warning">{t("quality.servingMismatch", { keys: serving.join(", ") })}</p>
+        <p className="q-warning">{t("quality.servingMismatch", { keys: serving.map((k) => fields[k]).join(", ") })}</p>
       ) : (
         <p className="bench-sheet__hint">{t("quality.servingSame")}</p>
       )}
@@ -682,9 +724,13 @@ function ComparisonHeader({ job, compareJob }: { job: QualityBenchJob; compareJo
   );
 }
 
-function costLine(c: QualityBenchJob["cost"]): { tps: string; mem: string } {
-  const tps = c?.decodeTps1 != null ? `${c.decodeTps1.toFixed(1)} (bench ×1)` : c?.perStreamTps != null ? `${c.perStreamTps.toFixed(1)} (live)` : c?.generationTps != null ? `${c.generationTps.toFixed(1)} (live, aggregate)` : "—";
-  const mem = c?.weightsGb != null ? `${c.weightsGb.toFixed(1)} GB weights${c.kvCacheGb != null ? ` + ${c.kvCacheGb.toFixed(1)} KV` : ""}` : c?.vramUsedGb != null ? `${c.vramUsedGb.toFixed(1)} GB VRAM used` : "—";
+function costLine(c: QualityBenchJob["cost"], t: TFunction<"benchmarks">): { tps: string; mem: string } {
+  const tps = c?.decodeTps1 != null ? t("quality.report.bench", { value: c.decodeTps1.toFixed(1) })
+    : c?.perStreamTps != null ? t("quality.report.live", { value: c.perStreamTps.toFixed(1) })
+    : c?.generationTps != null ? t("quality.report.aggregate", { value: c.generationTps.toFixed(1) }) : "—";
+  const mem = c?.weightsGb != null ? t("quality.report.weights", { value: c.weightsGb.toFixed(1) })
+    + (c.kvCacheGb != null ? ` + ${c.kvCacheGb.toFixed(1)} KV` : "")
+    : c?.vramUsedGb != null ? t("quality.report.vram", { value: c.vramUsedGb.toFixed(1) }) : "—";
   return { tps, mem };
 }
 
@@ -718,7 +764,7 @@ function QuantDashboard({
   }
   if (div) {
     rows.push({ label: t("quality.divIdentical"), a: `${div.identical}/${div.paired}`, b: "—", delta: pct(div.identicalPct) });
-    rows.push({ label: t("quality.divFirst"), a: div.medianFirstDivergence == null ? "—" : `${Math.round(div.medianFirstDivergence).toLocaleString()} ch`, b: "—", delta: "" });
+    rows.push({ label: t("quality.divFirst"), a: div.medianFirstDivergence == null ? "—" : t("quality.report.chars", { value: Math.round(div.medianFirstDivergence).toLocaleString() }), b: "—", delta: "" });
     rows.push({ label: t("quality.divLoops"), a: String(div.loopsA), b: String(div.loopsB), delta: signed(div.loopsA - div.loopsB, 0), tone: div.loopsA > div.loopsB ? "down" : div.loopsA < div.loopsB ? "up" : undefined });
   }
   // Reasoning tokens, truncations and coverage over the generation categories both runs scored.
@@ -742,15 +788,15 @@ function QuantDashboard({
       label: qualityCategories[r.category],
       a: pct(r.pairedPctA),
       b: pct(r.pairedPctB),
-      delta: `${signed(r.deltaPts, 1, " pts")}${r.deltaCi ? ` (${signed(r.deltaCi[0], 1)} to ${signed(r.deltaCi[1], 1)})` : ""}`,
+      delta: formatDeltaCi(t, r.deltaPts, r.deltaCi),
       tone: r.verdict === "different" && !inBand ? (r.deltaPts != null && r.deltaPts > 0 ? "up" : "down") : undefined,
       note: r.verdict === "different" && !inBand ? `Holm p ${formatP(r.pAdj)}`
         : r.equivalent ? t("quality.equivalence", { margin: r.margin })
           : inBand ? t("quality.noiseInside") : t("quality.insufficientEvidence"),
     });
   }
-  const costA = costLine(job.cost);
-  const costB = costLine(compareJob.cost);
+  const costA = costLine(job.cost, t);
+  const costB = costLine(compareJob.cost, t);
   rows.push({ label: t("quality.quantDecode"), a: costA.tps, b: costB.tps, delta: job.cost?.decodeTps1 != null && compareJob.cost?.decodeTps1 != null ? signed(job.cost.decodeTps1 - compareJob.cost.decodeTps1, 1, " tok/s") : "" });
   rows.push({ label: t("quality.quantMemory"), a: costA.mem, b: costB.mem, delta: job.cost?.weightsGb != null && compareJob.cost?.weightsGb != null ? signed(job.cost.weightsGb - compareJob.cost.weightsGb, 1, " GB") : "" });
   return (
@@ -801,7 +847,7 @@ function RunWarnings({ job }: { job: QualityBenchJob }) {
       {warnings.map((w) => (
         <p key={`${w.kind}-${w.category}`} className="q-warning">
           {t("quality.thinkingWarning", {
-            model: job.config.modelId || "the model",
+            model: job.config.modelId || t("quality.unknownModel"),
             category: qualityCategories[w.category],
             rows: w.rows,
             reasoningRows: w.reasoningRows,
@@ -927,8 +973,8 @@ function qTier(p: number | null | undefined): "good" | "ok" | "low" | "none" {
 }
 const TIER_COLOR = { good: "var(--color-success)", ok: "var(--color-accent)", low: "var(--color-danger)", none: "var(--color-muted)" } as const;
 
-function shortRunName(job: QualityBenchJob, fallback: string): string {
-  return job.config.label || new Date(job.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) || fallback;
+function shortRunName(job: QualityBenchJob, fallback: string, locale: string): string {
+  return job.config.label || new Date(job.startedAt).toLocaleDateString(locale, { month: "short", day: "numeric" }) || fallback;
 }
 
 function ScoreCard({
@@ -940,7 +986,7 @@ function ScoreCard({
   compareJob: QualityBenchJob | null;
   compareRows: QualityCompareRow[];
 }) {
-  const { t } = useTranslation("benchmarks");
+  const { t, i18n } = useTranslation("benchmarks");
   const qualityCategories = useQualityCategoryLabels();
   const headline = useMemo(() => overallOf(job), [job]);
   const overall = headline.pct;
@@ -951,7 +997,7 @@ function ScoreCard({
   const totalCats = Object.keys(job.results.categories ?? {}).length;
   const overallStats = useMemo(() => (compareJob ? compareQualityOverall(job, compareJob) : null), [job, compareJob]);
   const band = useMemo(() => noiseBand(job, compareJob), [job, compareJob]);
-  const verdict = compareJob ? overallVerdict(compareRows, overallStats, band?.overall ?? null) : null;
+  const verdict = compareJob ? overallVerdict(t, compareRows, overallStats, band?.overall ?? null) : null;
   return (
     <div className="q-side">
       <div className="q-score">
@@ -972,7 +1018,7 @@ function ScoreCard({
         )}
         {delta != null && (
           <div className={`q-delta${delta > 0 ? " is-up" : delta < 0 ? " is-down" : ""}`}>
-            {delta === 0 ? t("quality.sameScore") : formatDelta(delta)} {t("quality.vsOther")}
+            {delta === 0 ? t("quality.sameScore") : formatDelta(t, delta)} {t("quality.vsOther")}
             {shared && shared.categories < totalCats ? t("quality.sharedCategories", { count: shared.categories }) : ""}
           </div>
         )}
@@ -996,12 +1042,12 @@ function ScoreCard({
         <div className="q-runs">
           <div className="q-run q-run--a">
             <i aria-hidden />
-            <span className="q-run__name">A · {shortRunName(job, t("quality.thisRun"))}</span>
+            <span className="q-run__name">A · {shortRunName(job, t("quality.thisRun"), i18n.language)}</span>
             <span className="q-run__val">{pct(overall)}</span>
           </div>
           <div className="q-run q-run--b">
             <i aria-hidden />
-            <span className="q-run__name">B · {shortRunName(compareJob, t("quality.otherRun"))}</span>
+            <span className="q-run__name">B · {shortRunName(compareJob, t("quality.otherRun"), i18n.language)}</span>
             <span className="q-run__val">{pct(overallOf(compareJob).pct)}</span>
           </div>
         </div>
@@ -1071,14 +1117,14 @@ function CategoryBars({
                 {cmp && (
                   <span className={delta != null && delta > 0 ? "is-up" : delta != null && delta < 0 ? "is-down" : ""}>
                     {pct(cmp.pctB)}
-                    {delta != null ? ` · ${formatDelta(delta)}` : ""}
+                    {delta != null ? ` · ${formatDelta(t, delta)}` : ""}
                   </span>
                 )}
               </div>
               {(cmp || notes) && (
                 <div className="q-cat__note">
                   {cmp
-                    ? `${t("quality.sameReply", { identical: cmp.identical, paired: cmp.paired })} · ${t("quality.onlyThis", { count: cmp.onlyA })} · ${t("quality.onlyOther", { count: cmp.onlyB })} · ${verdictLine(cmp, band?.categories[cat] ?? null)}${notes ? ` · ${notes}` : ""}`
+                    ? `${t("quality.sameReply", { identical: cmp.identical, paired: cmp.paired })} · ${t("quality.onlyThis", { count: cmp.onlyA })} · ${t("quality.onlyOther", { count: cmp.onlyB })} · ${categoryVerdictLine(t, cmp, band?.categories[cat] ?? null)}${notes ? ` · ${notes}` : ""}`
                     : notes}
                 </div>
               )}
@@ -1268,36 +1314,8 @@ export function QualityRunComparison({ job, compareJob }: { job: QualityBenchJob
   );
 }
 
-/** The plain-text summary of a comparison, for the copy button on the compare page. */
-export function qualityComparisonText(job: QualityBenchJob, compareJob: QualityBenchJob): string {
-  const rows = checkQualityComparable(job, compareJob).ok ? compareQualityRuns(job, compareJob) : [];
-  const verdict = plainVerdict({ job, compareJob, rows, fidelity: null, divergence: compareDivergence(job, compareJob), band: noiseBand(job, compareJob) });
-  const lines = buildShareText(job, compareJob, rows).split("\n");
-  const head = [`Where it differs (A = ${shortRunName(job, "this run")}, B = ${shortRunName(compareJob, "other run")}): ${verdict.summary}`];
-  for (const v of verdict.areas) head.push(`  ${v.area.padEnd(28)} ${v.tag.padEnd(12)} ${v.evidence}`);
-  return [...lines.slice(0, 1), ...head, "", ...lines.slice(1)].join("\n");
-}
-
-/**
- * WP4: the comparison in ordinary words — one line per area (maths, coding, prose, …) saying which
- * build is better or that they are the same, with the evidence behind it.
- */
-function PlainVerdictCard({
-  job,
-  compareJob,
-  compareRows,
-  fidelity,
-}: {
-  job: QualityBenchJob;
-  compareJob: QualityBenchJob;
-  compareRows: QualityCompareRow[];
-  fidelity: QualityFidelityCompare | null;
-}) {
-  const { t } = useTranslation("benchmarks");
-  const qualityCategories = useQualityCategoryLabels();
-  const divergence = useMemo(() => compareDivergence(job, compareJob), [job, compareJob]);
-  const band = useMemo(() => noiseBand(job, compareJob), [job, compareJob]);
-  const verdictTranslator = useMemo<QualityVerdictTranslator>(() => ({
+function verdictLabels(job: QualityBenchJob, compareJob: QualityBenchJob, { t, i18n, qualityCategories }: ReportLabels) {
+  const verdictTranslator: QualityVerdictTranslator = {
     text: (key, _fallback, values) => {
       switch (key) {
         case "notMeasured": return t("quality.verdictEvidence.notMeasured", values);
@@ -1317,16 +1335,18 @@ function PlainVerdictCard({
         case "toolCalls": return t("quality.verdictEvidence.toolCalls", values);
         case "needsDivergence": return t("quality.verdictEvidence.needsDivergence", values);
         case "reliability": return t("quality.verdictEvidence.reliability", values);
+        case "stream": return t("quality.report.stream", values);
+        case "memory": return t("quality.report.memory", values);
+        case "tradeoff": return t("quality.report.tradeoff");
         case "noCost": return t("quality.verdictEvidence.noCost", values);
         case "summary": return t("quality.verdictEvidence.summary", values);
         default: return _fallback;
       }
     },
     category: (category) => qualityCategories[category],
-  }), [t, qualityCategories]);
-  const verdict = useMemo(() => plainVerdict({ job, compareJob, rows: compareRows, fidelity, divergence, band, translator: verdictTranslator }), [job, compareJob, compareRows, fidelity, divergence, band, verdictTranslator]);
-  const nameA = shortRunName(job, t("quality.thisRun"));
-  const nameB = shortRunName(compareJob, t("quality.otherRun"));
+  };
+  const nameA = shortRunName(job, t("quality.thisRun"), i18n.language);
+  const nameB = shortRunName(compareJob, t("quality.otherRun"), i18n.language);
   const tagLabel = (tag: AreaVerdict["tag"]) =>
     tag === "A" ? t("quality.verdictA", { name: nameA }) : tag === "B" ? t("quality.verdictB", { name: nameB }) : tag === "same" ? t("quality.verdictSame") : t("quality.verdictUnknown");
   // Static keys only (the i18n check refuses a computed key).
@@ -1342,6 +1362,47 @@ function PlainVerdictCard({
     reliability: t("quality.area.reliability"),
     cost: t("quality.area.cost"),
   };
+  return { verdictTranslator, nameA, nameB, tagLabel, areaLabel };
+}
+
+/** The plain-text summary of a comparison, for the copy button on the compare page. */
+export function qualityComparisonText(job: QualityBenchJob, compareJob: QualityBenchJob, report: ReportLabels): string {
+  const { t } = report;
+  const comparable = checkQualityComparable(job, compareJob, comparisonReason(t));
+  const rows = comparable.ok ? compareQualityRuns(job, compareJob) : [];
+  const lines = buildShareText(job, comparable.ok ? compareJob : null, rows, report).split("\n");
+  if (!comparable.ok) return [lines[0], comparable.reason, ...lines.slice(1)].join("\n");
+  const { verdictTranslator, nameA, nameB, tagLabel, areaLabel } = verdictLabels(job, compareJob, report);
+  const verdict = plainVerdict({
+    job, compareJob, rows, fidelity: null, divergence: compareDivergence(job, compareJob),
+    band: noiseBand(job, compareJob), translator: verdictTranslator,
+  });
+  const head = [`${t("quality.verdictHead")} (A = ${nameA}, B = ${nameB}) · ${verdict.summary}`];
+  for (const v of verdict.areas) head.push(`  ${areaLabel[v.key].padEnd(28)} ${tagLabel(v.tag).padEnd(12)} ${v.evidence}`);
+  return [...lines.slice(0, 1), ...head, "", ...lines.slice(1)].join("\n");
+}
+
+/**
+ * WP4: the comparison in ordinary words — one line per area (maths, coding, prose, …) saying which
+ * build is better or that they are the same, with the evidence behind it.
+ */
+function PlainVerdictCard({
+  job,
+  compareJob,
+  compareRows,
+  fidelity,
+}: {
+  job: QualityBenchJob;
+  compareJob: QualityBenchJob;
+  compareRows: QualityCompareRow[];
+  fidelity: QualityFidelityCompare | null;
+}) {
+  const report = useQualityReportLabels();
+  const { t } = report;
+  const divergence = useMemo(() => compareDivergence(job, compareJob), [job, compareJob]);
+  const band = useMemo(() => noiseBand(job, compareJob), [job, compareJob]);
+  const { verdictTranslator, areaLabel, tagLabel, nameA, nameB } = verdictLabels(job, compareJob, report);
+  const verdict = useMemo(() => plainVerdict({ job, compareJob, rows: compareRows, fidelity, divergence, band, translator: verdictTranslator }), [job, compareJob, compareRows, fidelity, divergence, band, verdictTranslator]);
   return (
     <div className="q-verdicts">
       <div className="q-main__head">
@@ -1376,9 +1437,8 @@ export function QualityBenchDialog({
   posture = null,
   onSwitchBench,
 }: QualityBenchDialogProps) {
-  const { t, i18n } = useTranslation("benchmarks");
-  const statusLabel = useBenchStatus();
-  const qualityCategories = useQualityCategoryLabels();
+  const report = useQualityReportLabels();
+  const { t, i18n, statusLabel, qualityCategories } = report;
   const progressLabel = useBenchProgress(qualityCategories);
   const shareCardLabels = useShareCardLabels();
   const qualityCategoryHints = useQualityCategoryHints();
@@ -2189,7 +2249,7 @@ export function QualityBenchDialog({
   const copyButton =
     job && hasItems ? (
       <BenchCopyButton
-        text={buildShareText(job, activeCompare, compareRows)}
+        text={buildShareText(job, activeCompare, compareRows, report)}
         buildCard={() =>
           buildQualityShareCard(job, activeCompare, {
             llmPort: benchPort,
@@ -2367,7 +2427,7 @@ export function QualityBenchDialog({
               </button>
               {hasItems && (
                 <BenchCopyButton
-                  text={buildShareText(job, activeCompare, compareRows)}
+                  text={buildShareText(job, activeCompare, compareRows, report)}
                   buildCard={() =>
                     buildQualityShareCard(job, activeCompare, {
                       llmPort: benchPort,
