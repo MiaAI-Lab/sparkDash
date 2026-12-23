@@ -1,21 +1,24 @@
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { ShowcasePromptType } from "./showcasePrompts";
 
-/** Known product labels only; unknown statuses and diagnostics remain verbatim. */
+/** Share the display labels with plain-text copies, preserving unknown statuses. */
+export function showcaseStatusLabel(value: string, t: TFunction<"showcase">): string {
+  switch (value) {
+    case "pending": return t("status.pending");
+    case "running": return t("status.running");
+    case "streaming": return t("status.streaming");
+    case "completed": return t("status.completed");
+    case "cancelled": return t("status.cancelled");
+    case "error": return t("status.error");
+    case "failed": return t("status.failed");
+    default: return value;
+  }
+}
+
 export function useShowcaseText() {
   const { t } = useTranslation("showcase");
-  function status(value: string): string {
-    switch (value) {
-      case "pending": return t("status.pending");
-      case "running": return t("status.running");
-      case "streaming": return t("status.streaming");
-      case "completed": return t("status.completed");
-      case "cancelled": return t("status.cancelled");
-      case "error": return t("status.error");
-      case "failed": return t("status.failed");
-      default: return value;
-    }
-  }
+  const status = (value: string) => showcaseStatusLabel(value, t);
   function promptType(id: ShowcasePromptType): { label: string; hint: string } {
     switch (id) {
       case "text": return { label: t("promptType.text"), hint: t("promptType.textHint") };
