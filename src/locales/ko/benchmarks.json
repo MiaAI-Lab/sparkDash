@@ -37,6 +37,14 @@
     "offlineTitle": "{{name}}이(가) 오프라인입니다",
     "worker": "워커"
   },
+  "targetFailure": {
+    "llmUnreachable": "LLM 서버에 연결할 수 없습니다.",
+    "invalidSlots": "Strata 슬롯 측정값이 올바르지 않습니다.",
+    "endpointUnreachable": "{{endpoint}}에 연결할 수 없습니다.",
+    "invalidMetrics": "{{engine}} /metrics 응답 데이터가 올바르지 않습니다.",
+    "swapStatus": "llama-swap /running 응답 상태 코드가 {{status}}입니다.",
+    "invalidUrl": "URL이 올바르지 않습니다"
+  },
   "target": {
     "enterHost": "벤치마크할 LLM 엔드포인트의 호스트를 입력하세요.",
     "noSparkTitle": "벤치마크할 Spark가 없습니다",

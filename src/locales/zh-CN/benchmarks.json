@@ -23,6 +23,14 @@
     "offlineTitle": "{{name}} 离线",
     "worker": "工作节点"
   },
+  "targetFailure": {
+    "llmUnreachable": "无法连接到 LLM 服务器。",
+    "invalidSlots": "Strata 槽位指标无效。",
+    "endpointUnreachable": "无法访问 {{endpoint}}。",
+    "invalidMetrics": "{{engine}} /metrics 返回的数据无效。",
+    "swapStatus": "llama-swap /running 返回状态码 {{status}}。",
+    "invalidUrl": "网址无效"
+  },
   "target": {
     "enterHost": "请输入要进行基准测试的 LLM 端点主机地址。",
     "noSparkTitle": "没有可用于基准测试的 Spark",
