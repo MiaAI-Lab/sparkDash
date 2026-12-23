@@ -332,6 +332,7 @@
     "servingMismatch":"两次运行在 {{keys}} 上不同：这是在比较推理配置，而不仅是权重。", "servingSame":"两侧单元、引擎、构建和设置相同：差异来自权重。",
     "quantHead":"量化仪表板", "quantSub":"A = 本次运行，B = 所比较的运行", "quantHint":"ΔNLL 和困惑度来自保真度语料；相同回复、首次分歧和循环来自发散度集；推理 token 和截断统计自两次运行都评分的生成类别；各类别配对差值附 95% 区间；解码 tok/s 来自该端口最近一次解码基准（或实时探测），内存来自运行开始时的探测。",
     "quantReasoning":"平均推理 token", "quantTruncated":"被截断的回复", "quantDecode":"解码 tok/s", "quantMemory":"内存",
+    "quantPresetLabel": "量化检查",
     "quantPreset":"量化检查", "quantPresetTitle":"算术链、状态跟踪、长上下文回忆、保真度和发散度，并发 1：能看出量化影响的类别，且无批处理噪声",
     "partialRun":"部分运行 — 无总分", "partialRunHint":"只有默认和完整配置才有总分；本次运行评分的类别：{{categories}}。",
     "thinkingWarning":"{{model}} 在 {{category}} 中未遵守“关闭思考”：{{rows}} 条回复中有 {{reasoningRows}} 条包含推理，{{truncated}} 条被截断。该类别的得分反映的是预算，而非模型。",

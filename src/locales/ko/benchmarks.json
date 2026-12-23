@@ -354,6 +354,7 @@
     "quantTruncated": "잘린 응답",
     "quantDecode": "Decode tok/s",
     "quantMemory": "메모리",
+    "quantPresetLabel": "양자화 확인",
     "quantPreset": "양자화 확인",
     "quantPresetTitle": "동시성 1에서 산술 연쇄, 상태 추적, 긴 컨텍스트 회상, 충실도 및 발산: 배치 노이즈 없이 양자화의 영향을 확인하는 카테고리",
     "partialRun": "부분 실행 — 대표 전체 점수 없음",
