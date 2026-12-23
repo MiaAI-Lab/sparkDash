@@ -370,6 +370,7 @@
   "compare": {
     "title": "選擇兩次執行",
     "resultTitle": "比較",
+    "suiteVersion": "測試套件 v{{suite}}",
     "pickA": "A · 受測執行",
     "pickB": "B · 參考執行",
     "swap": "對調 A 與 B",

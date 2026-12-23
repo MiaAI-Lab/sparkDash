@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { getQualityBench, listQualityBenchFleet } from "../../../api/client";
 import type { QualityBenchJob, QualityReference } from "../../../api/types";
 import { qualityFamilyKey } from "../../../shared/qualityBench.js";
+import type { TFunction } from "i18next";
 import { formatDateTime } from "../../../shared/timeFormat";
 import { BenchCopyButton } from "../../SparkPage/BenchCopyButton";
 import { buildQualityShareCard } from "../../SparkPage/benchShareCard";
@@ -44,13 +45,13 @@ const parseKey = (k: string): Pick | null => {
   return sparkId && benchId ? { sparkId, benchId } : null;
 };
 
-function runOptionLabel(job: QualityBenchJob): string {
-  const when = formatDateTime(job.startedAt, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function runOptionLabel(job: QualityBenchJob, t: TFunction<"benchmarks">, locale: string): string {
+  const when = formatDateTime(job.startedAt, { locale, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const parts = [job.unit?.name || job.sparkId, when];
   if (job.config.label) parts.push(job.config.label);
-  parts.push(job.config.modelId || "unknown model");
+  parts.push(job.config.modelId || t("quality.unknownModel"));
   if (job.results?.overallPct != null) parts.push(`${job.results.overallPct.toFixed(1)}%`);
-  parts.push(`suite v${job.config.suiteVersion}`);
+  parts.push(t("compare.suiteVersion", { suite: job.config.suiteVersion ?? 1 }));
   return parts.join(" · ");
 }
 
@@ -59,7 +60,7 @@ function runOptionLabel(job: QualityBenchJob): string {
  * test, B the reference. Defaults B to the pinned reference of A's model family.
  */
 export function QualityComparePage() {
-  const { t } = useTranslation("benchmarks");
+  const { t, i18n } = useTranslation("benchmarks");
   const shareCardLabels = useShareCardLabels();
   const [runs, setRuns] = useState<QualityBenchJob[]>([]);
   const [references, setReferences] = useState<Record<string, QualityReference>>({});
@@ -149,7 +150,7 @@ export function QualityComparePage() {
           <optgroup key={unit} label={unit}>
             {list.map((r) => (
               <option key={r.benchId} value={keyOf({ sparkId: r.sparkId, benchId: r.benchId })}>
-                {runOptionLabel(r)}
+                {runOptionLabel(r, t, i18n.language)}
                 {references[qualityFamilyKey(r.config.modelId)]?.benchId === r.benchId ? ` · ${t("quality.referenceTag")}` : ""}
               </option>
             ))}

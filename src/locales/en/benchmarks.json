@@ -369,6 +369,7 @@
   "compare": {
     "title": "Pick two runs",
     "resultTitle": "Comparison",
+    "suiteVersion": "suite v{{suite}}",
     "pickA": "A · the run under test",
     "pickB": "B · the reference",
     "swap": "Swap A and B",
