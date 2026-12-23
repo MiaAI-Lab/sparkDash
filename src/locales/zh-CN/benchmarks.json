@@ -369,6 +369,7 @@
   "compare": {
     "title": "选择两次运行",
     "resultTitle": "比较结果",
+    "suiteVersion": "测试套件 v{{suite}}",
     "pickA": "A · 被测运行",
     "pickB": "B · 参考运行",
     "swap": "交换 A 和 B",

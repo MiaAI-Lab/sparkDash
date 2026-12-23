@@ -2,6 +2,8 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getQualityBench, listQualityBenchFleet } from "../../../api/client";
 import type { QualityBenchJob } from "../../../api/types";
+import { setLocale } from "../../../i18n";
+import { formatDateTime } from "../../../shared/timeFormat";
 import { flush, render } from "../../../testing/render";
 import { QualityComparePage } from "./QualityComparePage";
 
@@ -51,6 +53,40 @@ describe("QualityComparePage", () => {
       references: { "glm-5.3-flash": { sparkId: "spark3", benchId: "s1", modelId: "GLM-5.3-Flash-FP8", pinnedAt: 1 } },
     });
     vi.mocked(getQualityBench).mockImplementation(async (sparkId: string, benchId: string) => (benchId === "r1" ? rtx : spark));
+  });
+
+  it("updates both run pickers in place and preserves the original labels, versions and selected IDs", async () => {
+    const unnamed = run("r1", "rtx", "RTX 6k", "quant check", "", [true]);
+    unnamed.config.suiteVersion = 1;
+    vi.mocked(listQualityBenchFleet).mockResolvedValue({ runs: [summary(unnamed), summary(spark)], references: {} });
+    vi.mocked(getQualityBench).mockImplementation(async (_, id) => id === "r1" ? unnamed : spark);
+    const picks = { a: { sparkId: "rtx", benchId: "r1" }, b: { sparkId: "spark3", benchId: "s1" } };
+    localStorage.setItem("sparkdash.quality.compare", JSON.stringify(picks));
+    const { container } = render(<QualityComparePage />);
+    await flush();
+    const calls = vi.mocked(getQualityBench).mock.calls.length;
+    try {
+      for (const [locale, unknown, suite] of [
+        ["zh-CN", "未知模型", "测试套件"],
+        ["zh-TW", "未知模型", "測試套件"],
+        ["ko", "알 수 없는 모델", "테스트 모음"],
+        ["en", "unknown model", "suite"],
+      ] as const) {
+        await act(() => setLocale(locale));
+        const [a, b] = container.querySelectorAll("select");
+        const when = formatDateTime(unnamed.startedAt, { locale, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        expect(a.value).toBe("rtx\u0000r1");
+        expect(b.value).toBe("spark3\u0000s1");
+        for (const select of [a, b]) {
+          expect(select.textContent).toContain(["RTX 6k", when, "quant check", unknown, suite + " v1"].join(" · "));
+          expect(select.textContent).toContain("fp8 · GLM-5.3-Flash-FP8 · " + suite + " v2");
+        }
+        expect(getQualityBench).toHaveBeenCalledTimes(calls);
+        expect(localStorage.getItem("sparkdash.quality.compare")).toBe(JSON.stringify(picks));
+      }
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("lists every unit's runs, fills B with the pinned reference and renders the plain-words verdict", async () => {

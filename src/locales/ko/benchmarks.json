@@ -613,6 +613,7 @@
   "compare": {
     "title": "두 실행 선택",
     "resultTitle": "비교",
+    "suiteVersion": "테스트 모음 v{{suite}}",
     "pickA": "A · 테스트할 실행",
     "pickB": "B · 기준 실행",
     "swap": "A와 B 바꾸기",
