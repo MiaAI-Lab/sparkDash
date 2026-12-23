@@ -221,6 +221,8 @@ export class LlmProbe {
     this.engineVersion = null;
     this._engineVersionAt = 0;
     this.contextLength = null;
+    /** Per-model context limits from the most recent /v1/models catalog. */
+    this._modelContextById = new Map();
     this.gpuMemoryUtilization = null;
     this.slotsActive = 0;
     this.slotsTotal = 0;
@@ -1395,6 +1397,12 @@ export class LlmProbe {
           typeof model?.id === "string" && model.id.trim().length > 0
         );
         this.models = [...new Set(validModels.map((model) => model.id))];
+        this._modelContextById = new Map();
+        for (const validModel of validModels) {
+          const ctx = LlmProbe._positiveNumber(validModel?.max_model_len) ??
+            LlmProbe._positiveNumber(validModel?.context_length);
+          if (ctx != null) this._modelContextById.set(validModel.id, Math.round(ctx));
+        }
         const model = validModels[0];
         servedModelId = this.models.length > 1
           ? model.id
@@ -3882,6 +3890,9 @@ export class LlmProbe {
       }
       this.models = resident;
       this.modelId = resident[0] ?? null;
+      this.contextLength = resident.length === 1
+        ? (this._modelContextById?.get(resident[0]) ?? null)
+        : null;
     }
 
     const outMap = readByModel("lemonade_model_output_tokens_total");

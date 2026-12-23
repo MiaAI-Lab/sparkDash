@@ -13,7 +13,14 @@ lemonade_model_prompt_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4
 lemonade_model_cache_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 9
 `;
 
-function lemonadeFetch({ metricsFn, models = ["Catalog-A", "Qwen4-35B-A3B-Gufo"], requested = [] }) {
+function lemonadeFetch({
+  metricsFn,
+  models = [
+    { id: "Catalog-A", context_length: 262144 },
+    { id: "Qwen4-35B-A3B-Gufo", context_length: 524288, max_context_window: 1048576 },
+  ],
+  requested = [],
+}) {
   return async (url) => {
     const p = new URL(String(url)).pathname;
     requested.push(p);
@@ -21,11 +28,19 @@ function lemonadeFetch({ metricsFn, models = ["Catalog-A", "Qwen4-35B-A3B-Gufo"]
       return {
         ok: true,
         status: 200,
-        json: async () => ({ data: models.map((id) => ({ id, owned_by: "lemonade" })) }),
+        json: async () => ({
+          data: models.map((model) => (
+            typeof model === "string" ? { id: model, owned_by: "lemonade" } : { owned_by: "lemonade", ...model }
+          )),
+        }),
       };
     }
     if (p === "/api/tags") {
-      return { ok: true, status: 200, json: async () => ({ models: models.map((name) => ({ name })) }) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ models: models.map((model) => ({ name: typeof model === "string" ? model : model.id })) }),
+      };
     }
     if (p === "/metrics") {
       const body = metricsFn();
@@ -47,6 +62,7 @@ test("Lemonade classifies via owned_by without latching as ollama and reads load
   assert.equal(first.available, true);
   assert.equal(first.measurementValid, true);
   assert.equal(first.modelId, "Qwen4-35B-A3B-Gufo", "reports the actually loaded model, not catalog[0]");
+  assert.equal(first.contextLength, 524288, "context follows the loaded model, not catalog[0]");
   assert.deepEqual(first.models, ["Qwen4-35B-A3B-Gufo"]);
   assert.deepEqual(first.installedModels, ["Catalog-A", "Qwen4-35B-A3B-Gufo"]);
   assert.equal(first.totalOutputTokens, 10);
@@ -84,6 +100,7 @@ lemonade_model_cache_tokens_total{model_name="Catalog-A"} 0
 `;
   const afterUnload = await probe.probe();
   assert.equal(afterUnload.modelId, "Catalog-A");
+  assert.equal(afterUnload.contextLength, 262144, "context follows the newly loaded model");
   assert.equal(afterUnload.totalOutputTokens, 100);
   assert.equal(afterUnload.totalPromptTokens, 246);
   assert.equal(afterUnload.totalCachedTokens, 109);
