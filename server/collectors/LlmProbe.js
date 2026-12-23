@@ -1053,6 +1053,15 @@ export class LlmProbe {
     // re-runs every minute and a Pico would log a 404 each time. The match is exact — a
     // substring would reach into other engines' namespaces.
     if (typeof ownedBy === "string" && /^dsgb10$/i.test(ownedBy)) return "pico";
+    // vLLM's own card says owned_by "vllm". It cannot ride OWNED_BY_ENGINES: "vllm" is also the
+    // fallback label (its re-detect keeps the one-minute TTL), and servers built on vLLM's OpenAI
+    // layer keep its card. So the card must come with vLLM's own `vllm:` series in /metrics and no
+    // other engine's fingerprint there. With both, every probe below lands on "vllm" anyway, and on
+    // a genuine vLLM they cost five 404s (LM Studio, Ollama, SGLang twice, FreeToken), a second
+    // /health and two more /metrics reads per minute. Anything short of both falls through.
+    if (!flareCard && typeof ownedBy === "string" && /^vllm$/i.test(ownedBy) && (await this._probeIsVllm())) {
+      return "vllm";
+    }
     // LM Studio first: it answers 200 + JSON on every path, so the heuristic
     // probes below (notably SGLang's /server_info) would misfire on it.
     if (await this._probeIsLmStudio()) return "lmstudio";
@@ -1217,6 +1226,33 @@ export class LlmProbe {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * True when /metrics carries vLLM's `vllm:` series and none of the engine fingerprints the
+   * classification probes or the poll's own /metrics read would route elsewhere.
+   */
+  async _probeIsVllm() {
+    try {
+      const res = await this._fetch(`${this.baseUrl}/metrics`);
+      if (!res.ok) return false;
+      const txt = await res.text();
+      return (
+        LlmProbe._metricsLookLikeVllm(txt) &&
+        !LlmProbe._metricsLookLikeDs4(txt) &&
+        !LlmProbe._metricsLookLikeQ27(txt) &&
+        !LlmProbe._metricsLookLikeFlare(txt) &&
+        !LlmProbe._metricsLookLikeSplash(txt) &&
+        !LlmProbe._metricsLookLikeInfernix(txt)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** @param {string} body A Prometheus sample line named `vllm:…` (HELP/TYPE comments do not count). */
+  static _metricsLookLikeVllm(body) {
+    return /(?:^|\n)vllm:[A-Za-z_]\w*(?:\{|\s)/m.test(String(body || ""));
   }
 
   /** True when Prometheus /metrics exposes ds4-server series (ds4-on-spark). */
