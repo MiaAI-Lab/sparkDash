@@ -248,7 +248,9 @@ function ComparePanel({ sparkName, nameOf, a, b }: { sparkName: string; nameOf: 
           {t("ui.differencesLikeTheseCanExplainAChange")}
         </Notice>
       ) : (
-        <p className="te-ok">{t("history.fair")}{cross ? ` of ${nameOf(a)} and ${nameOf(b)}` : ""}.</p>
+        <p className="te-ok">
+          {cross ? t("history.fairCrossSpark", { a: nameOf(a), b: nameOf(b) }) : t("history.fair")}
+        </p>
       )}
       {loading ? <Skeleton lines={4} /> : null}
       {error ? <Notice tone="bad" title={t("ui.aResultCouldNotBeLoaded")}>{error}</Notice> : null}
@@ -263,7 +265,7 @@ function ComparePanel({ sparkName, nameOf, a, b }: { sparkName: string; nameOf: 
               <tbody>
                 {generic.changed.map((m) => (
                   <tr key={m.path}>
-                    <th scope="row" className="mono">{m.path}</th>
+                    <th scope="row" className="mono" title={m.path}>{m.path === "score" ? t("ui.score") : m.path}</th>
                     <td className="is-num">{m.a != null ? fmtNum(m.a, 3) : "–"}</td>
                     <td className="is-num">{m.b != null ? fmtNum(m.b, 3) : "–"}</td>
                     <td className="is-num">{m.pct != null ? `${m.pct > 0 ? "+" : ""}${m.pct.toFixed(1)}%` : m.delta != null ? fmtNum(m.delta, 3) : "–"}</td>
