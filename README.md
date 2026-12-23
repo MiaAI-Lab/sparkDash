@@ -845,7 +845,7 @@ sparkDash then runs two short PowerShell scripts over SSH per poll (no files are
 
 ### Server presets
 
-LM Studio (:1234), Ollama (:11434) and TensorFold (:8888) are one-click presets in three places — the Add wizard's LLM-ports step, the unit page's "+ Add LLM port" panel (clicking a preset adds the port immediately), and each LLM panel's settings (the preset fills the port field, then Save). Presets fill a **port number only**: they do not install, start or switch anything, and the dashboard will show a port as unavailable until a server actually answers there.
+LM Studio (:1234), Ollama (:11434), TensorFold (:8888) and ds41-fast (:8199) are one-click presets in three places — the Add wizard's LLM-ports step, the unit page's "+ Add LLM port" panel (clicking a preset adds the port immediately), and each LLM panel's settings (the preset fills the port field, then Save). Presets fill a **port number only**: they do not install, start or switch anything, and the dashboard will show a port as unavailable until a server actually answers there. For multi-node `ds41-fast` clusters, add port `8199` on the rank-0 Spark only and configure the remaining ranks as workers.
 
 ### How each backend is detected
 
@@ -857,6 +857,7 @@ LM Studio (:1234), Ollama (:11434) and TensorFold (:8888) are one-click presets 
 | LM Studio | `/api/v0/models` — model entries carry a load `state` (a contract no other engine has) |
 | Ollama | native `/api/tags` |
 | ds4-server | `ds4_*` Prometheus series |
+| ds41-fast | exact `owned_by: "ds41"` on `/v1/models` (checked before `/ds4/i`) or `ds41_*` Prometheus series on `/metrics`, plus `/health` fault detection |
 | EXL3 | `/health` with backend + token totals |
 | q27 | Prometheus exposition |
 | TensorFold | `owned_by` on `/v1/models`, totals from `/health`, and `/health`'s `version` when the build names one |

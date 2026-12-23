@@ -192,6 +192,7 @@
       "ollamaPreset": "Ollama의 기본 포트 입력 (11434)",
       "tensorfoldPreset": "TensorFold의 기본 포트 입력 (8888)",
       "infernixPreset": "infernix 기본 포트(8080) 입력",
+      "ds41Preset": "ds41-fast 기본 포트(8199) 입력",
       "title": "LLM 설정",
       "open": "설정",
       "savedKey": "•••••••• (저장됨 — 유지하려면 비워 두세요)",

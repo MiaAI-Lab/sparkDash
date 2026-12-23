@@ -307,6 +307,14 @@ export function SparkPage({
           >
             Infernix :8080
           </button>
+          <button
+            type="button"
+            title={t("page.ds41")}
+            onClick={() => void handleAddPort(8199)}
+            className="btn btn--sm"
+          >
+            ds41-fast :8199
+          </button>
         </div>
       </div>
     ) : (
