@@ -107,6 +107,7 @@
   },
   "quality": {
     "unknownModel": "unknown model",
+    "selectedPort": "Port {{port}} (selected)",
     "runPort": "port {{port}}",
     "categoryInfo": {
       "qa": {

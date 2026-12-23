@@ -249,6 +249,7 @@
       "longTokens": "實測長提示詞 token 數"
     },
     "unknownModel": "未知模型",
+    "selectedPort": "連接埠 {{port}}（已選取）",
     "runPort": "連接埠 {{port}}",
     "categoryInfo": {
       "qa": {

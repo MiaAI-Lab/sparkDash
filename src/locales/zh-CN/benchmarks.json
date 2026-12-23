@@ -107,6 +107,7 @@
   },
   "quality": {
     "unknownModel": "未知模型",
+    "selectedPort": "端口 {{port}}（已选择）",
     "runPort": "端口 {{port}}",
     "suiteMismatch": "两次运行使用的题集不同（测试套件 v{{a}} 和 v{{b}}），相同编号对应的题目也不同。请使用同一版本重新运行其中一次再比较。",
     "scoringMismatch": "两次运行的评分规则不同（v{{a}} 和 v{{b}}），通过标准不一致。请使用同一规则重新运行其中一次再比较。",

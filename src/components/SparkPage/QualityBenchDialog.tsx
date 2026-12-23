@@ -2262,8 +2262,7 @@ export function QualityBenchDialog({
                   <option value="all">{t("quality.allPorts")}</option>
                   {scopePorts.map((p) => (
                     <option key={p} value={p}>
-                      {t("quality.port", { port: p })}
-                      {p === benchPort ? " (selected)" : ""}
+                      {p === benchPort ? t("quality.selectedPort", { port: p }) : t("quality.port", { port: p })}
                     </option>
                   ))}
                 </select>
