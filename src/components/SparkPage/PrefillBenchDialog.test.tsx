@@ -5,6 +5,7 @@ import type { PrefillBenchJob, PrefillBenchSizeResult } from "../../api/types";
 import { flush, render } from "../../testing/render";
 import { setLocale } from "../../i18n";
 import { PrefillBenchDialog } from "./PrefillBenchDialog";
+import * as shareImage from "./shareImage";
 
 vi.mock("../../api/client", () => ({
   cancelPrefillBench: vi.fn(),
@@ -51,6 +52,92 @@ function job(results: PrefillBenchSizeResult[], over: Partial<PrefillBenchJob> =
 const defaults = { allowedContextSizes: [1024, 4096, 8192], defaultContextSizes: [4096], minContextSize: 256, maxContextSize: 300000 };
 
 describe("PrefillBenchDialog", () => {
+  it("retranslates reopened history, tooltips and copied results while keeping diagnostics and measurements", async () => {
+    const cached = "The whole prompt was served from the prefix cache, so no prefill was measured";
+    const diagnostic = "HTTP 503: timeout (node-A) & retry";
+    const partial = `1 of 3 samples succeeded (${diagnostic}); later repeats were skipped`;
+    const last = job([row({})]);
+    const saved = job([
+      row({ targetTokens: 1024, model: "saved/raw-model", prefillTps: 0, error: cached }),
+      row({ targetTokens: 2048, samples: 1, notice: partial, lowConfidence: true, cachedTokens: 123 }),
+      row({ targetTokens: 4096, prefillTps: 0, error: diagnostic }),
+      row({ targetTokens: 8192, prefillTps: 0, method: undefined, samples: undefined }),
+      row({ targetTokens: 16384, samples: 2, method: undefined }),
+    ], { benchId: "older", status: "cancelled", error: "Cancelled by user" });
+    saved.config.modelId = null;
+    vi.mocked(listPrefillBench).mockResolvedValue({ active: null, last, history: [last, saved], defaults });
+    const copy = vi.spyOn(shareImage, "copyTextOnly").mockResolvedValue(undefined);
+    const { container } = render(<PrefillBenchDialog variant="page" sparkId="s1" llmPort={8888} modelId="new-model" contextLength={32768} />);
+    try {
+      await flush();
+      act(() => container.querySelector<HTMLButtonElement>(".bp-row-actions button:enabled")!.click());
+      for (const [locale, heading, failure, cache, success, skipped, confidence, samples, noRate, cancelled] of [
+        ["zh-CN", "预填充 tok/s 结果：", "失败", "整段提示词均命中前缀缓存", "3 次采样中有 1 次成功", "已跳过后续采样", "低置信度", "样本 1/3", "未测得预填充速率", "用户已取消"],
+        ["zh-TW", "預填充 tok/s 結果：", "失敗", "整段提示詞皆命中前綴快取", "3 次取樣中有 1 次成功", "已略過後續取樣", "可信度低", "樣本 1/3", "未測得預填充速率", "使用者已取消"],
+        ["ko", "프리필 tok/s 결과:", "실패", "프롬프트 전체가 접두사 캐시에서", "샘플 3개 중 1개 성공", "이후 반복 측정은 건너뛰었습니다", "신뢰도 낮음", "샘플 1/3개", "측정된 프리필 속도 없음", "사용자가 평가를 취소했습니다"],
+        ["en", "prefill tok/s results:", "failed", cached, "1 of 3 samples succeeded", "later repeats were skipped", "low confidence", "1/3 samples", "no prefill rate was measured", "Cancelled by user"],
+      ] as const) {
+        await act(() => setLocale(locale));
+        const rows = container.querySelectorAll<HTMLElement>(".bench-result-row");
+        expect(container.querySelector(".bench-sheet__error")?.textContent).toContain(cancelled);
+        expect(rows[0].title).toContain(cache);
+        expect(rows[0].textContent).toContain(rows[0].title);
+        for (const text of [success, diagnostic, skipped]) {
+          expect(rows[1].title).toContain(text);
+          expect(rows[1].textContent).toContain(text);
+        }
+        expect(rows[1].title).toContain("123");
+        expect(rows[2].title).toBe(diagnostic);
+        expect(rows[4].textContent).toContain(samples.replace("1/3", "2/3"));
+        await act(async () => container.querySelector<HTMLButtonElement>(".bp-card__tools .bench-btn")!.click());
+        const text = copy.mock.calls.at(-1)![0];
+        expect(text).toBe([
+          `saved/raw-model | ${heading}`, "",
+          `1k  ${failure} — ${rows[0].title}`,
+          `2k  4000.0 tok/s  · TTFT 1.00s  · 4000 tok  · ${confidence}, ${samples}`,
+          `4k  ${failure} — ${diagnostic}`,
+          `8k  ${failure} — ${noRate}`,
+          `16k  4000.0 tok/s  · TTFT 1.00s  · 4000 tok  · ${samples.replace("1/3", "2/3")}`,
+        ].join("\n"));
+        if (locale !== "en") expect(text).not.toMatch(/samples|low confidence|prefix cache|failed|results/);
+      }
+      expect(saved.results[0].error).toBe(cached);
+      expect(saved.results[1].notice).toBe(partial);
+    } finally {
+      copy.mockRestore();
+      await act(() => setLocale("en"));
+    }
+  });
+
+  it("keeps the nested failure, timeouts, skipped sizes and cancellation counts in the modal", async () => {
+    const j = job([
+      row({ targetTokens: 1024, samples: 1, notice: "1 of 3 samples succeeded (No first token); later repeats were skipped" }),
+      row({ targetTokens: 2048, samples: 2, notice: "2 of 3 samples completed before the run was cancelled" }),
+      row({ targetTokens: 4096, prefillTps: 0, error: "Timed out after 93s waiting for first token at 4k" }),
+      row({ targetTokens: 8192, prefillTps: 0, error: "Skipped: 8k plus template and reply does not fit the model context (8,192 tokens)" }),
+      row({ targetTokens: 16384, prefillTps: 0, error: "The whole prompt was served from the prefix cache" }),
+      row({ targetTokens: 32768, samples: 1, notice: "1 of 3 samples succeeded (raw); later repeats were skipped [remote]" }),
+    ], { status: "failed", error: "Interrupted — server restarted while the benchmark was running" });
+    vi.mocked(listPrefillBench).mockResolvedValue({ active: null, last: j, history: [j], defaults });
+    render(<PrefillBenchDialog sparkId="s1" llmPort={8888} modelId="m" contextLength={32768} />);
+    await flush();
+    try {
+      await act(() => setLocale("zh-CN"));
+      const notes = [...document.querySelectorAll('[role="note"]')].map((note) => note.textContent);
+      expect(notes).toEqual([
+        "3 次采样中有 1 次成功（未收到首个 token），已跳过后续采样",
+        "取消运行前已完成 2/3 次采样",
+        "上下文为 4k 时，等待首个 token 超时（93 秒）",
+        "已跳过 8k，加上模板和回复后超出模型上下文上限（8,192 个 token）",
+        "整段提示词均命中前缀缓存",
+        j.results[5].notice,
+      ]);
+      expect(document.querySelector(".bench-sheet__error")?.textContent).toContain("服务器重启");
+    } finally {
+      await act(() => setLocale("en"));
+    }
+  });
+
   it("shows why a size failed, has no bar for it, and flags partial and low-confidence rows", async () => {
     const j = job([
       row({ targetTokens: 1024, prefillTps: 0, error: "The whole prompt was served from the prefix cache", samples: 0 }),
@@ -168,6 +255,12 @@ describe("PrefillBenchDialog", () => {
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Add")!.click();
     });
     expect(document.body.textContent).toContain("Custom size must be an integer between 256 and 131,072 tokens");
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(document.querySelector(".bench-sheet__error")?.textContent).toContain("自定义大小必须是 256 到 131,072");
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("localizes prefill status, confidence guidance, custom-size help, and progress semantics", async () => {

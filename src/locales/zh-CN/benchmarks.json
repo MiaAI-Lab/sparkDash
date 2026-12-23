@@ -60,6 +60,26 @@
     "closeDialog": "关闭对话框", "close": "关闭", "cancel": "取消", "clear": "清除", "done": "完成", "runAgain": "再次运行", "customExample": "自定义，例如 100k",
     "paused": "已暂停", "interrupted": "基准测试已中断——运行期间服务器已重启"
   },
+  "benchRequest": {
+    "restarted": "评测期间服务器重启，评测已中断。",
+    "shuttingDown": "服务器正在关闭，基准测试已中断",
+    "cancelledByUser": "用户已取消评测",
+    "invalidPort": "LLM 端口无效",
+    "cached": "整段提示词均命中前缀缓存",
+    "cachedNoMeasurement": "整段提示词均命中前缀缓存，未测得预填充数据",
+    "noTiming": "流式响应未返回首个 token，无法测量预填充时间",
+    "noTtft": "服务器已报告提示词 token 数，但流式响应未返回首个 token，无法测量 TTFT",
+    "noFirstToken": "未收到首个 token",
+    "noComputedRate": "无法计算预填充速率",
+    "noMeasuredRate": "未测得预填充速率",
+    "requestFailed": "请求失败",
+    "requestAborted": "请求已中止或超时",
+    "emptyResponse": "响应正文为空（可能不支持流式输出）",
+    "fetchFailed": "网络请求失败（{{error}}）",
+    "timeout": "上下文为 {{size}} 时，等待首个 token 超时（{{seconds}} 秒）",
+    "timedOut": "请求在 {{seconds}} 秒后超时",
+    "idleTimeout": "HTTP 空闲超时（{{code}}），已连续 {{minutes}} 分钟未收到 LLM 数据"
+  },
   "progress": {
     "cancelling": "正在取消…",
     "connecting": "正在连接 LLM 服务…",
@@ -99,6 +119,19 @@
     "imageTitle": "复制为文本或图片", "showTitle": "复制为文本，或显示/下载图片", "asText": "复制为文本", "asImage": "复制为图片", "showCard": "显示卡片", "download": "下载 PNG",
     "showHint": "此页面通过局域网 HTTP 地址提供服务，浏览器无法直接将图片写入剪贴板。因此改为显示卡片图片；可右键复制图片，或将它拖入帖子。",
     "cardLabel": "基准测试分享卡片", "cardAlt": "基准测试结果卡片 — 右键复制", "previewBefore": "右键 → ", "copyImage": "复制图片", "previewAfter": "，或将卡片拖入帖子。浏览器仅允许网页通过 HTTPS 或 localhost 复制图片，因此在这里显示卡片供浏览器复制。"
+  },
+  "prefillSummary": {
+    "prefillResults": "预填充 tok/s 结果：",
+    "noMeasuredRate": "未测得预填充速率",
+    "lowConfidence": "低置信度",
+    "samples": "样本 {{done}}/{{total}}",
+    "prefillActive": "此 Spark 正在运行预填充基准测试",
+    "partial": "{{total}} 次采样中有 {{done}} 次成功（{{reason}}），已跳过后续采样",
+    "partialCancelled": "取消运行前已完成 {{done}}/{{total}} 次采样",
+    "skipped": "已跳过 {{size}}，加上模板和回复后超出模型上下文上限（{{limit}} 个 token）",
+    "minimumSize": "请至少选择一个上下文大小（不少于 {{min}} 个 token）",
+    "sizeRange": "请至少选择一个上下文大小（{{min}}–{{max}} 个 token）",
+    "prefillBudget": "预填充基准测试超出 {{limit}} 个 token 的工作量上限"
   },
   "prefill": {
     "title": "预填充基准测试", "contextSize": "上下文大小", "contextSizes": "上下文大小", "contextHint": "输入自定义 token 数以添加。",

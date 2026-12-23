@@ -60,6 +60,26 @@
     "closeDialog": "Close dialog", "close": "Close", "cancel": "Cancel", "clear": "Clear", "done": "Done", "runAgain": "Run again", "customExample": "Custom, e.g. 100k",
     "paused": "Paused", "interrupted": "Benchmark interrupted — the server restarted during the run"
   },
+  "benchRequest": {
+    "restarted": "Interrupted — server restarted while the benchmark was running",
+    "shuttingDown": "Interrupted — server shutting down",
+    "cancelledByUser": "Cancelled by user",
+    "invalidPort": "Invalid LLM port",
+    "cached": "The whole prompt was served from the prefix cache",
+    "cachedNoMeasurement": "The whole prompt was served from the prefix cache, so no prefill was measured",
+    "noTiming": "No first token was streamed back, so no prefill time was measured",
+    "noTtft": "Server reported prompt tokens but streamed no first token, so TTFT could not be measured",
+    "noFirstToken": "No first token",
+    "noComputedRate": "No prefill rate could be computed",
+    "noMeasuredRate": "no prefill rate was measured",
+    "requestFailed": "Request failed",
+    "requestAborted": "Request aborted or timed out",
+    "emptyResponse": "Empty response body (streaming unsupported?)",
+    "fetchFailed": "{{error}}",
+    "timeout": "Timed out after {{seconds}}s waiting for first token at {{size}}",
+    "timedOut": "Timed out after {{seconds}}s",
+    "idleTimeout": "HTTP idle timeout ({{code}}): no data from the LLM for {{minutes}} minutes"
+  },
   "progress": {
     "cancelling": "Cancelling…",
     "connecting": "Connecting to LLM…",
@@ -99,6 +119,19 @@
     "imageTitle": "Copy as text or as an image", "showTitle": "Copy as text, or show or download the image", "asText": "Copy as text", "asImage": "Copy as image", "showCard": "Show card", "download": "Download PNG",
     "showHint": "This page is served over http on a LAN address, where a page cannot write images to the clipboard. The card is shown as an image instead — right-click → Copy Image, or drag it into your post.",
     "cardLabel": "Benchmark share card", "cardAlt": "Benchmark result card — right-click to copy it", "previewBefore": "Right-click → ", "copyImage": "Copy Image", "previewAfter": ", or drag the card into your post. Browsers only let a page copy images over HTTPS or localhost, so the card is shown here for your browser to copy."
+  },
+  "prefillSummary": {
+    "prefillResults": "prefill tok/s results:",
+    "noMeasuredRate": "no prefill rate was measured",
+    "lowConfidence": "low confidence",
+    "samples": "{{done}}/{{total}} samples",
+    "prefillActive": "A prefill benchmark is already running for this Spark",
+    "partial": "{{done}} of {{total}} samples succeeded ({{reason}}); later repeats were skipped",
+    "partialCancelled": "{{done}} of {{total}} samples completed before the run was cancelled",
+    "skipped": "Skipped: {{size}} plus template and reply does not fit the model context ({{limit}} tokens)",
+    "minimumSize": "Select at least one context size ({{min}} tokens or more)",
+    "sizeRange": "Select at least one context size ({{min}}–{{max}} tokens)",
+    "prefillBudget": "Prefill benchmark exceeds the {{limit}}-token work budget"
   },
   "prefill": {
     "title": "Prefill benchmark", "contextSize": "Context size", "contextSizes": "Context sizes", "contextHint": "Type a custom token count to add it.",

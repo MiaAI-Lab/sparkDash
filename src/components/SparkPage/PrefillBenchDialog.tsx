@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { benchErrorLabel, type BenchError } from "./benchRequestMessages";
+import { benchResultMessage } from "./prefillMessages";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import "../../styles/dialogs.css";
@@ -14,7 +17,7 @@ import { useModalPresence } from "../../hooks/useModalPresence";
 import { BenchCopyButton } from "./BenchCopyButton";
 import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
 import { XIcon } from "../ui/icons";
-import { buildPrefillShareCard, shareCardFileName } from "./benchShareCard";
+import { buildPrefillShareCard } from "./benchShareCard";
 import { useShareCardLabels } from "../bench/tooleval/shareCardLabels";
 import {
   PREFILL_CONTEXT_SIZES,
@@ -90,21 +93,20 @@ function defaultSelected(contextLength: number | null): number[] {
   return allowed.length ? [allowed[allowed.length - 1]] : [PREFILL_CONTEXT_SIZES[0]];
 }
 
-function buildShareText(job: PrefillBenchJob, modelId: string | null): string {
-  const name = modelId || job.config?.modelId || "unknown model";
-  const head = `${name} | prefill tok/s results:`;
+function buildShareText(job: PrefillBenchJob, modelId: string | null, t: TFunction<"benchmarks">): string {
+  const name = modelId || t("quality.unknownModel");
+  const head = `${name} | ${t("prefillSummary.prefillResults")}`;
   const lines = job.results.map((r) => {
     const label = formatContextSize(r.targetTokens);
     if (rowFailed(r)) {
-      return `${label}  failed — ${r.error || "no prefill rate was measured"}`;
+      const reason = r.error ? benchResultMessage(r.error, t) : t("prefillSummary.noMeasuredRate");
+      return `${label}  ${t("prefill.failed")} — ${reason}`;
     }
     const actual =
       r.promptTokens > 0 ? `${r.promptTokens} tok` : `${r.targetTokens} tok`;
     const flags = [
-      r.lowConfidence ? "low confidence" : null,
-      r.samples != null && r.samplesRequested != null && r.samples < r.samplesRequested
-        ? `${r.samples}/${r.samplesRequested} samples`
-        : null,
+      r.lowConfidence ? t("prefillSummary.lowConfidence") : null,
+      rowPartial(r) ? sampleCount(r, t) : null,
     ].filter(Boolean);
     return `${label}  ${r.prefillTps.toFixed(1)} tok/s  · TTFT ${formatTtft(r.ttftMs)}  · ${actual}${flags.length ? `  · ${flags.join(", ")}` : ""}`;
   });
@@ -122,8 +124,12 @@ function rowPartial(r: PrefillRow): boolean {
   return !rowFailed(r) && r.samples != null && r.samplesRequested != null && r.samples < r.samplesRequested;
 }
 
-function prefillTitle(r: PrefillRow, t: ReturnType<typeof useTranslation>["t"]): string | undefined {
-  if (!r.method) return undefined;
+function sampleCount(r: PrefillRow, t: TFunction<"benchmarks">): string {
+  return t("prefillSummary.samples", { done: r.samples, total: r.samplesRequested });
+}
+
+function prefillTitle(r: PrefillRow, notice: string | undefined, t: TFunction<"benchmarks">): string | undefined {
+  if (!r.method) return notice;
   const how =
     r.method === "server"
       ? t("prefill.serverTiming")
@@ -131,19 +137,19 @@ function prefillTitle(r: PrefillRow, t: ReturnType<typeof useTranslation>["t"]):
   const parts = [t("prefill.resultTitle", { method: how }), t("prefill.medianSample", { count: r.samples ?? 1 })];
   if (r.cachedTokens) parts.push(t("prefill.cachedExcluded", { count: r.cachedTokens.toLocaleString() }));
   if (r.lowConfidence) parts.push(t("prefill.lowConfidenceReason"));
-  if (r.notice) parts.push(r.notice);
+  if (notice) parts.push(notice);
   return parts.join(" · ");
 }
 
 function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
   const { t } = useTranslation("benchmarks");
   const failed = rowFailed(r);
-  const partial = rowPartial(r);
-  const reason = r.error || t("prefill.noRate");
+  const notice = r.notice ? benchResultMessage(r.notice, t) : rowPartial(r) ? sampleCount(r, t) : undefined;
+  const reason = r.error ? benchResultMessage(r.error, t) : t("prefill.noRate");
   // A failed row has no bar at all (a 2% sliver reads as "very slow", not "failed").
   const pct = !failed && max > 0 ? Math.max(2, Math.round((r.prefillTps / max) * 100)) : 0;
   return (
-    <article className={`bench-result-row${failed ? " is-failed" : ""}`} title={failed ? reason : prefillTitle(r, t)}>
+    <article className={`bench-result-row${failed ? " is-failed" : ""}`} title={failed ? reason : prefillTitle(r, notice, t)}>
       <div className="bench-result-row__load">
         <span className="bench-result-row__badge">{formatContextSize(r.targetTokens)}</span>
         <div className="bench-result-row__facts">
@@ -184,10 +190,10 @@ function ResultRow({ r, max }: { r: PrefillRow; max: number }) {
         </p>
       ) : (
         <>
-          {(partial || r.lowConfidence) && (
+          {(notice || r.lowConfidence) && (
             <p className="bench-result-row__note" role="note">
-              {partial ? (r.notice ?? `${r.samples}/${r.samplesRequested} samples`) : null}
-              {partial && r.lowConfidence ? " · " : null}
+              {notice}
+              {notice && r.lowConfidence ? " · " : null}
               {r.lowConfidence ? t("prefill.lowConfidence") : null}
             </p>
           )}
@@ -226,7 +232,7 @@ export function PrefillBenchDialog({
   const [selected, setSelected] = useState<number[]>(() => defaultSelected(contextLength));
   const [customDraft, setCustomDraft] = useState("");
   const [job, setJob] = useState<PrefillBenchJob | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<BenchError | null>(null);
   const [starting, setStarting] = useState(false);
   const [loadingLast, setLoadingLast] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -242,7 +248,7 @@ export function PrefillBenchDialog({
 
   const isRunning = job?.status === "running";
   // A saved run belongs to the model it ran against, which may not be the one loaded now (or any).
-  const resultModelId = job?.config?.modelId || modelId;
+  const resultModelId = job?.config?.modelId || job?.results?.find((r) => r.model)?.model || modelId;
   const { mounted, visible } = useModalPresence(open);
 
   useEscape(onClose, open && !starting && !isPage);
@@ -291,19 +297,11 @@ export function PrefillBenchDialog({
                   stopPoll();
                   return;
                 }
-                setError(
-                  err.message === "Benchmark not found"
-                    ? t("dialog.interrupted")
-                    : err.message
-                );
+                setError(err.message);
                 stopPoll();
               })
               .catch(() => {
-                setError(
-                  err.message === "Benchmark not found"
-                    ? t("dialog.interrupted")
-                    : err.message
-                );
+                setError(err.message);
                 stopPoll();
               });
           });
@@ -387,18 +385,16 @@ export function PrefillBenchDialog({
     if (isRunning || starting) return;
     const n = parseContextSize(customDraft, ceiling);
     if (n == null) {
-      setError(
-        t("prefill.errorCustomSize", {
+      setError({
+        render: (t) => t("prefill.errorCustomSize", {
           min: PREFILL_MIN_CONTEXT_SIZE.toLocaleString(),
           max: ceiling.toLocaleString(),
-        })
-      );
+        }),
+      });
       return;
     }
     if (!sizeFits(n)) {
-      setError(
-        t("prefill.errorDoesNotFit", { context: contextLength?.toLocaleString() })
-      );
+      setError({ render: (t) => t("prefill.errorDoesNotFit", { context: contextLength?.toLocaleString() }) });
       return;
     }
     setError(null);
@@ -434,7 +430,7 @@ export function PrefillBenchDialog({
     if (startLockRef.current) return;
     const sizes = selected.filter(sizeFits);
     if (sizes.length === 0) {
-      setError(t("prefill.errorSelectFittingSize"));
+      setError({ render: (t) => t("prefill.errorSelectFittingSize") });
       return;
     }
     startLockRef.current = true;
@@ -513,6 +509,7 @@ export function PrefillBenchDialog({
   const maxPrefill = job ? Math.max(0, ...job.results.map((r) => r.prefillTps)) : 0;
   const showConfig = (isPage || !job || job.status === "running") && !loadingLast;
   const showResults = job && job.status !== "running";
+  const errorLabel = benchErrorLabel(error, t, benchResultMessage);
   const ctxHint =
     contextLength != null && contextLength > 0
       ? t("prefill.contextLimit", { context: formatContextSize(contextLength) })
@@ -667,7 +664,7 @@ export function PrefillBenchDialog({
                 </span>
               </div>
 
-              {job.error && <p className="bench-sheet__error">{job.error}</p>}
+              {job.error && <p className="bench-sheet__error">{benchResultMessage(job.error, t)}</p>}
 
               {job.results.length > 0 && (
                 <div className="bench-results bench-results--table">
@@ -697,7 +694,7 @@ export function PrefillBenchDialog({
   const copyButton =
     job && job.results.length > 0 ? (
       <BenchCopyButton
-        text={buildShareText(job, resultModelId)}
+        text={buildShareText(job, resultModelId, t)}
         buildCard={() =>
           buildPrefillShareCard(job, {
             llmPort: benchPort,
@@ -741,7 +738,7 @@ export function PrefillBenchDialog({
           )
         }
       >
-        {error && <p className="bench-sheet__error">{error}</p>}
+        {errorLabel && <p className="bench-sheet__error">{errorLabel}</p>}
         {isRunning && <PageCard title={t("dialog.progress")}>{progressNode}</PageCard>}
         {showResults && (
           <PageCard
@@ -810,7 +807,7 @@ export function PrefillBenchDialog({
             <p className="bench-sheet__subtitle">
               {remoteTarget
                 ? formatLlmBaseUrl(remoteTarget)
-                : t("quality.port", { port: llmPort })}
+                : t("target.port", { port: llmPort })}
               {resultModelId ? ` · ${resultModelId}` : ""}
             </p>
           </div>
@@ -832,7 +829,7 @@ export function PrefillBenchDialog({
 
           {configNode}
 
-          {error && <p className="bench-sheet__error">{error}</p>}
+          {errorLabel && <p className="bench-sheet__error">{errorLabel}</p>}
 
           {progressNode}
 
@@ -860,25 +857,7 @@ export function PrefillBenchDialog({
                   {t("dialog.clear")}
                 </button>
               )}
-              {job.results.length > 0 && (
-                <BenchCopyButton
-                  text={buildShareText(job, resultModelId)}
-                  buildCard={() =>
-                    buildPrefillShareCard(job, {
-                      llmPort: benchPort,
-                      modelId: resultModelId,
-                      sparkName,
-                      engine,
-                      posture,
-                      remoteHost: remoteTarget?.host ?? null,
-                      labels: shareCardLabels,
-                    })
-                  }
-                  kind="prefill"
-                  shareImage={shareImage}
-                  onError={setError}
-                />
-              )}
+              {copyButton}
               <button type="button" className="bench-btn bench-btn--ghost" onClick={onClose}>
                 {t("dialog.done")}
               </button>

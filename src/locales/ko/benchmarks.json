@@ -179,6 +179,19 @@
     "copyImage": "이미지 복사",
     "previewAfter": ", 또는 카드를 게시물로 드래그하세요. 브라우저는 HTTPS 또는 localhost에서만 페이지의 이미지 복사를 허용하므로 브라우저에서 복사할 수 있도록 여기에 카드를 표시합니다."
   },
+  "prefillSummary": {
+    "prefillResults": "프리필 tok/s 결과:",
+    "noMeasuredRate": "측정된 프리필 속도 없음",
+    "lowConfidence": "신뢰도 낮음",
+    "samples": "샘플 {{done}}/{{total}}개",
+    "prefillActive": "이 Spark에서 이미 프리필 벤치마크를 실행 중입니다",
+    "partial": "샘플 {{total}}개 중 {{done}}개 성공({{reason}}), 이후 반복 측정은 건너뛰었습니다",
+    "partialCancelled": "실행 취소 전에 샘플 {{total}}개 중 {{done}}개를 측정했습니다",
+    "skipped": "{{size}}에 템플릿과 응답을 더하면 모델 컨텍스트 한도({{limit}}토큰)를 초과하므로 건너뛰었습니다",
+    "minimumSize": "컨텍스트 크기를 하나 이상 선택하세요({{min}}토큰 이상)",
+    "sizeRange": "컨텍스트 크기를 하나 이상 선택하세요({{min}}–{{max}}토큰)",
+    "prefillBudget": "프리필 벤치마크 작업량이 {{limit}}토큰 한도를 초과합니다"
+  },
   "prefill": {
     "title": "Prefill 벤치마크",
     "contextSize": "컨텍스트 크기",
@@ -622,6 +635,26 @@
     "loading": "두 실행을 불러오는 중…",
     "emptyTitle": "아직 비교할 항목이 없습니다",
     "emptyBody": "테스트할 실행과 기준 실행을 선택하세요. A의 모델 계열에 고정된 기준이 있으면 B가 자동으로 채워집니다."
+  },
+  "benchRequest": {
+    "restarted": "평가 도중 서버가 다시 시작되어 평가가 중단되었습니다.",
+    "shuttingDown": "서버 종료로 벤치마크가 중단되었습니다",
+    "cancelledByUser": "사용자가 평가를 취소했습니다.",
+    "invalidPort": "LLM 포트가 올바르지 않습니다",
+    "cached": "프롬프트 전체가 접두사 캐시에서 제공되었습니다",
+    "cachedNoMeasurement": "프롬프트 전체가 접두사 캐시에서 제공되어 프리필을 측정하지 못했습니다",
+    "noTiming": "스트림에서 첫 토큰을 받지 못해 프리필 시간을 측정하지 못했습니다",
+    "noTtft": "서버에서 프롬프트 토큰 수를 보고했지만 스트림에서 첫 토큰을 받지 못해 TTFT를 측정하지 못했습니다",
+    "noFirstToken": "첫 토큰을 받지 못했습니다",
+    "noComputedRate": "프리필 속도를 계산할 수 없습니다",
+    "noMeasuredRate": "측정된 프리필 속도 없음",
+    "requestFailed": "요청에 실패했습니다",
+    "requestAborted": "요청이 중단되었거나 시간이 초과되었습니다",
+    "emptyResponse": "응답 본문이 비어 있습니다(스트리밍을 지원하지 않을 수 있음)",
+    "fetchFailed": "네트워크 요청 실패({{error}})",
+    "timeout": "{{size}} 컨텍스트에서 첫 토큰을 {{seconds}}초 동안 기다리다 시간이 초과되었습니다",
+    "timedOut": "{{seconds}}초 후 요청 시간 초과",
+    "idleTimeout": "HTTP 유휴 시간 초과({{code}}), {{minutes}}분 동안 LLM에서 데이터를 받지 못했습니다"
   },
   "progress": {
     "cancelling": "취소 중…",
