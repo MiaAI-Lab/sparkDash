@@ -9,6 +9,7 @@ import { classifyHostScope } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
 import { openSshLlmTunnel } from "./llmTunnel.js";
 import { applyThinkingFlags } from "./LlmStreaming.js";
+import { createRequestWindow, vllmRequestCounters } from "./requestWindow.js";
 
 const FAIL_RESET_THRESHOLD = 3;
 /** Direct failures in a row before the probe tries an SSH tunnel to the unit's loopback. */
@@ -72,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "tessera", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "tessera", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -417,6 +418,8 @@ export class LlmProbe {
     /** Speculative/MTP acceptance rate 0–1 (accepted/drafted). */
     this.mtpAcceptanceRate = null;
 
+    /** Finished requests/s and 24 h ok/failed counts (requestWindow.js); null when the engine has no request counter. */
+    this._requestWindow = createRequestWindow();
     // Raw cumulative counters; the history sampler differences them per bucket.
     this.prefillSecondsTotal = null;
     this.prefillCountTotal = null;
@@ -428,6 +431,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -719,6 +723,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -784,6 +789,7 @@ export class LlmProbe {
     this.latencyCountTotal = null;
     this.tpotSecondsTotal = null;
     this.tpotCountTotal = null;
+    this.requestStats = null;
     this.decodeRoundsTotal = null;
     this.prefixCacheQueriesTotal = null;
     this.prefixCacheHitsTotal = null;
@@ -962,6 +968,7 @@ export class LlmProbe {
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
       this.backendType !== "basalt" &&
+      this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
       this.backendType !== "lemonade" &&
       this.backendType !== "tessera"
@@ -1076,6 +1083,8 @@ export class LlmProbe {
       if (/^infernix$/i.test(ownedBy)) return "infernix";
       // basalt (serve.server) reports owned_by: "basalt" on every model card.
       if (/^basalt$/i.test(ownedBy)) return "basalt";
+      // DGPP (HawkBearPig/dgpp) reports owned_by: "dgpp" and serves dgpp_* series on /metrics/prometheus.
+      if (/^dgpp$/i.test(ownedBy)) return "dgpp";
       // FreeToken reports owned_by: "FreeToken".
       if (/freetoken/i.test(ownedBy)) return "freetoken";
       // Radiance (native RDNA engine) reports owned_by: "radiance" and serves vLLM-format /metrics.
@@ -1452,6 +1461,8 @@ export class LlmProbe {
         this.backendType = "lemonade";
       } else if (/^tessera$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "tessera";
+      } else if (/^dgpp$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "dgpp";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1614,6 +1625,18 @@ export class LlmProbe {
       }
       this.slotsTotal = decodeLanes != null ? Math.round(decodeLanes) : 0;
       this.slotsActive = this.requestsRunning != null ? Math.round(this.requestsRunning) : 0;
+      return this._getSnapshot();
+    }
+
+    // DGPP (HawkBearPig/dgpp): /metrics returns JSON; Prometheus exposition is at /metrics/prometheus.
+    if (this.backendType === "dgpp") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics/prometheus`);
+        if (res.ok) this._applyDgppMetrics(await res.text(), dtSec);
+        else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+      } catch {
+        this._markUnmeasured("metrics request failed");
+      }
       return this._getSnapshot();
     }
 
@@ -2951,6 +2974,187 @@ export class LlmProbe {
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
     // infernix publishes no per-token latency series: ITL stays unreported, not 0.
     this.itlP95Seconds = null;
+  }
+
+  // ─── DGPP (HawkBearPig/dgpp) ───────────────────────────────────
+  /**
+   * Apply DGPP's Prometheus /metrics/prometheus text. DGPP answers owned_by
+   * "dgpp" on /v1/models and publishes dgpp_* series (plus spec_decode_*
+   * aliases): cumulative prompt/computed/cached/generation token counters,
+   * scheduler gauges, KV pool capacity & fill ratio, speculative-decoding
+   * draft acceptance, and TTFT/TPOT/E2E histograms.
+   * @param {string} txt
+   * @param {number} dtSec
+   */
+  _applyDgppMetrics(txt, dtSec) {
+    const counter = (name) => {
+      const v = this._getPromMetric(txt, name);
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+
+    const version = /^dgpp_build_info\{[^}]*\bversion="([^"]+)"[^}]*\}/m.exec(String(txt || ""));
+    this.engineVersion = version ? version[1] : null;
+
+    const running = counter("dgpp_num_requests_running");
+    const waiting = counter("dgpp_num_requests_waiting");
+    const prefilling = counter("dgpp_num_requests_prefilling");
+    const lanes = counter("dgpp_max_concurrent_requests");
+    this.requestsRunning = running;
+    this.requestsWaiting = waiting;
+    if (running != null) this.slotsActive = Math.round(running);
+    if (lanes != null) this.slotsTotal = Math.round(lanes);
+    if (Number.isFinite(running) && running > 0) {
+      if (this._runningSince == null) this._runningSince = Date.now();
+    } else {
+      this._runningSince = null;
+    }
+    this.inFlightSeconds =
+      this._runningSince == null
+        ? null
+        : Math.round((Date.now() - this._runningSince) / 100) / 10;
+
+    const prompt = counter("dgpp_prompt_tokens_total");
+    const generated = counter("dgpp_generation_tokens_total");
+    if (prompt == null || generated == null) {
+      this._markUnmeasured("metrics had no dgpp token counters");
+      return;
+    }
+
+    const reseed = this._seedNext === true;
+    this._seedNext = false;
+    if (reseed) {
+      this.lastPrefillKinds = null;
+      this.lastComputedPrefill = null;
+      this.lastTtftSum = null;
+      this.lastTtftCount = null;
+    }
+    const seeded = this._seedTokenCounts();
+    const deltaOut = generated - this.lastTokenCounts.output;
+    this.lastTokenCounts.input = prompt;
+    this.lastTokenCounts.output = generated;
+    this.totalOutputTokens = generated;
+    this.totalPromptTokens = prompt;
+
+    const cached = counter("dgpp_prompt_tokens_cached_total");
+    const computed = counter("dgpp_prompt_tokens_computed_total");
+    if (cached != null) this.totalCachedTokens = cached;
+    if (cached != null && computed != null) {
+      this._setPrefillSplitRates(cached, computed, dtSec);
+    } else {
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+      this.lastPrefillKinds = null;
+    }
+
+    if (seeded && !reseed && dtSec > 0 && dtSec < 10) {
+      this.generationTps = Math.max(0, Math.round((deltaOut / dtSec) * 100) / 100);
+      if (computed != null && this.lastComputedPrefill != null) {
+        const dComputed = Math.max(0, computed - this.lastComputedPrefill);
+        this._setPrefillTps(dComputed / dtSec, dComputed > 0);
+      } else {
+        this._setPrefillTps(0, false);
+      }
+    } else {
+      this.generationTps = 0;
+      this._setPrefillTps(0, false);
+    }
+    this.lastComputedPrefill = computed;
+
+    // Live mean TTFT over the last poll window (summed across prefix_cache hit/miss labels).
+    const ttftSum = counter("dgpp_time_to_first_token_seconds_sum");
+    const ttftCount = counter("dgpp_time_to_first_token_seconds_count");
+    if (ttftCount != null) {
+      const deltaSum =
+        ttftSum != null && this.lastTtftSum != null ? ttftSum - this.lastTtftSum : null;
+      const deltaCount =
+        this.lastTtftCount != null ? ttftCount - this.lastTtftCount : null;
+      this.ttftSeconds =
+        deltaSum != null && deltaCount != null && deltaCount > 0 && deltaSum >= 0
+          ? Math.round((deltaSum / deltaCount) * 1000) / 1000
+          : null;
+      this.lastTtftCount = ttftCount;
+    } else {
+      this.ttftSeconds = null;
+    }
+    if (ttftSum != null) this.lastTtftSum = ttftSum;
+
+    this.prefillActive =
+      (prefilling != null && prefilling > 0) ||
+      (Number.isFinite(running) && running > 0 && deltaOut <= 0);
+    this.decodeActive =
+      Number.isFinite(running) && running > 0 && (deltaOut > 0 || !this.prefillActive);
+
+    // KV pool: DGPP exposes both fill ratio (0-1) and total token capacity.
+    const kvUsageGauge = counter("dgpp_kv_cache_usage_perc");
+    const kvBlocksUsed = counter("dgpp_kv_pool_blocks_in_use");
+    const kvBlocksTotal = counter("dgpp_kv_pool_blocks_total");
+    const kvUsage =
+      kvUsageGauge != null
+        ? Math.min(1, Math.max(0, kvUsageGauge))
+        : kvBlocksUsed != null && kvBlocksTotal != null && kvBlocksTotal > 0
+          ? Math.min(1, Math.max(0, kvBlocksUsed / kvBlocksTotal))
+          : null;
+    this.kvCacheUsage = kvUsage;
+
+    const kvPoolTokens = counter("dgpp_kv_pool_tokens");
+    this.kvCacheTokens = kvPoolTokens;
+    this.kvCacheMemoryBytes = null;
+    this.kvCacheUsageBasis = kvPoolTokens != null ? "pool" : null;
+    if (kvPoolTokens != null && kvUsage != null) {
+      this.kvCacheTokensAvailable = Math.max(0, Math.round(kvPoolTokens * (1 - kvUsage)));
+    } else {
+      this.kvCacheTokensAvailable = null;
+    }
+
+    this.preemptionsTotal = counter("dgpp_requests_shed_pool_total");
+
+    // Speculative decoding (DFlash2 / MTP) draft acceptance over engine lifetime.
+    const drafted =
+      counter("dgpp_spec_decode_num_draft_tokens_total") ??
+      counter("spec_decode_num_draft_tokens_total");
+    const accepted =
+      counter("dgpp_spec_decode_num_accepted_tokens_total") ??
+      counter("spec_decode_num_accepted_tokens_total");
+    this.mtpDraftedTotal = drafted;
+    this.mtpAcceptedTotal = accepted;
+    this.mtpAcceptanceRate =
+      drafted != null && accepted != null && drafted > 0
+        ? Math.round((accepted / drafted) * 10000) / 10000
+        : null;
+
+    const ttftHist = this._parseHistogram(
+      txt,
+      "dgpp_time_to_first_token_seconds",
+      "dgpp_time_to_first_token_seconds_count"
+    );
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+
+    const e2eHist = this._parseHistogram(
+      txt,
+      "dgpp_e2e_request_latency_seconds",
+      "dgpp_e2e_request_latency_seconds_count"
+    );
+    const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
+    this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+
+    const tpotHist = this._parseHistogram(
+      txt,
+      "dgpp_request_time_per_output_token_seconds",
+      "dgpp_request_time_per_output_token_seconds_count"
+    );
+    const tpotP95 = this._histogramQuantile(tpotHist.buckets, tpotHist.total, 0.95);
+    if (tpotP95 != null) {
+      this.itlP95Seconds = Math.round(tpotP95 * 1000) / 1000;
+    } else {
+      const itlHist = this._parseHistogram(
+        txt,
+        "dgpp_inter_token_latency_seconds",
+        "dgpp_inter_token_latency_seconds_count"
+      );
+      const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
+      this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
+    }
   }
 
   /**
@@ -5017,6 +5221,9 @@ export class LlmProbe {
     cumulative("tpotSecondsTotal", "request_time_per_output_token_seconds_sum");
     cumulative("tpotCountTotal", "request_time_per_output_token_seconds_count");
 
+    const requests = vllmRequestCounters(txt, this._getVllmMetric.bind(this), this._getVllmMetricLabeled.bind(this));
+    this.requestStats = this._requestWindow.record(requests?.ok, requests?.failed, Date.now());
+
     const mtpAccepted = this._getVllmMetric(txt, "spec_decode_num_accepted_tokens_total");
     const mtpDrafted = this._getVllmMetric(txt, "spec_decode_num_draft_tokens_total");
     this.mtpAcceptanceRate =
@@ -6026,6 +6233,10 @@ export class LlmProbe {
     return this._getPromMetric(body, `vllm:${name}`);
   }
 
+  _getVllmMetricLabeled(body, name, labelKey, labelValue) {
+    return this._getPromMetricLabeled(body, `vllm:${name}`, labelKey, labelValue);
+  }
+
   /**
    * Sum a numeric Prometheus label across every series of `name`.
    * vLLM publishes the KV pool on the info series `vllm:cache_config_info`
@@ -6293,7 +6504,8 @@ export class LlmProbe {
           this.backendType === "ignis" ||
           this.backendType === "llama.cpp" ||
           this.backendType === "basalt" ||
-          this.backendType === "rexl3")
+          this.backendType === "rexl3" ||
+          this.backendType === "dgpp")
           ? this.engineVersion
           : null,
       models: metricsLive ? [...this.models] : [],
@@ -6367,6 +6579,9 @@ export class LlmProbe {
       ttftCountTotal: this.ttftCountTotal,
       latencySecondsTotal: this.latencySecondsTotal,
       latencyCountTotal: this.latencyCountTotal,
+      requestsPerSec: this.requestStats?.perSec ?? null,
+      requestsOk24h: this.requestStats?.ok24h ?? null,
+      requestsFailed24h: this.requestStats?.failed24h ?? null,
       tpotSecondsTotal: this.tpotSecondsTotal,
       tpotCountTotal: this.tpotCountTotal,
       decodeRoundsTotal: this.decodeRoundsTotal,
@@ -6451,6 +6666,9 @@ export class LlmProbe {
       ttftCountTotal: null,
       latencySecondsTotal: null,
       latencyCountTotal: null,
+      requestsPerSec: null,
+      requestsOk24h: null,
+      requestsFailed24h: null,
       tpotSecondsTotal: null,
       tpotCountTotal: null,
       decodeRoundsTotal: null,

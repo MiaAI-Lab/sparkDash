@@ -14,12 +14,18 @@ const events: ActivityEvent[] = [
   { id: 1, ts: now - 240_000, type: "spark.online", severity: "info", sparkId: "other-id", sparkName: "Other", message: "Other online" },
 ];
 const clear = vi.fn();
-type Feed = ReturnType<typeof useActivityFeed>;
-let feed: Feed;
 const refresh = vi.fn();
 const writeText = vi.fn().mockResolvedValue(undefined);
 const button = (container: HTMLElement, text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text)!;
 const chart = (container: HTMLElement) => [...container.querySelectorAll(".chart svg rect")].map(n => ["x", "y", "width", "height"].map(a => n.getAttribute(a)));
+
+function mockFeed(events: ActivityEvent[]) {
+  vi.mocked(useActivityFeed).mockReturnValue({
+    events, status: "ready", error: null, reload: vi.fn(), refresh, clear, refreshing: false,
+    paused: false, pollError: false, lastUpdated: now, fresh: new Set(), loadOlder: vi.fn(),
+    loadingMore: false, moreError: null, reachedOldest: true,
+  });
+}
 
 beforeEach(async () => {
   vi.spyOn(Date, "now").mockReturnValue(now);
@@ -27,12 +33,7 @@ beforeEach(async () => {
   refresh.mockReset();
   writeText.mockClear();
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  feed = {
-    events, status: "ready", error: null, reload: vi.fn(), refresh, clear, refreshing: false,
-    paused: false, pollError: false, lastUpdated: now, fresh: new Set(), loadOlder: vi.fn(),
-    loadingMore: false, moreError: null, reachedOldest: true,
-  } as Feed;
-  vi.mocked(useActivityFeed).mockReturnValue(feed);
+  mockFeed(events);
   await act(() => setLocale("en"));
 });
 afterEach(async () => { await act(() => setLocale("en")); vi.restoreAllMocks(); });
@@ -68,11 +69,7 @@ it("localizes canonical persisted thermal-throttle messages without rewriting un
     { id: 4, ts: now - 120_000, type: "gpu.throttle.cleared", severity: "success", sparkId: "thermal", sparkName: "Thermal Spark", message: "Thermal Spark stopped thermal throttling" },
     { id: 3, ts: now - 180_000, type: "gpu.throttle.cleared", severity: "success", sparkId: "thermal", sparkName: "Thermal Spark", message: "Thermal Spark stopped thermal throttling (warm°C)" },
   ];
-  vi.mocked(useActivityFeed).mockReturnValue({
-    events: throttleEvents, status: "ready", error: null, reload: vi.fn(), refresh, clear, refreshing: false,
-    paused: false, pollError: false, lastUpdated: now, fresh: new Set(), loadOlder: vi.fn(),
-    loadingMore: false, moreError: null, reachedOldest: true,
-  });
+  mockFeed(throttleEvents);
 
   const { container } = render(<ActivityPage sparks={[]} onSelectSpark={onSelectSpark} />);
   act(() => (container.querySelector(".ac-row__toggle") as HTMLButtonElement).click());
@@ -85,6 +82,25 @@ it("localizes canonical persisted thermal-throttle messages without rewriting un
   expect(onSelectSpark).toHaveBeenCalledExactlyOnceWith("thermal");
   await act(() => setLocale("en"));
   expect(container.textContent).toContain("Thermal Spark started thermal throttling (85°C)");
+});
+
+it("searches translated activity and original diagnostics with the same facet counts", async () => {
+  const raw = "Other: GPU temperature is back to normal";
+  mockFeed([events[0], { ...events[1], type: "health.cleared", message: raw }]);
+  await act(() => setLocale("zh-CN"));
+  const { container } = render(<ActivityPage sparks={[]} />);
+  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  for (const query of ["恢复正常", "TEMPERATURE"]) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".ac-row")).toHaveLength(1);
+    expect(container.querySelector(".ac-row__msg")?.textContent).toBe("Other：GPU 温度已恢复正常");
+    expect(container.querySelector('[title="错误事件"]')?.textContent).toContain("0");
+  }
+  await act(async () => button(container, "复制为文本").click());
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining(raw));
 });
 
 it("updates an open deletion choice and pending result without changing its argument or sending an extra operation", async () => {
@@ -112,7 +128,7 @@ it("formats an older activity day in zh-TW instead of en-US", async () => {
   const older: ActivityEvent[] = [
     { id: 9, ts: now - 5 * 86_400_000, type: "spark.online", severity: "info", sparkId: "s", sparkName: "S", message: "S online" },
   ];
-  vi.mocked(useActivityFeed).mockReturnValue({ ...feed, events: older });
+  mockFeed(older);
   const { container } = render(<ActivityPage sparks={[]} />);
   const head = () => container.querySelector(".ac-day__head")?.textContent ?? "";
   await act(() => setLocale("zh-TW"));

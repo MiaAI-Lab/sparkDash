@@ -45,8 +45,9 @@ export function SparkHeader({ spark, onEdit, onNavigate }: SparkHeaderProps) {
     role === "worker" ? spark.workerLabel?.trim() || spark.workerDerivedLabel?.trim() || null : null;
   const backend = backendLabel(spark.metrics.llm?.find((l) => l.available)?.backend ?? null);
   const tailscaleIp = spark.metrics.tailscale?.tailscaleIp ?? null;
+  const device = hardware.device === "Linux GPU host" ? t("platform.host.title") : hardware.device;
   const hw = [
-    hardware.gpuChip ? `${hardware.device} · ${hardware.gpuChip}` : hardware.device,
+    hardware.gpuChip ? `${device} · ${hardware.gpuChip}` : device,
     spark.kind === "nas" && hardware.osVersion ? hardware.osVersion : null,
     hardware.totalMemoryGB != null ? `${Math.round(hardware.totalMemoryGB)} GB` : null,
   ].filter(Boolean);
@@ -82,7 +83,7 @@ export function SparkHeader({ spark, onEdit, onNavigate }: SparkHeaderProps) {
             {online && backend && <Tag tone="info">{backend}</Tag>}
             {!online && spark.offlineReason && (
               <Tag tone="bad" className="sp-tag-clip" title={t("header.offlineReason", { reason: spark.offlineReason })}>
-                {spark.offlineReason}
+                {spark.offlineReason === "no route to host" ? t("header.noRoute") : spark.offlineReason}
               </Tag>
             )}
             {online && spark.uptime != null && (

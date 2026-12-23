@@ -290,6 +290,7 @@
     "fleetDecode": "機群解碼",
     "fleetPower": "機群功耗",
     "memoryInUse": "記憶體使用中",
+    "fleetTemp": "機群溫度",
     "tokensLast24Hours": "最近 24 小時 token 數",
     "generatedPrefill": "已生成 · {{prompt}} 預填充",
     "online": "上線",
@@ -410,5 +411,6 @@
     "upsOffline": "UPS 輸出關閉",
     "upsBypass": "旁路供電 — 沒有電池保護",
     "upsUnknown": "未知"
-  }
+  },
+  "dashboardTitle": "sparkDash — 多台 DGX Spark 監控儀表板"
 }

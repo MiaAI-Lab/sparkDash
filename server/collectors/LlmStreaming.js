@@ -209,6 +209,21 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
     /* try next */
   }
 
+  // DGPP (HawkBearPig/dgpp) serves its Prometheus text at /metrics/prometheus.
+  try {
+    const res = await fetch(`${baseUrl}/metrics/prometheus`, {
+      signal: AbortSignal.timeout(5_000),
+      headers,
+    });
+    if (res.ok) {
+      const m = /^dgpp_generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/m.exec(await res.text());
+      const v = m ? parseFloat(m[1]) : NaN;
+      if (Number.isFinite(v)) return v;
+    }
+  } catch {
+    /* try next */
+  }
+
   // EXL3 serve_openai.py / TensorFold — cumulative completion tokens on /health
   try {
     const res = await fetch(`${baseUrl}/health`, {

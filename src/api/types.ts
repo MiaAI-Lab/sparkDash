@@ -687,7 +687,7 @@ export interface LlmMetrics {
   measurementValid?: boolean;
   /** Why the last poll's stats could not be read; null while they can. */
   measurementError?: string | null;
-  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "tessera" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "lemonade" | "llama-swap" | null;
+  backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "tessera" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "lemonade" | "dgpp" | "llama-swap" | null;
   /** How the monitor reaches the engine: its own address, or an SSH forward when only SSH gets there. */
   via?: "direct" | "ssh-tunnel";
   modelId: string | null;
@@ -819,6 +819,11 @@ export interface LlmMetrics {
   /** Cumulative end-to-end latency seconds / count. */
   latencySecondsTotal?: number | null;
   latencyCountTotal?: number | null;
+  /** Finished requests per second over the last poll; null when the engine publishes no request counter. */
+  requestsPerSec?: number | null;
+  /** Requests finished ok / failed (aborted or errored) in the last 24 h this server watched. */
+  requestsOk24h?: number | null;
+  requestsFailed24h?: number | null;
   /** Cumulative inter-token latency seconds / count. */
   tpotSecondsTotal?: number | null;
   tpotCountTotal?: number | null;
@@ -1464,12 +1469,16 @@ export interface SparkSnapshot {
 }
 
 // ─── WebSocket envelope ───────────────────────────────────
+export type StaleCollectorDomain = "gpu" | "cpu" | "memory" | "llm";
+
 export interface WsSnapshot {
   type: "snapshot";
   /** Server generation time; optional while clients and servers roll independently. */
   generatedAt?: number;
   sparks: SparkSnapshot[];
   refreshInterval: number;
+  /** Previously measured fast collectors whose readings are stale, keyed by unit ID. */
+  staleCollectors?: Record<string, StaleCollectorDomain[]>;
   /** Alert notifications' firing set — present only while `alertsEnabled` is on. */
   alerts?: { active: AlertInstance[] };
 }
@@ -1725,6 +1734,7 @@ export interface Settings {
   showKpiPower?: boolean;
   showKpiMemory?: boolean;
   showKpiTokens?: boolean;
+  showKpiTemp?: boolean;
   showActivityFeed?: boolean;
   /** Benchmark dialogs offer "Copy image" — a PNG share card of the results. */
   benchShareImage: boolean;
@@ -2199,7 +2209,7 @@ export interface ApiError {
 
 // ─── LLM decode benchmark ────────────────────────────────
 /** Output-shape label for decode bench prompts (not guided decoding). */
-export type DecodeBenchPromptType = "structured" | "prose" | "code" | "json";
+export type DecodeBenchPromptType = "prose" | "json";
 
 /** On-demand remote LLM endpoint for decode/prefill benches. */
 export interface LlmBenchTarget {
@@ -2215,7 +2225,7 @@ export interface DecodeBenchConfig {
   maxTokens: number;
   /** Output-shape label only — not guided decoding / JSON schema. */
   promptType?: DecodeBenchPromptType;
-  /** Sampling temperature (default 0.7). Older runs have none: they ran at 0. */
+  /** Sampling temperature (default 1). Older runs have none: they ran at 0. */
   temperature?: number;
   /** Sent only for a detected TensorFold backend; absent means no top_k override. */
   topK?: number;
@@ -2373,9 +2383,9 @@ export interface StartDecodeBenchRequest {
   concurrencies: number[];
   maxTokens?: number;
   modelId?: string | null;
-  /** Output type: structured (default), prose, code, json. Prompt only. */
+  /** Output type: prose (default), json. Prompt only. */
   promptType?: DecodeBenchPromptType;
-  /** 0–2, default 0.7. */
+  /** 0–2, default 1. */
   temperature?: number;
   /** Default true. */
   thinking?: boolean;

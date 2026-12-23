@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ToolEvalSpec } from "../../../api/types";
-import { setLocale } from "../../../i18n";
+import { i18n, setLocale } from "../../../i18n";
 import { makeSpark } from "../../../testing/fixtures";
 import { flush, render } from "../../../testing/render";
 
@@ -65,6 +65,18 @@ afterEach(async () => {
   await act(() => setLocale("en"));
 });
 
+it.each([
+  ["en", "Simple"],
+  ["zh-CN", "简洁"],
+  ["zh-TW", "簡單"],
+  ["ko", "간단"],
+] as const)("keeps the simple tab label and the URL placeholder readable in %s", async (locale, label) => {
+  await act(() => setLocale(locale));
+  const t = i18n.getFixedT(locale, "tooleval");
+  expect(t("ui.simple")).toBe(label);
+  expect(t("ui.simple.baseUrlPlaceholder")).toContain("https://host/v1");
+});
+
 it("keeps a custom target draft and its raw preview request through a locale round-trip without re-previewing", async () => {
   const { container } = render(<ToolEvalBenchPage type="tool-eval" spark={makeSpark("raw-spark")} />);
   await flush();
@@ -86,6 +98,7 @@ it("keeps a custom target draft and its raw preview request through a locale rou
 
   await act(() => setLocale("zh-CN"));
   await flush();
+  expect(baseUrl.placeholder).toBe("https://host/v1 或 http://192.168.1.50:8000");
   expect(baseUrl.value).toBe("https://raw.example/v1");
   expect(model.value).toBe("raw/model:7b");
   expect(apiKey.value).toBe("sk-raw-key");
@@ -93,6 +106,7 @@ it("keeps a custom target draft and its raw preview request through a locale rou
 
   await act(() => setLocale("en"));
   await flush();
+  expect(baseUrl.placeholder).toBe("https://host/v1  or  http://192.168.1.50:8000");
   expect(baseUrl.value).toBe("https://raw.example/v1");
   expect(model.value).toBe("raw/model:7b");
   expect(apiKey.value).toBe("sk-raw-key");

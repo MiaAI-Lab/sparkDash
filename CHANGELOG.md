@@ -9,16 +9,25 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+## [2.95.0] — 2026-12-22
+
 ### Added
+- **Read-only NAS units** over SSH (Synology DSM, UGOS Pro, or generic Linux without a GPU) with per-drive SMART health and temperature, RAID arrays and rebuild progress, SSD cache, and UPS monitoring.
+- **Upstream update notifications** comparing the running version against upstream `main` with a dismissible notice, changelog notes, and upgrade command (opt out via `SPARKDASH_UPDATE_CHECK=off`). (#307).
+- **Touchscreen kiosk mode improvements.** `/kiosk` selects compact or wall layouts from the viewport, groups fleet decode/slots/queue/models/unified memory and LLM outage status in the header, flags stale collector readings and low memory on node cards, and adds touch-friendly node, fleet decode, and daily totals dialogs with labeled history chart axes. Thanks @VoidSec (#530).
+- **DGPP (`dgpp`) LLM engine monitoring** from `/metrics/prometheus` (`owned_by: "dgpp"` detection, live decode and cached/uncached prefill split, KV pool capacity and occupancy, DFlash-2/MTP speculative acceptance, TTFT/TPOT/E2E p95 histograms, and build version). Thanks @mscnio (#531).
 - **Basalt LLM engine monitoring** from `/health` and OpenMetrics `/metrics` (rates, KV pool, cache hits, spec decoding, latencies, engine version, and short-request recovery). Thanks @PierpaoloPernici (#509, #519).
 - **REXL3 (`rexl3`) LLM engine monitoring** from Prometheus `/metrics` with exact `owned_by` classification ahead of reference `exl3`. Thanks @iromu (#526, #525).
 - **Lemonade Server (`lemonade`) LLM engine monitoring** from `lemonade_model_*` Prometheus counters and loaded-model tracking (#444, #480).
-- **Native occupancy adapters for OpenCode (read-only SQLite), Prime Agent, and oh-my-pi (`omp`).** Thanks @stanleytejakusuma (#467, #466, #524, #446).
+- **Native occupancy adapters for Pi, OpenCode (read-only SQLite), Prime Agent, and oh-my-pi (`omp`).** Thanks @stanleytejakusuma (#467, #466, #524, #446).
 - **Korean (`한국어`) language support** across all 18 i18n namespaces. Thanks @yangs1202 (#432).
 - **Active LLM ports are promoted and idle/offline ports collapse** on the Spark page, and the primary port can be removed when another port is configured. Thanks @kiwimaker (#505).
 - **The unified memory warning threshold is configurable.** The Health "memory" finding only warned below 3 GB available and could not be tuned for a host whose workload needs a different floor. **Settings → Unified memory alert** (`healthMemWarnGb`) now sets the available memory (GB) at which the finding warns, with the default still 3.0 and a **Reset to Default** button. The critical finding stays at 1.5 GB, so a value at or below it, outside 1.5–64, or not a number is refused (`400` from `PUT /api/settings`); an unusable `settings.json` falls back to 3.0. Alert notifications follow the configured limit because they reuse the finding, and the change applies on the next sample without a restart. Thanks to @deedaleet (#518).
 - **12-hour time.** **Settings → 12-hour time** (`hour12`, off by default) shows clock times as 9:04 PM instead of 21:04. The activity log, event details, chart axes, benchmarks, training reports and the other clocks follow one formatter that reads the setting. Off leaves the existing 24-hour formatting unchanged. Thanks @jamesalmeida (#510).
 - **Tessera engines are recognised and report live decode tok/s.** Tessera v0.8.10 uses `owned_by: "tessera"` and `tessera:*` Prometheus counters rather than vLLM's names. The probe now reads live generation, prompt/output/cached totals, scheduler/KV/MTP/TTFT metrics, and `/version`; prefill and TPOT/ITL remain unreported because their counter semantics differ.
+- **LLM request counts.** The LLM panel shows Req/s, 24h OK and 24h fail (warning above 5% failed) for engines that publish a finished-request counter on /metrics (vLLM `request_success_total`). llama.cpp publishes none, so the tiles stay hidden there. Thanks @DucLong06 (#532).
+- **Fleet temperature.** The Temps page adds a Fleet average line (minute-aligned mean of the units with a reading), and the Overview a Fleet temp tile in the configured temperature unit, hideable in Settings. Thanks @DucLong06 (#522).
+- **Expanded Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), and Korean (`ko`) localization coverage** across fleet activity, browser alerts, GPU status, storage deletion advice/recovery, Mac agent/NAS/notification forms, Showcase window titles, model runtime controls, cost/energy/chart tooltips, decode/prefill/quality benchmarks, and Tool Eval, plus a `useLauncherJob` gone-job race fix. Thanks @oscarlius (#497, #498, #499, #500, #501, #502, #503, #504) and @mayisme (#533).
 - **Live Spark-cluster LLM observability and insights.** Added the LLM Servers view, per-endpoint history tracking on dedicated 5m/1h tiers, and request-time derived insights. Thanks @d3vnate (#441).
 - **Live TensorFold per-stream KV pool ratios** in the History KV tooltip. Thanks @markyu0401 (#440).
 - **Apple Silicon CPU and GPU temperatures over SSH** via an unprivileged AppleSMC probe. Thanks @songyaru (#479).

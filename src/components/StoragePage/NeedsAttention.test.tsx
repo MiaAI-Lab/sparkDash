@@ -2,6 +2,7 @@ import { act, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { acknowledgeElevatedDelete, ApiError, deleteStoragePath, fetchStorageQuarantine, resolveStorageQuarantine, revokeElevatedDelete } from "../../api/client";
 import type { StorageElevatedDeleteAck, StorageQuarantineItem, StorageStatus } from "../../api/types";
+import { setLocale } from "../../i18n";
 import { cleanupRenders, flush, render } from "../../testing/render";
 import { AdminDeleteAckNote } from "./AdminDeleteAck";
 import { DeleteDialog, type DeleteTarget } from "./DeleteDialog";
@@ -50,7 +51,8 @@ function Harness({ status = STATUS, ack = null, onNotice = () => {}, onChanged =
   return <NeedsAttention sparkId="s1" sparkName="Spark One" access={access} account="me" ack={ack} refreshKey={status} onNotice={onNotice} onChanged={onChanged} />;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await setLocale("en");
   vi.mocked(fetchStorageQuarantine).mockReset();
   vi.mocked(resolveStorageQuarantine).mockReset();
   vi.mocked(deleteStoragePath).mockReset();
@@ -84,6 +86,38 @@ describe("Needs attention", () => {
     expect([...cards[1].querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Dismiss"]);
     expect(cards[2].querySelectorAll("button")).toHaveLength(0);
     expect(cards[2].textContent).toContain("Check /home/me/.local/state/sparkdash/staging/");
+  });
+
+  it("localizes recovery results while retaining dynamic file names and unknown diagnostics", async () => {
+    const diagnostic = "unrecognized remote diagnostic: E_UNKNOWN_42";
+    vi.mocked(fetchStorageQuarantine).mockResolvedValue({ items: [item({ path: "/data/模型-cache.tar", reason: diagnostic })] });
+    await act(async () => { await setLocale("zh-CN"); });
+    render(<Harness />);
+    await flush();
+    expect(text()).toContain("需要处理");
+    expect(text()).toContain("模型-cache.tar");
+    expect(text()).toContain(diagnostic);
+    cleanupRenders();
+
+    for (const scenario of [
+      { entry: item({ path: "/data/归档.tar", state: "staged", type: "file", reason: null }), action: "放回", outcome: "restored", expected: "已将 归档.tar 放回原位置。" },
+      { entry: item({ path: "/data/模型.bin", state: "staged", type: "file", reason: null }), action: "删除", outcome: "deleted", expected: "已删除 模型.bin。" },
+      { entry: item({ path: "/data/旧记录", state: "gone", type: "file", reason: null }), action: "忽略", outcome: null, expected: "已清除 旧记录 的记录，Spark 上的内容未改变。" },
+    ] as const) {
+      const onNotice = vi.fn();
+      vi.mocked(fetchStorageQuarantine).mockReset();
+      vi.mocked(resolveStorageQuarantine).mockReset();
+      vi.mocked(fetchStorageQuarantine).mockResolvedValueOnce({ items: [scenario.entry] }).mockResolvedValue({ items: [] });
+      vi.mocked(resolveStorageQuarantine).mockResolvedValue({ success: true, id: scenario.entry.id, outcome: scenario.outcome });
+      render(<Harness onNotice={onNotice} />);
+      await flush();
+      await act(async () => button(scenario.action).click());
+      const dialog = document.body.querySelector(".st-dialog") as HTMLElement;
+      await act(async () => (dialog.querySelector(".modal-sheet__footer button:last-child") as HTMLButtonElement).click());
+      await flush();
+      expect(onNotice).toHaveBeenCalledWith({ tone: "ok", text: scenario.expected });
+      cleanupRenders();
+    }
   });
 
   it("put back: a refusal is shown right under the item card, and a success says so and re-reads the list", async () => {
@@ -221,6 +255,20 @@ describe("Delete dialog: administrator deletes of folders", () => {
     await flush();
     expect(text()).toContain("drop can be changed by other accounts");
     expect((document.getElementById("st-manual-cmd") as HTMLTextAreaElement).value).toBe("sudo rm -rf --one-file-system -- '/data/models'");
+  });
+
+  it("localizes a partial single-delete failure but leaves its diagnostic intact", async () => {
+    const diagnostic = "remote delete stopped after entry 7";
+    vi.mocked(deleteStoragePath).mockRejectedValue(new ApiError(diagnostic, 500, "failed", true));
+    render(<DeleteHarness target={folder} />);
+    await flush();
+    setInput(document.getElementById("st-confirm-name") as HTMLInputElement, "models");
+    await act(async () => button("Delete permanently").click());
+    await flush();
+    expect(text()).toContain(`${diagnostic} Some of it may already be gone. Analyse again to see what is left.`);
+    await act(async () => { await setLocale("zh-CN"); });
+    expect(text()).toContain(diagnostic);
+    expect(text()).toContain("其中一部分可能已删除。请重新分析以查看剩余内容。");
   });
 });
 

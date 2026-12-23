@@ -47,6 +47,8 @@ interface Problem {
   text: string;
   /** The password field is what to fix. */
   password?: boolean;
+  /** The service reports that deletion may have already removed part of the target. */
+  partial?: boolean;
 }
 
 /**
@@ -105,6 +107,7 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
   const frees = Math.max(0, targetInfo.bytes - shared);
   // Everything in it is also linked from elsewhere: the delete will remove the names but give nothing back.
   const freesNone = targetInfo.bytes >= 1024 * 1024 && shared > 0 && frees < Math.max(1024 * 1024, targetInfo.bytes * 0.01);
+  const problemText = problem?.partial ? t("deletion.partialFailure", { message: problem.text }) : problem?.text;
   // Deleting a folder as administrator needs the owner's acknowledgement for this Spark (not when the dashboard
   // already is root there). Laid out with the administrator fields, so ticking "as administrator" moves nothing.
   const ackNeeded = isFolder && access.sudo !== "root" && (!ack || ackForced);
@@ -138,14 +141,12 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
         setProblem({ text: t("deletion.ackRequired") });
       } else if (asAdmin && code && MANUAL_CODES.has(code)) {
         setManualShown(true);
-        setProblem({ text: `${message} If you are sure, run the command below on the Spark yourself.` });
+        setProblem({ text: t("deletion.manualFinish", { message }) });
       } else if (code === "permission" && !asAdmin) {
         // The account may not remove it. Offer the administrator route right here.
         setAsAdmin(true);
         setProblem({
-          text: `This account is not allowed to delete everything in here${partial ? " (some of it may already be gone)" : ""}. ${
-            access.available ? "Run it as administrator to finish." : "Run the command below on the Spark to finish."
-          }`,
+          text: partial ? t("deletion.permissionFinishPartial", { route: access.available ? t("deletion.asAdminFinish") : t("deletion.manualFinishShort") }) : t("deletion.permissionFinish", { route: access.available ? t("deletion.asAdminFinish") : t("deletion.manualFinishShort") }),
         });
       } else if (code === "bad-password") {
         access.forget();
@@ -156,7 +157,7 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
       } else if (code === "password-locked") {
         setProblem({ text: message });
       } else {
-        setProblem({ text: partial ? `${message} Some of it may already be gone. Analyse again to see what is left.` : message });
+        setProblem({ text: message, partial });
       }
     }
   };
@@ -184,7 +185,7 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
             {/* Not a <label for>: clicking or dragging across a label's text moves focus to its input, which
                 cancels the selection, and the name here is meant to be selected and copied. */}
             <div id="st-confirm-label" className="st-field-label">
-              Type <b className="mono st-selectable">{name}</b> to confirm
+              {t("deletion.typePrefix")} <b className="mono st-selectable">{name}</b> {t("deletion.typeSuffix")}
             </div>
             <input
               id="st-confirm-name"
@@ -239,16 +240,19 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
         // Right under the item, so a failure is seen at once whatever else is open below.
         <div className="modal-sheet__error st-problem" role="alert" ref={problemRef}>
           <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
-          <span>{problem.text}</span>
+          <span>{problemText}</span>
         </div>
       ) : null}
 
       {shared > 0 ? (
         <div className={`st-shared-box${freesNone ? " is-zero" : ""}`} role={freesNone ? "alert" : "note"}>
-          <b>{freesNone ? "Deleting this will not free any space." : `${formatBytes(shared)} of this is shared.`}</b>
+          <b>{freesNone ? t("deletion.sharedNone") : t("deletion.sharedSome", { bytes: formatBytes(shared) })}</b>
           <span>
-            {freesNone ? "All of it" : `${formatBytes(shared)}`} is hard-linked to files outside {isFolder ? "this folder" : "this file"} (another folder holds links to the same data), so it stays on
-            disk until every link is deleted. {freesNone ? "Delete it only if you want to get rid of these names." : `Only ${formatBytes(frees)} comes back.`}
+            {t("deletion.sharedDetail", {
+              shared: freesNone ? t("deletion.allOfIt") : formatBytes(shared),
+              target: isFolder ? t("deletion.thisFolder") : t("deletion.thisFile"),
+              result: freesNone ? t("deletion.removeNames") : t("deletion.onlyReturns", { bytes: formatBytes(frees) }),
+            })}
           </span>
         </div>
       ) : null}
@@ -258,7 +262,7 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
       <div className="danger-box" role="alert">
           <b>{t("deletion.cannotUndo")}</b>
         <span>
-          {isFolder ? "The folder and everything in it are" : "The file is"} deleted from the Spark&rsquo;s disk right away. There is no trash to restore from.
+          {isFolder ? t("deletion.folderDeletedImmediately") : t("deletion.fileDeletedImmediately")} {t("deletion.noTrash")}
         </span>
       </div>
 
@@ -272,7 +276,7 @@ export function DeleteDialog({ sparkId, sparkName, target, access, preferAdmin, 
 
       {/* Always laid out, only shown when ticked: ticking the box then changes nothing about the dialog's size. */}
       <div className={`st-reserve${asAdmin ? "" : " is-off"}`} aria-hidden={!asAdmin} inert={!asAdmin}>
-        {ackNeeded ? <AdminDeleteAckField account={account ?? "this account"} checked={ackTicked} disabled={busy || !asAdmin} onChange={setAckTicked} /> : null}
+        {ackNeeded ? <AdminDeleteAckField account={account ?? t("admin.thisAccount")} checked={ackTicked} disabled={busy || !asAdmin} onChange={setAckTicked} /> : null}
         <AdminFields
           access={access}
           disabled={busy || !asAdmin}

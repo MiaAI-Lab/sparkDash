@@ -11,14 +11,15 @@ interface Trends {
   decode: number[];
   power: number[];
   mem: number[];
+  temp: number[];
 }
 
 // Survives leaving and re-entering the Overview within one browser session.
-let persisted: Trends = { decode: [], power: [], mem: [] };
+let persisted: Trends = { decode: [], power: [], mem: [], temp: [] };
 
 /** Test helper: forget the samples kept across mounts. */
 export function _resetFleetKpiTrends(): void {
-  persisted = { decode: [], power: [], mem: [] };
+  persisted = { decode: [], power: [], mem: [], temp: [] };
 }
 
 function Kpi({
@@ -53,19 +54,21 @@ function Kpi({
   );
 }
 
-/** Which tiles to show; a missing key means shown. The fourth slot is Tokens in last 24 hours (Online units when no tokens are tracked). */
+/** Which tiles to show; a missing key means shown. The last slot is Tokens in last 24 hours (Online units when no tokens are tracked). */
 export interface KpiVisibility {
   decode?: boolean;
   power?: boolean;
   memory?: boolean;
   tokens?: boolean;
+  temp?: boolean;
 }
 
-/** Up to four fleet-wide KPI tiles computed from live snapshots. */
+/** Up to five fleet-wide KPI tiles computed from live snapshots. */
 export function FleetKpis({
   sparks,
   snapshotKey = sparks,
   show,
+  temperatureUnit = "celsius",
 }: {
   sparks: SparkSnapshot[];
   /**
@@ -74,12 +77,14 @@ export function FleetKpis({
    */
   snapshotKey?: unknown;
   show?: KpiVisibility;
+  temperatureUnit?: "celsius" | "fahrenheit";
 }) {
   const { t } = useTranslation("overview");
   const showDecode = show?.decode ?? true;
   const showPower = show?.power ?? true;
   const showMemory = show?.memory ?? true;
   const showTokens = show?.tokens ?? true;
+  const showTemp = show?.temp ?? true;
   const totals = useMemo(() => computeFleetTotals(sparks), [sparks]);
   const totalsRef = useRef(totals);
   totalsRef.current = totals;
@@ -93,6 +98,7 @@ export function FleetKpis({
         decode: pushRolling(prev.decode, t.decodeTps),
         power: t.powerW == null ? prev.power : pushRolling(prev.power, t.powerW),
         mem: pushRolling(prev.mem, t.memUsedMb / 1024),
+        temp: t.gpuTempC == null ? prev.temp : pushRolling(prev.temp, t.gpuTempC),
       };
       persisted = next;
       return next;
@@ -124,7 +130,10 @@ export function FleetKpis({
   const memPct = totals.memTotalMb > 0 ? Math.round((totals.memUsedMb / totals.memTotalMb) * 100) : null;
   const tokensCompact = tokens ? formatTokensCompact(tokens.completion).match(/^([\d.,]+)\s*(.*)$/) : null;
 
-  const count = [showDecode, showPower, showMemory, showTokens].filter(Boolean).length;
+  const fahrenheit = temperatureUnit === "fahrenheit";
+  const tempShown = totals.gpuTempC == null ? null : Math.round(fahrenheit ? (totals.gpuTempC * 9) / 5 + 32 : totals.gpuTempC);
+
+  const count = [showDecode, showPower, showMemory, showTemp, showTokens].filter(Boolean).length;
   if (count === 0) return null;
 
   return (
@@ -155,6 +164,15 @@ export function FleetKpis({
           right={memPct != null ? <span className="ov-delta mono">{memPct}%</span> : undefined}
           trend={trends.mem}
           color="var(--color-info)"
+        />
+      ) : null}
+      {showTemp ? (
+        <Kpi
+          label={t("kpis.fleetTemp")}
+          value={tempShown == null ? "—" : String(tempShown)}
+          unit={fahrenheit ? "°F" : "°C"}
+          trend={trends.temp}
+          color="var(--color-warning)"
         />
       ) : null}
       {!showTokens ? null : tokens && tokensCompact ? (

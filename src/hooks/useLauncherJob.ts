@@ -11,7 +11,9 @@ export function isJobGone(e: unknown): boolean {
   return /^HTTP 404\b|job not found/i.test(msg);
 }
 
-export const JOB_GONE_MESSAGE = "This job is no longer available on the server (a newer job replaced it, or the server restarted).";
+type LauncherJobError =
+  | { code: "JOB_GONE" }
+  | { code: "DISCONNECTED"; diagnostic: string };
 
 export interface JobLine {
   seq: number;
@@ -37,10 +39,12 @@ export function useLauncherJob(sparkId: string) {
   const [lines, setLines] = useState<JobLine[]>([]);
   const [partial, setPartial] = useState("");
   const [truncated, setTruncated] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<LauncherJobError | null>(null);
   const sinceRef = useRef(0);
+  const initialReadJobRef = useRef<string | null>(null);
   const runningId = job?.status === "running" ? job.id : null;
   const jobId = job?.id ?? null;
+  const jobSparkId = job?.sparkId ?? null;
 
   // The hook outlives a Spark switch when the page is reused: drop the old Spark's job at once.
   const ownerRef = useRef(sparkId);
@@ -48,6 +52,7 @@ export function useLauncherJob(sparkId: string) {
     if (ownerRef.current === sparkId) return;
     ownerRef.current = sparkId;
     sinceRef.current = 0;
+    initialReadJobRef.current = null;
     setJob(null);
     setLines([]);
     setPartial("");
@@ -63,6 +68,15 @@ export function useLauncherJob(sparkId: string) {
     setJob(read.job);
   }, []);
 
+  const stopFollowingGoneJob = useCallback((id: string) => {
+    // A replacement or server restart cannot be recovered by polling this job id.
+    if (initialReadJobRef.current === id) initialReadJobRef.current = null;
+    setError({ code: "JOB_GONE" });
+    setJob((current) => current && current.id === id && current.status === "running"
+      ? { ...current, status: "detached" }
+      : current);
+  }, []);
+
   /** Start following a job (resets the terminal). */
   const follow = useCallback((next: LauncherJob) => {
     sinceRef.current = 0;
@@ -70,34 +84,44 @@ export function useLauncherJob(sparkId: string) {
     setPartial("");
     setTruncated(false);
     setError(null);
+    initialReadJobRef.current = null;
     setJob(next);
   }, []);
 
   // One initial full read per followed job, so finished jobs and re-opened pages show their output too.
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || jobSparkId !== sparkId || ownerRef.current !== sparkId) return;
     let cancelled = false;
+    initialReadJobRef.current = jobId;
     readLauncherJob(sparkId, jobId, 0)
       .then((read) => {
-        if (!cancelled) apply(read);
+        if (cancelled || initialReadJobRef.current !== jobId) return;
+        apply(read);
+        setError(null);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(isJobGone(e) ? JOB_GONE_MESSAGE : e instanceof Error ? e.message : String(e));
+        if (cancelled || initialReadJobRef.current !== jobId) return;
+        if (isJobGone(e)) stopFollowingGoneJob(jobId);
+        else setError({
+          code: "DISCONNECTED",
+          diagnostic: e instanceof Error ? e.message : String(e),
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [sparkId, jobId, apply]);
+  }, [sparkId, jobId, jobSparkId, apply, stopFollowingGoneJob]);
 
   // While the job runs, poll for new lines.
   useEffect(() => {
-    if (!runningId) return;
+    if (!runningId || jobSparkId !== sparkId || ownerRef.current !== sparkId) return;
     let stopped = false;
     let timer: number | undefined;
     const tick = async () => {
       try {
         const read = await readLauncherJob(sparkId, runningId, sinceRef.current);
         if (stopped) return;
+        if (initialReadJobRef.current === runningId) initialReadJobRef.current = null;
         apply(read);
         setError(null);
         if (read.job.status !== "running") return;
@@ -105,11 +129,10 @@ export function useLauncherJob(sparkId: string) {
         if (stopped) return;
         if (isJobGone(e)) {
           // Retrying cannot bring a replaced job back: stop and say so.
-          setError(JOB_GONE_MESSAGE);
-          setJob((j) => (j && j.id === runningId && j.status === "running" ? { ...j, status: "detached" } : j));
+          stopFollowingGoneJob(runningId);
           return;
         }
-        setError(e instanceof Error ? e.message : String(e));
+        setError({ code: "DISCONNECTED", diagnostic: e instanceof Error ? e.message : String(e) });
       }
       timer = window.setTimeout(tick, POLL_MS);
     };
@@ -118,13 +141,16 @@ export function useLauncherJob(sparkId: string) {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [sparkId, runningId, apply]);
+  }, [sparkId, runningId, jobSparkId, apply, stopFollowingGoneJob]);
 
   const cancel = useCallback(async () => {
     try {
       await cancelLauncherJob(sparkId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({
+        code: "DISCONNECTED",
+        diagnostic: e instanceof Error ? e.message : String(e),
+      });
     }
   }, [sparkId]);
 
@@ -133,6 +159,7 @@ export function useLauncherJob(sparkId: string) {
     setLines([]);
     setPartial("");
     setError(null);
+    initialReadJobRef.current = null;
     sinceRef.current = 0;
   }, []);
 

@@ -10,6 +10,7 @@ import {
   createUnitHistoryRuntime,
   monitorFreshness,
   registerUnitHistoryRoutes,
+  staleMonitorDomains,
   staleWindowMs,
 } from "../UnitHistoryRuntime.js";
 import { SparkMonitor } from "../../sparks/SparkMonitor.js";
@@ -123,6 +124,18 @@ test("freshness: recent real data only, judged by the user's poll interval", () 
   assert.equal(monitorFreshness(fakeMonitor({ collectedAt: at, ok: false }), at)("gpu"), false, "failed poll");
   assert.equal(monitorFreshness(fakeMonitor({ collectedAt: null }), at)("llm"), false, "never collected");
   assert.equal(monitorFreshness(undefined, at)("gpu"), false);
+});
+
+test("broadcast freshness distinguishes an old sample, a failed read, and a collector with no sample", () => {
+  const collected = { gpu: T0, cpu: T0 + 24_000, memory: T0 + 24_000, storage: T0 };
+  const monitor = {
+    lastSuccess: () => collected,
+    lastCollectedAt: (domain) => collected[domain] ?? null,
+    collectionOk: (domain) => domain !== "memory",
+    pollIntervalMs: () => 2_000,
+  };
+  assert.deepEqual(staleMonitorDomains(monitor, T0 + 25_000), ["gpu", "memory"]);
+  assert.deepEqual(staleMonitorDomains(undefined, T0 + 25_000), []);
 });
 
 test("freshness reads a real SparkMonitor through its public accessors, and follows setPollInterval", async () => {

@@ -201,6 +201,7 @@
   "ui.simple.whatToTest": "테스트할 대상",
   "ui.header.localTag": "로컬",
   "ui.simple.baseUrl": "기본 URL",
+  "ui.simple.baseUrlPlaceholder": "https://host/v1 또는 http://192.168.1.50:8000",
   "ui.simple.customBaseUrl": "사용자 지정 기본 URL",
   "ui.simple.autoDetect": "자동 감지",
   "ui.simple.modelName": "모델 이름",
@@ -677,5 +678,15 @@
   "history.compareDate": "{{date}}의 실행 비교",
   "history.safetyCount": "안전 경고 {{count}}개",
   "result.stars": "별 {{max}}개 중 {{n}}개",
-  "result.finalScore": "최종 점수"
+  "result.finalScore": "최종 점수",
+  "live.progressValue": "시나리오 {{total}}개 중 {{done}}개 완료",
+  "live.timeLeft": " · 약 {{duration}} 남음",
+  "live.scenarioPoints": "· {{points}}점",
+  "result.ratingCapped": "안전 경고로 인해 등급에 상한이 적용됩니다.",
+  "result.scenarioTotal": "/ 전체 시나리오 {{total}}개",
+  "result.categoryNoScore": "{{category}}: 점수 없음",
+  "result.categoryPercent": "{{category}}: {{percent}}퍼센트",
+  "result.filteredScenarioCount": "전체 {{total}}개 중 {{shown}}개",
+  "result.scenarioPoints": "{{points}}점",
+  "result.scenarioPointsOutOf": "{{points}}/{{maxPoints}}점"
 }

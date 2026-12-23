@@ -31,7 +31,6 @@ export function bulkFixable(job: StorageBulkDeleteJob): boolean {
   return !job.elevated && job.failed.length > 0 && job.skipped.length === 0 && job.failed.every((f) => f.code === "permission");
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const notTried = (reason: string) => reason.replace(/^Not tried:\s*/, "").replace(/\.$/, "");
 
 interface BulkDeleteReportProps {
@@ -48,28 +47,29 @@ interface BulkDeleteReportProps {
  * each reason in a disclosure. Items the Spark kept aside are named as being under "Needs attention".
  */
 export function BulkDeleteReport({ job, freed, shared, onDismiss }: BulkDeleteReportProps) {
+  const { t } = useTranslation("storage");
   const n = job.deleted.length;
   const problems = job.failed.length + job.skipped.length;
   const kept = job.failed.filter((f) => f.quarantineId).length;
   const tone = n === job.total && problems === 0 ? "ok" : n === 0 ? "error" : "warn";
-  const parts: string[] = [n === job.total ? `Deleted ${plural(n, "item")}.` : n === 0 ? "Nothing was deleted." : `Deleted ${n} of ${job.total}.`];
+  const parts: string[] = [n === job.total ? t("deletion.reportDeletedAll", { count: n }) : n === 0 ? t("deletion.reportNothingDeleted") : t("deletion.reportDeletedSome", { count: n, total: job.total })];
   if (n > 0 && freed != null) {
-    parts.push(`About ${formatBytes(freed)} freed.`);
-    if (shared > 0) parts.push(`${formatBytes(shared)} of it is hard-linked elsewhere and stays on disk until its other links are deleted.`);
+    parts.push(t("deletion.reportFreed", { bytes: formatBytes(freed) }));
+    if (shared > 0) parts.push(t("deletion.reportHardLinked", { bytes: formatBytes(shared) }));
   }
-  if (job.failed.length === 1) parts.push(`1 could not be deleted: ${baseName(job.failed[0].path)} — ${job.failed[0].message.replace(/\.$/, "")}.`);
-  else if (job.failed.length > 1) parts.push(`${job.failed.length} could not be deleted.`);
-  if (job.skipped.length > 0) parts.push(`${job.skipped.length} ${job.skipped.length === 1 ? "was" : "were"} not tried: ${notTried(job.skipped[0].reason)}.`);
-  if (kept > 0) parts.push(`${kept} ${kept === 1 ? "is" : "are"} kept under Needs attention.`);
-  if (job.covered.length > 0) parts.push(`${plural(job.covered.length, "item")} inside selected folders ${job.covered.length === 1 ? "was" : "were"} included.`);
-  if (problems > 0) parts.push(`${problems === 1 ? "It stays" : "They stay"} selected, so you can try again.`);
+  if (job.failed.length === 1) parts.push(t("deletion.reportOneFailed", { name: baseName(job.failed[0].path), message: job.failed[0].message.replace(/\.$/, "") }));
+  else if (job.failed.length > 1) parts.push(t("deletion.reportManyFailed", { count: job.failed.length }));
+  if (job.skipped.length > 0) parts.push(t("deletion.reportSkipped", { count: job.skipped.length, reason: notTried(job.skipped[0].reason) }));
+  if (kept > 0) parts.push(t("deletion.reportKept", { count: kept }));
+  if (job.covered.length > 0) parts.push(t("deletion.reportCovered", { count: job.covered.length }));
+  if (problems > 0) parts.push(t("deletion.reportRetry", { count: problems }));
   return (
     <Banner tone={tone} onDismiss={onDismiss}>
       <span className="st-bulk-report__text">{parts.join(" ")}</span>
       {problems > 0 ? (
         <details className="st-bulk-report">
           <summary>
-            Show what was not deleted ({problems})
+            {t("deletion.showNotDeleted", { count: problems })}
           </summary>
           <ul>
             {job.failed.map((f) => (
@@ -77,8 +77,8 @@ export function BulkDeleteReport({ job, freed, shared, onDismiss }: BulkDeleteRe
                 <b>{baseName(f.path)}</b> <span className="st-bulk-report__path mono">{f.path}</span>
                 <span className="st-bulk-report__why">
                   {f.message}
-                  {f.partial ? " Some of it may already be gone." : ""}
-                  {f.quarantineId ? " It is kept under Needs attention." : ""}
+                  {f.partial ? ` ${t("deletion.partialGone")}` : ""}
+                  {f.quarantineId ? ` ${t("deletion.keptUnderAttention")}` : ""}
                 </span>
                 {f.command ? <code className="st-bulk-report__cmd mono st-selectable">{f.command}</code> : null}
               </li>
@@ -86,7 +86,7 @@ export function BulkDeleteReport({ job, freed, shared, onDismiss }: BulkDeleteRe
             {job.skipped.map((sk) => (
               <li key={sk.path}>
                 <b>{baseName(sk.path)}</b> <span className="st-bulk-report__path mono">{sk.path}</span>
-                <span className="st-bulk-report__why">{sk.reason}</span>
+                <span className="st-bulk-report__why">{t("deletion.notTriedDetail", { reason: notTried(sk.reason) })}</span>
               </li>
             ))}
           </ul>
@@ -189,7 +189,7 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
     } else {
       setAsAdmin(true);
       setProblem({
-        text: `This account is not allowed to delete ${mine.failed.length === 1 ? "it" : "them"}. ${access.available ? "Run it as administrator to finish." : "Run the command below on the Spark to finish."}`,
+        text: mine.failed.length === 1 ? t("deletion.permissionFinishOne", { route: access.available ? t("deletion.asAdminFinish") : t("deletion.manualFinishShort") }) : t("deletion.permissionFinishMany", { route: access.available ? t("deletion.asAdminFinish") : t("deletion.manualFinishShort") }),
       });
     }
   }, [mine, access]);
@@ -258,10 +258,10 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
     : starting
       ? t("deletion.starting")
       : asAdmin
-        ? `Delete ${count} as administrator`
+        ? t("deletion.deleteCountAsAdmin", { count })
         : s.freesNothing
           ? t("deletion.deleteAnyway")
-          : `Delete ${count} permanently`;
+          : t("deletion.deleteCountPermanently", { count });
 
   return (
     <StorageDialog
@@ -277,7 +277,7 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
             {/* Not a <label for>: clicking or dragging across a label's text moves focus to its input, which
                 cancels the selection, and the phrase here is meant to be selected and copied. */}
             <div id="st-bulk-confirm-label" className="st-field-label">
-              Type <b className="mono st-selectable">{phrase}</b> to confirm
+              {t("deletion.typePrefix")} <b className="mono st-selectable">{phrase}</b> {t("deletion.typeSuffix")}
             </div>
             <input
               id="st-bulk-confirm"
@@ -326,16 +326,16 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
       <div className="st-target st-bulk">
         <div className="st-bulk__head">
           <b>
-            {count} item{count === 1 ? "" : "s"}
+            {t("deletion.itemCount", { count })}
           </b>{" "}
-          · <b>{formatBytes(s.bytes)}</b> on {sparkName} · deleting frees about <b className={s.freesNothing ? "is-zero" : undefined}>{formatBytes(s.frees)}</b>
+          · <b>{formatBytes(s.bytes)}</b> {t("deletion.onSpark", { sparkName })} · {t("deletion.deletingFreesAbout")} <b className={s.freesNothing ? "is-zero" : undefined}>{formatBytes(s.frees)}</b>
         </div>
         <ul className="st-bulk__list" aria-label={t("deletion.itemsToDelete")}>
           <li className="st-bulk__cols" aria-hidden>
             <span />
             <span />
-            <span>Size</span>
-            <span>Frees</span>
+            <span>{t("deletion.size")}</span>
+            <span>{t("deletion.frees")}</span>
           </li>
           {listed.map((e) => (
             <li key={e.path}>
@@ -344,10 +344,10 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
               </span>
               <span className="st-bulk__name" title={e.path}>
                 {baseName(e.path)}
-                <span className="sr-only">, {e.type === "dir" ? "folder" : e.type === "link" ? "link" : "file"}</span>
+                <span className="sr-only">, {e.type === "dir" ? t("deletion.folder") : e.type === "link" ? t("deletion.link") : t("deletion.file")}</span>
               </span>
               <span className="st-bulk__size mono">{formatBytes(e.bytes)}</span>
-              <span className={`st-bulk__frees mono${freesOf(e) < e.bytes ? " is-shared" : ""}`} title={`Deleting it frees ${formatBytes(freesOf(e))}`}>
+              <span className={`st-bulk__frees mono${freesOf(e) < e.bytes ? " is-shared" : ""}`} title={t("deletion.deletingFrees", { bytes: formatBytes(freesOf(e)) })}>
                 <span className="sr-only">{t("deletion.freesAmount")}{" "}</span>
                 {formatBytes(freesOf(e))}
               </span>
@@ -356,9 +356,9 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
         </ul>
         {more > 0 || s.covered > 0 ? (
           <div className="st-bulk__more">
-            {more > 0 ? `and ${more} more` : null}
+            {more > 0 ? t("deletion.andMore", { count: more }) : null}
             {more > 0 && s.covered > 0 ? " · " : null}
-            {s.covered > 0 ? `${s.covered} item${s.covered === 1 ? "" : "s"} inside selected folders ${s.covered === 1 ? "is" : "are"} included` : null}
+            {s.covered > 0 ? t("deletion.included", { count: s.covered }) : null}
           </div>
         ) : null}
       </div>
@@ -373,10 +373,9 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
 
       {s.shared > 0 ? (
         <div className={`st-shared-box${s.freesNothing ? " is-zero" : ""}`} role={s.freesNothing ? "alert" : "note"}>
-          <b>{s.freesNothing ? "Deleting these will not free any space." : `${formatBytes(s.shared)} of this is shared.`}</b>
+          <b>{s.freesNothing ? t("deletion.sharedNoneMany") : t("deletion.sharedSome", { bytes: formatBytes(s.shared) })}</b>
           <span>
-            {s.freesNothing ? "All of it" : formatBytes(s.shared)} is hard-linked to files outside the selected items, so it stays on disk until every link is deleted.{" "}
-            {s.freesNothing ? "Delete them only if you want to get rid of these names." : `About ${formatBytes(s.frees)} comes back.`}
+            {t("deletion.sharedDetail", { shared: s.freesNothing ? t("deletion.allOfIt") : formatBytes(s.shared), target: t("deletion.selectedItems"), result: s.freesNothing ? t("deletion.removeTheseNames") : t("deletion.aboutReturns", { bytes: formatBytes(s.frees) }) })}
           </span>
         </div>
       ) : null}
@@ -386,8 +385,7 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
       <div className="danger-box" role="alert">
           <b>{t("deletion.cannotUndo")}</b>
         <span>
-          {anyFolder ? "The items, and everything in the folders, are" : count === 1 ? "The file is" : "The files are"} deleted from the Spark&rsquo;s disk right away, one after
-          another. There is no trash to restore from.
+          {anyFolder ? t("deletion.itemsDeletedImmediately") : count === 1 ? t("deletion.fileDeletedImmediately") : t("deletion.filesDeletedImmediately")} {t("deletion.noTrash")}
         </span>
       </div>
 
@@ -401,7 +399,7 @@ export function BulkDeleteDialog({ sparkId, sparkName, selection, access, prefer
 
       {/* Always laid out, only shown when ticked: ticking the box then changes nothing about the dialog's size. */}
       <div className={`st-reserve${asAdmin ? "" : " is-off"}`} aria-hidden={!asAdmin} inert={!asAdmin}>
-        {ackNeeded ? <AdminDeleteAckField account={account ?? "this account"} checked={ackTicked} disabled={busy || !asAdmin} onChange={setAckTicked} /> : null}
+        {ackNeeded ? <AdminDeleteAckField account={account ?? t("admin.thisAccount")} checked={ackTicked} disabled={busy || !asAdmin} onChange={setAckTicked} /> : null}
         <AdminFields
           access={access}
           disabled={busy || !asAdmin}

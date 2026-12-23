@@ -86,10 +86,10 @@ export function NeedsAttention({ sparkId, sparkName, access, account, ack, refre
       tone: "ok",
       text:
         outcome === "restored"
-          ? `Put ${name} back in its place.`
+          ? t("recovery.restored", { name })
           : outcome === "deleted"
-            ? `Deleted ${name}.`
-            : `Cleared the record for ${name}. Nothing on the Spark changed.`,
+            ? t("recovery.deleted", { name })
+            : t("recovery.recordCleared", { name }),
     });
     void load();
     onChanged();
@@ -216,7 +216,7 @@ function ResolveDialog({ sparkId, target, access, account, ack, onClose, onDone,
     } catch (err) {
       setBusy(false);
       const code = err instanceof ApiError ? err.code : undefined;
-      const message = err instanceof Error ? err.message : "The Spark refused the request";
+      const message = err instanceof Error ? err.message : t("deletion.refused");
       if (code === "bad-password") {
         access.forget();
         setProblem({ text: t("deletion.badPassword"), password: true });
@@ -287,7 +287,7 @@ function ResolveDialog({ sparkId, target, access, account, ack, onClose, onDone,
         </div>
       )}
 
-      {showAck ? <AdminDeleteAckField account={account ?? "this account"} checked={ackTicked} disabled={busy} onChange={setAckTicked} /> : null}
+      {showAck ? <AdminDeleteAckField account={account ?? t("admin.thisAccount")} checked={ackTicked} disabled={busy} onChange={setAckTicked} /> : null}
 
       {asAdmin ? (
         <AdminFields

@@ -1,4 +1,4 @@
-import { PlatformBadge, gapFor, honestValue } from "../ui/platform";
+import { PlatformBadge, gapFor, honestValue, useThrottleDetail } from "../ui/platform";
 import { RuntimeChips } from "../ui/RuntimeChips";
 import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -136,6 +136,7 @@ function SparkCardImpl({
   onSelect?: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation("overview");
+  const { t: hardwareT } = useTranslation("hardware");
   const gpu = spark.metrics.gpu;
   const um = spark.metrics.unifiedMemory;
   const memoryModel = memoryModelFor(spark.kind, spark.platform, um);
@@ -176,6 +177,7 @@ function SparkCardImpl({
   const vramAvailable = gpu?.metricAvailability?.vramUsed !== false && gpu?.metricAvailability?.vramTotal !== false;
   const breakdown = gpu && vramAvailable && vramContext ? computeVramBreakdown(gpu.vram, gpu.processes, vramContext) : null;
   const throttle = gpu?.throttle;
+  const throttleDetail = useThrottleDetail(throttle?.detail);
   const slowed = !!(throttle?.thermal || throttle?.hwSlowdown);
   const hot = slowed || tempRaw >= 80;
 
@@ -454,7 +456,7 @@ function SparkCardImpl({
       {online && nasDrivesChip ? <Tag tone={nasDrivesChip.tone}>{nasDrivesChip.text}</Tag> : null}
       {online && nasUpsChip ? <Tag tone={nasUpsChip.tone}>{nasUpsChip.text}</Tag> : null}
       {online && throttle && slowed ? (
-        <Tag tone="warn" title={throttle.detail || t("card.gpuClockThrottled")}>
+        <Tag tone="warn" title={throttleDetail || t("card.gpuClockThrottled")}>
           {throttle.thermal ? t("card.thermalThrottle") : t("card.hardwareSlowdown")}
           {throttle.smClockMHz ? ` · SM ${(throttle.smClockMHz / 1000).toFixed(1)} GHz` : ""}
         </Tag>
@@ -753,15 +755,15 @@ function SparkCardImpl({
               null means this transport has no inventory: show nothing rather than
               an empty row that reads as "nothing serving". */}
           {Array.isArray(spark.metrics.runtimes) ? (
-            <div className="ov-runtimes">
+            <div className="ov-runtimes" data-testid="spark-card-runtimes">
               <div className="eyebrow">
-                {spark.metrics.agentOnline === false ? "Runtimes (agent unreachable)" : "Runtimes"}
+                {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnreachable") : hardwareT("macRuntime.runtimes")}
               </div>
               {spark.metrics.runtimes.length > 0 ? (
                 <RuntimeChips runtimes={spark.metrics.runtimes} />
               ) : (
                 <span className="text-muted">
-                  {spark.metrics.agentOnline === false ? "Unknown — the Mac agent is not answering" : "Nothing serving"}
+                  {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnknown") : hardwareT("macRuntime.nothingServing")}
                 </span>
               )}
             </div>

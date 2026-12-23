@@ -65,7 +65,8 @@
       "power": "전력 상한",
       "hw": "하드웨어 속도 저하",
       "unknown": "스로틀링 중",
-      "ok": "스로틀링 없음"
+      "ok": "스로틀링 없음",
+      "missing": "클록 제한 상태 알 수 없음"
     },
     "heat": {
       "hot": "뜨거움",
@@ -112,7 +113,17 @@
     "pcieBest": "최대 {{link}}",
     "throttleReasons": "스로틀링 원인",
     "throttleNone": "없음",
-    "clockLocked": "클록 고정 ≤ {{mhz}} MHz"
+    "clockLocked": "클록 고정 ≤ {{mhz}} MHz",
+    "metricUnavailableSample": "이번 샘플에서 {{metric}} 값을 가져올 수 없습니다",
+    "metricUnavailablePlatform": "이 플랫폼은 {{metric}} 값을 제공하지 않습니다",
+    "powermetricsNeedsRoot": "macOS에서 powermetrics에 root 권한이 필요합니다",
+    "throttleDetail": {
+      "clocksNotLimited": "클록 제한 없음",
+      "hardwareThermalSlowdown": "하드웨어 온도 제한으로 인한 클록 저하",
+      "softwareThermalSlowdown": "소프트웨어 온도 제한으로 인한 클록 저하",
+      "softwarePowerCap": "소프트웨어 전력 제한",
+      "hardwareSlowdown": "하드웨어 클록 저하"
+    }
   },
   "gpuChart": {
     "combined": "통합",
@@ -149,7 +160,10 @@
       "prefixCache": "전체 기간의 prefix-cache 조회 적중 비율(적중 ÷ 조회)입니다. 높을수록 프롬프트 재사용이 많고 프리필 작업이 적습니다. 시계열이 없거나 사용되지 않으면 —로 표시합니다.",
       "e2eP95": "엔진 요청 이력의 종단 간 요청 지연 시간 95백분위로, 도착부터 요청 완료까지의 시간입니다. 토큰 생성 속도뿐 아니라 대기, 프리필 및 디코드가 포함됩니다.",
       "itlP95": "엔진 요청 이력의 토큰 간 지연 시간(연속된 출력 토큰 사이의 시간) 95백분위입니다. 급증은 디코드 지연 또는 경합을 뜻하며 낮을수록 스트리밍이 더 원활합니다.",
-      "mtpAccept": "전체 기간의 speculative / MTP 수락률(수락된 초안 토큰 ÷ 생성된 초안 토큰)입니다. 높을수록 speculative decoding의 효과가 크며, 사용하지 않거나 꺼져 있으면 —로 표시합니다."
+      "mtpAccept": "전체 기간의 speculative / MTP 수락률(수락된 초안 토큰 ÷ 생성된 초안 토큰)입니다. 높을수록 speculative decoding의 효과가 크며, 사용하지 않거나 꺼져 있으면 —로 표시합니다.",
+      "reqPerSec": "마지막 폴링 윈도우 동안 엔진이 초당 완료한 요청 수(성공과 실패 합산)로, /metrics의 요청 카운터에서 가져옵니다. 이 카운터를 제공하는 엔진만 표시합니다.",
+      "ok24h": "대시보드가 관측한 최근 24시간 동안 정상적으로 완료된 요청 수입니다. 대시보드 서버를 재시작하면 카운트가 다시 시작됩니다.",
+      "fail24h": "대시보드가 관측한 최근 24시간 동안 중단되거나 오류로 완료된 요청 수와, 전체 완료 요청 중 차지하는 비율입니다. 5%를 넘으면 강조 표시됩니다."
     },
     "showcase": "Showcase",
     "openServerView": "서버 보기",
@@ -235,7 +249,10 @@
       "prefixCache": "접두사 적중",
       "e2eP95": "E2E p95",
       "itlP95": "토큰 간 p95",
-      "mtpAccept": "MTP 수락"
+      "mtpAccept": "MTP 수락",
+      "reqPerSec": "요청/초",
+      "ok24h": "24h 성공",
+      "fail24h": "24h 실패"
     },
     "metricInfo": "{{label}} 정보",
     "idleLastServed": "유휴 · 마지막 처리 {{age}} 전",
@@ -595,7 +612,22 @@
       "cachedTokens": "캐시된 프롬프트 토큰",
       "computedTokens": "계산된 프롬프트 토큰",
       "prefillShare": "프리필 비중",
-      "cacheHitRate": "캐시 적중률"
+      "cacheHitRate": "캐시 적중률",
+      "peak": "최댓값",
+      "stateAria": "시간대별 {{queue}}, {{prefill}}, {{decode}}, {{overhead}}",
+      "tokenAria": "시간대별 {{cached}} 및 {{computed}} 프롬프트 토큰",
+      "queueAria": "시간대별 {{queue}}, {{running}}, {{decode}}"
+    },
+    "cacheEvents": {
+      "engineRestart": "엔진 재시작",
+      "counterReset": "카운터 초기화",
+      "observationBackwards": "관측 시간 역행",
+      "telemetryLost": "원격 측정 데이터 손실",
+      "telemetryInvalid": "잘못된 원격 측정 데이터",
+      "histogramEdgesChanged": "히스토그램 구간 경계 변경",
+      "clockSkew": "클록 오차",
+      "collectionGap": "수집 공백",
+      "cachePressure": "캐시 압력"
     }
   },
   "llmInsights": {

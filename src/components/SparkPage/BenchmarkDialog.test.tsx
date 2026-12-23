@@ -1,5 +1,6 @@
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import { render, flush } from "../../testing/render";
 import { BenchmarkDialog } from "./BenchmarkDialog";
 import { listDecodeBench, startDecodeBench } from "../../api/client";
@@ -26,18 +27,87 @@ const choose = (id: string) => act(() => {
 const click = async (text: string) => act(async () => button(text).click());
 const job = (modelId: string | null, model = modelId): DecodeBenchJob => ({
   benchId: "saved", sparkId: "spark-a", status: "completed", startedAt: 1, completedAt: 2,
-  config: { port: 8888, concurrencies: [1], maxTokens: 400, modelId, promptType: "structured" },
+  config: { port: 8888, concurrencies: [1], maxTokens: 400, modelId, promptType: "prose" },
   progress: { currentConcurrency: null, completedLevels: 1, totalLevels: 1, message: "Done" },
   results: [{ concurrency: 1, model, totalDecodeTokens: 10, totalCompletionTokens: 11, aggregateDecodeTps: 10, meanDecodeTps: 10, meanTtftMs: 100 } as DecodeBenchJob["results"][number]],
   error: null, durationMs: 1000,
 });
 
+const defaults: Awaited<ReturnType<typeof listDecodeBench>>["defaults"] = {
+  allowedConcurrencies: [1, 2], defaultMaxTokens: 400, minMaxTokens: 64, maxMaxTokens: 2048,
+  promptTypes: ["prose", "json"], defaultPromptType: "prose",
+};
+
 beforeEach(() => {
-  vi.mocked(listDecodeBench).mockResolvedValue({ active: null, last: null, history: [], defaults: {
-    allowedConcurrencies: [1, 2], defaultMaxTokens: 400, minMaxTokens: 64, maxMaxTokens: 2048,
-    promptTypes: ["structured", "prose", "code", "json"], defaultPromptType: "structured",
-  } });
+  vi.mocked(listDecodeBench).mockResolvedValue({ active: null, last: null, history: [], defaults });
   vi.mocked(startDecodeBench).mockResolvedValue({ ...job("beta"), status: "running", results: [] });
+});
+
+describe("decode translations", () => {
+  afterEach(async () => { await act(() => setLocale("en")); });
+
+  it("translates type labels, hints and model notices while preserving request IDs", async () => {
+    await act(() => setLocale("zh-CN"));
+    const { root } = render(<BenchmarkDialog {...props} />);
+    await flush();
+    for (const [label, hint] of [
+      ["散文", "哈希表"], ["JSON", "GPU 指标"],
+    ]) {
+      await click(label);
+      expect(button(label).title).toContain(hint);
+      expect(document.body.textContent).toContain(button(label).title);
+    }
+    expect(button("结构化文本")).toBeUndefined();
+    expect(button("代码")).toBeUndefined();
+    await click("JSON");
+    choose("beta");
+    act(() => root.render(<BenchmarkDialog {...props} models={["gamma", "alpha"]} />));
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("已切换到 gamma");
+    await click("运行基准测试");
+    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", expect.objectContaining({
+      promptType: "json", modelId: "gamma", thinking: true, temperature: 1, concurrencies: [1, 2],
+    }));
+  });
+
+  it("translates current and legacy sampling settings and statuses on locale change", async () => {
+    const current = job("alpha");
+    Object.assign(current.config, { promptType: "prose", temperature: 0.7, thinking: true, topK: 20, contextTokens: 131072 });
+    const old = { ...job("beta"), benchId: "old", status: "cancelled" as const };
+    const failed = { ...old, benchId: "failed", status: "failed" as const };
+    vi.mocked(listDecodeBench).mockResolvedValue({ active: null, defaults, last: current, history: [current, old, failed] });
+    render(<BenchmarkDialog {...props} variant="page" />);
+    await flush();
+    const summary = () => document.querySelector(".bench-status-row")?.textContent;
+    const history = () => document.querySelector(".bp-table")?.textContent;
+    expect(summary()).toContain("Completed");
+    await act(() => setLocale("zh-CN"));
+    expect(summary()).toContain("已完成");
+    expect(summary()).toContain("散文 · 400 tok · 温度 0.7 · 推理已开启 · top_k 20 · 128k 上下文 · 并发数 1");
+    expect(history()).toContain("温度 0 · 推理已关闭");
+    expect(history()).toContain("已取消");
+    expect(history()).toContain("失败");
+    expect(history()).not.toMatch(/thinking|temp |cancelled|failed/);
+    expect(button("Copy results").dataset.shareText).toContain("Prose, temp 0.7 · thinking on · top_k 20");
+    await act(() => setLocale("en"));
+    expect(summary()).toContain("128k ctx · 1 conc");
+    expect(history()).toContain("temp 0 · thinking off");
+  });
+
+  it.each([
+    ["Running concurrency 4…", "正在测试并发数 4…"],
+    ["Warming up via SSH tunnel…", "正在通过 SSH 隧道预热…"],
+    ["remote diagnostic (raw)", "remote diagnostic (raw)"],
+  ])("translates only recognized progress messages: %s", async (message, expected) => {
+    await act(() => setLocale("zh-CN"));
+    const active = job("alpha");
+    active.status = "running";
+    active.progress.message = message;
+    vi.mocked(listDecodeBench).mockResolvedValue({ active, last: null, history: [], defaults });
+    render(<BenchmarkDialog {...props} />);
+    await flush();
+    expect(document.querySelector(".bench-progress")?.textContent).toContain("运行中 · 散文");
+    expect(document.querySelector(".bench-progress__track + p")?.textContent).toBe(expected);
+  });
 });
 
 describe("decode served-model selection", () => {
@@ -48,7 +118,7 @@ describe("decode served-model selection", () => {
     choose("beta");
     await act(async () => { button("Run benchmark").click(); button("Run benchmark").click(); });
     expect(startDecodeBench).toHaveBeenCalledTimes(1);
-    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", { port: 8888, modelId: "beta", maxTokens: 400, concurrencies: [1, 2], promptType: "structured", temperature: 0.7, thinking: true });
+    expect(startDecodeBench).toHaveBeenCalledWith("spark-a", { port: 8888, modelId: "beta", maxTokens: 400, concurrencies: [1, 2], promptType: "prose", temperature: 1, thinking: true });
     expect(picker()!.disabled).toBe(true);
   });
 

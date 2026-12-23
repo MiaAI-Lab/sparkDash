@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { AlertInstance, SparkSnapshot } from "../api/types";
-import { stripAlerts, type FleetAlert } from "../components/OverviewPage/FleetAlertStrip";
+import { stripAlerts, useLocalizedFleetAlerts, type FleetAlert } from "../components/OverviewPage/FleetAlertStrip";
 
 /**
  * The fleet's active alerts from the Overview strip's own code — the server's
@@ -28,12 +28,14 @@ export function useFleetAlerts({
   serverAlerts: AlertInstance[] | null;
   temperatureUnit: "celsius" | "fahrenheit";
 }): { rows: FleetAlert[]; ready: boolean; source: "server" | "browser" } {
-  return useMemo(() => {
-    const server = alertsEnabled && serverAlerts !== null;
-    return {
-      rows: stripAlerts({ sparks, alertsEnabled, serverAlerts, showExceptions: true, temperatureUnit }),
-      ready: server || (!alertsEnabled && sparks.length > 0),
-      source: server ? "server" : "browser",
-    };
-  }, [sparks, alertsEnabled, serverAlerts, temperatureUnit]);
+  const server = alertsEnabled && serverAlerts !== null;
+  const rows = useMemo(
+    () => stripAlerts({ sparks, alertsEnabled, serverAlerts, showExceptions: true, temperatureUnit }),
+    [sparks, alertsEnabled, serverAlerts, temperatureUnit]
+  );
+  return {
+    rows: useLocalizedFleetAlerts(rows, sparks, temperatureUnit),
+    ready: server || (!alertsEnabled && sparks.length > 0),
+    source: server ? "server" : "browser",
+  };
 }

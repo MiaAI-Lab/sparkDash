@@ -5,6 +5,7 @@ import { initialActiveId } from "../constants";
 import { fetchAuthStatus, getToken, onTokenChange, reportAuthRequired } from "../api/authToken";
 
 const RECONNECT_DELAY = 2000;
+const NO_STALE_COLLECTORS: NonNullable<WsSnapshot["staleCollectors"]> = {};
 
 /** Built per connect so a token saved from the dialog is used on the next socket. */
 function wsUrl(): string {
@@ -23,6 +24,7 @@ export function useSnapshot() {
   const [snapshotGeneratedAt, setSnapshotGeneratedAt] = useState<number | null>(null);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [refreshInterval, setRefreshInterval] = useState<number | null>(null);
+  const [staleCollectors, setStaleCollectors] = useState(NO_STALE_COLLECTORS);
   /** The server's firing alerts; null while it sends none (alert notifications off). */
   const [serverAlerts, setServerAlerts] = useState<AlertInstance[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(initialActiveId);
@@ -87,6 +89,7 @@ export function useSnapshot() {
           setRefreshInterval(
             Number.isFinite(msg.refreshInterval) ? Number(msg.refreshInterval) : null
           );
+          setStaleCollectors(msg.staleCollectors ?? NO_STALE_COLLECTORS);
           setServerAlerts(Array.isArray(msg.alerts?.active) ? msg.alerts.active : null);
           setSnapshotError(null);
         } else {
@@ -156,6 +159,7 @@ export function useSnapshot() {
     snapshotGeneratedAt,
     snapshotError,
     refreshInterval,
+    staleCollectors,
     serverAlerts,
   };
 }

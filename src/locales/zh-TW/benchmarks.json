@@ -50,21 +50,33 @@
   "history": {
     "date": "日期", "model": "模型", "result": "結果", "actions": "操作",
     "open": "開啟", "view": "檢視", "comparing": "比較中", "compare": "比較",
-    "delete": "刪除", "deleteTitle": "從歷史紀錄中移除此執行", "peakAt": "峰值於", "streamAtOne": "/串流（×1）", "startContext": "起始上下文", "bestAt": "最佳於", "category": "類別", "categories": "類別"
+    "delete": "刪除", "deleteTitle": "從歷史紀錄中移除此執行", "peakAt": "峰值於", "streamAtOne": "/串流（×1）", "startContext": "起始上下文", "bestAt": "最佳於", "category": "類別", "categories": "類別",
+    "versions": "測試套件 v{{suite}} · 評分規則 v{{scoring}}"
   },
   "dialog": {
     "model": "模型", "running": "執行中", "completedLevels": "已完成的負載等級", "load": "負載", "aggregate": "合計", "stream": "單串流",
     "loadingLast": "載入上次結果…", "cancelRun": "取消執行", "starting": "啟動中…", "run": "執行基準測試", "progress": "進度", "results": "結果",
     "clearTitle": "清除此連接埠已儲存的結果", "clearHistory": "清除歷史紀錄", "noRuns": "尚無執行紀錄", "history": "歷史紀錄 · {{count}}",
     "closeDialog": "關閉對話框", "close": "關閉", "cancel": "取消", "clear": "清除", "done": "完成", "runAgain": "再次執行", "customExample": "自訂，例如 100k",
-    "paused": "已暫停"
+    "paused": "已暫停",
+    "interrupted": "基準測試已中斷，伺服器在測試期間重新啟動"
   },
   "decode": {
     "title": "解碼基準測試", "modelHint": "選擇基準測試要針對的模型。", "noModels": "此目標目前沒有提供任何模型。",
     "type": "類型", "typeAria": "解碼基準測試類型", "thinking": "思考", "thinkingHint": "預設開啟。推理 token 會計入解碼 tok/s。",
     "withThinking": "含思考", "withoutThinking": "不含思考", "temperature": "溫度", "concurrency": "並行數", "concurrencyHint": "各等級會依序執行；每個等級會開啟對應數量的並行串流。",
     "startContext": "起始上下文／串流", "startContextAria": "起始上下文預設組合", "empty": "空白", "maxTokens": "每串流最大 token 數", "contextAbbr": "上下文", "streams": "串流",
-    "emptyBody": "選擇提示詞類型與並行等級後執行。每個等級會開啟對應數量的並行串流，並回報合計與每串流的解碼 tok/s。", "errorModel": "執行基準測試前，請先選擇目前有提供的模型", "errorConcurrency": "請至少選擇一個並行等級", "errorMaxTokens": "最大 token 數必須是 64 到 2048 之間的整數", "errorTemperature": "溫度必須是 0 到 2 之間的數字", "temperatureHint":"預設 0.7 · 0 為貪婪解碼 · 範圍 0 到 2。v2.70 之前的版本一律以溫度 0、關閉思考執行：若要與那些執行比較，請設為 0。若伺服器使用投機解碼，溫度高於 0 可能會慢上許多。", "contextHint":"每路串流會先預填充到這個 token 數，再從該處開始解碼。需要前綴快取，且 KV 空間須足以容納並行數 × 上下文。", "maxHint":"預設 400", "maxStructuredHint":"預設 400 · 數量 1→200", "legend":"合計 — 所有並行串流的解碼 tok/s 總和。單串流 — 每路串流的平均解碼速度。", "mixedHistory":"這些執行使用了不同的溫度或思考設定。請只在設定相同的執行之間比較 tok/s；溫度高於 0 可能慢上好幾倍。"
+    "emptyBody": "選擇提示詞類型與並行等級後執行。每個等級會開啟對應數量的並行串流，並回報合計與每串流的解碼 tok/s。", "errorModel": "執行基準測試前，請先選擇目前有提供的模型", "errorConcurrency": "請至少選擇一個並行等級", "errorMaxTokens": "最大 token 數必須是 64 到 2048 之間的整數", "errorTemperature": "溫度必須是 0 到 2 之間的數字", "temperatureHint":"預設 1 · 0 為貪婪解碼 · 範圍 0 到 2。v2.70 之前的版本一律以溫度 0、關閉思考執行：若要與那些執行比較，請設為 0。若伺服器使用投機解碼，溫度高於 0 可能會慢上許多。", "contextHint":"每路串流會先預填充到這個 token 數，再從該處開始解碼。需要前綴快取，且 KV 空間須足以容納並行數 × 上下文。", "maxHint":"預設 400", "legend":"合計 — 所有並行串流的解碼 tok/s 總和。單串流 — 每路串流的平均解碼速度。", "mixedHistory":"這些執行使用了不同的溫度或思考設定。請只在設定相同的執行之間比較 tok/s；溫度高於 0 可能慢上好幾倍。",
+    "prose": "散文",
+    "proseHint": "解釋雜湊表的原理，使用實驗室預設提示詞",
+    "json": "JSON",
+    "jsonHint": "以 JSON 列出 GPU 指標，僅指定輸出格式，不強制限制生成過程",
+    "sampling": "溫度 {{temperature}} · {{thinking}}",
+    "thinkingOn": "已開啟思考",
+    "thinkingOff": "已關閉思考",
+    "concurrencySummary": "並行數 {{levels}}",
+    "modelSwitched": "所選模型已停止提供服務，已切換至 {{model}}。",
+    "errorContext": "起始上下文須為 {{min}} 至 {{max}} 個 token（例如 131072 或 128k），也可留空。"
   },
   "copy": {
     "idle": "複製結果", "working": "複製中…", "image": "已複製圖片！", "downloaded": "已儲存 PNG", "shown": "已顯示卡片", "text": "已複製文字！", "textShort": "已複製！",
@@ -76,7 +88,16 @@
   },
   "prefill": {
     "title": "預填充基準測試", "contextSize": "上下文大小", "contextSizes": "上下文大小", "contextHint": "輸入自訂的 token 數即可新增。",
-    "custom": "自訂", "customAria": "自訂上下文大小（token 數）", "add": "新增", "progressAria": "預填充基準測試進度", "completedSizes": "已完成的大小", "context": "上下文", "ttft": "TTFT", "tokens": "token", "failed": "失敗", "noRate": "未測得預填充速率", "contextLimit": "模型上下文為 {{context}} — 更大的大小已停用。", "contextUnknownHint": "使用唯一前綴的提示詞；TTFT 為首個 token 的時間。128k–300k 可能需數十分鐘。", "contextOption": "{{count}} 個 token", "contextTooLarge": "加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorCustomSize": "自訂大小必須是 {{min}} 到 {{max}} 個 token 之間的整數（例如 131072 或 128k）", "errorDoesNotFit": "自訂大小加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorSelectFittingSize": "請至少選擇一個符合此模型上下文的大小", "legend":"預填充 — 若伺服器有回報，則採用其提示詞處理計時；否則以 token ÷（TTFT − 校正後的請求額外開銷）計算，並排除前綴快取命中，且校正值上限為 TTFT 的一半。TTFT — 從請求開始到首個串流 token 的時間。token、TTFT 與 tok/s 取自各大小的中位速率樣本。每個大小都使用唯一前綴，以免前綴快取虛增後續大小的數值。信心度偏低 — 額外開銷超過 TTFT 的 30%，因此速率高度依賴校正值；n/m 個樣本 — 部分重複測試失敗。", "emptyBody":"選擇要測試的上下文大小後執行。每個大小會送出唯一提示詞，並回報預填充 tok/s 與首個 token 時間。"
+    "custom": "自訂", "customAria": "自訂上下文大小（token 數）", "add": "新增", "progressAria": "預填充基準測試進度", "completedSizes": "已完成的大小", "context": "上下文", "ttft": "TTFT", "tokens": "token", "failed": "失敗", "noRate": "未測得預填充速率", "contextLimit": "模型上下文為 {{context}} — 更大的大小已停用。", "contextUnknownHint": "使用唯一前綴的提示詞；TTFT 為首個 token 的時間。128k–300k 可能需數十分鐘。", "contextOption": "{{count}} 個 token", "contextTooLarge": "加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorCustomSize": "自訂大小必須是 {{min}} 到 {{max}} 個 token 之間的整數（例如 131072 或 128k）", "errorDoesNotFit": "自訂大小加上範本與回覆後，超出模型上下文（{{context}} 個 token）", "errorSelectFittingSize": "請至少選擇一個符合此模型上下文的大小", "legend":"預填充 — 若伺服器有回報，則採用其提示詞處理計時；否則以 token ÷（TTFT − 校正後的請求額外開銷）計算，並排除前綴快取命中，且校正值上限為 TTFT 的一半。TTFT — 從請求開始到首個串流 token 的時間。token、TTFT 與 tok/s 取自各大小的中位速率樣本。每個大小都使用唯一前綴，以免前綴快取虛增後續大小的數值。信心度偏低 — 額外開銷超過 TTFT 的 30%，因此速率高度依賴校正值；n/m 個樣本 — 部分重複測試失敗。", "emptyBody":"選擇要測試的上下文大小後執行。每個大小會送出唯一提示詞，並回報預填充 tok/s 與首個 token 時間。",
+    "removeCustom": "{{count}} 個 token，按一下即可移除",
+    "progressValue": "已完成 {{completed}} / {{total}} 組上下文長度測試",
+    "serverTiming": "伺服器回報的提示詞處理時間",
+    "calibratedTiming": "token 數 ÷（TTFT − {{overhead}} ms 額外耗時，扣除上限為 TTFT 的一半）",
+    "resultTitle": "預填充：{{method}}",
+    "medianSample": "{{count}} 個樣本中速率位於中位數的樣本",
+    "cachedExcluded": "已排除 {{count}} 個快取 token",
+    "lowConfidenceReason": "額外耗時超過 TTFT 的 30%",
+    "lowConfidence": "可信度低：請求額外耗時超過 TTFT 的 30%"
   },
   "quality": {
     "title": "品質基準測試", "subTabsAria": "品質檢視", "categories": "類別", "defaults": "預設", "selectAll": "全選", "optional": "選填", "hideDetails": "隱藏詳細資料", "howItWorks": "運作方式",
@@ -226,7 +247,120 @@
       "concurrency": "並行數",
       "suiteScoring": "套件／評分",
       "longTokens": "實測長提示詞 token 數"
-    }
+    },
+    "unknownModel": "未知模型",
+    "runPort": "連接埠 {{port}}",
+    "categoryInfo": {
+      "qa": {
+        "measures": "以可快速核對的算術、字串和日期題檢查基本正確性。量化或 KV 快取格式若有嚴重問題，通常會在此先顯現。",
+        "how": "共 150 道短題，含 26 道固定題及 124 道以固定種子產生的題目，涵蓋乘法、加減法、排序、日期推算和最小公倍數。關閉思考並直接作答。套件 v2 起，字串反轉、字母計數與二進位轉換已移至分詞器類別。",
+        "scoring": "回答必須明確。數字和日期取最後一個，排序題核對最後一組數字的順序。單字或反轉字串必須在短答中完整出現，或位於長答結尾。答對後又改口、否定正確答案或提出多個候選答案均不通過。請求出錯或逾時不計分。",
+        "settings": "關閉思考 · 每題 256 個 token · 快速。"
+      },
+      "reason": {
+        "measures": "多步推理要求追蹤應用題中的多個數量，並依序完成運算。",
+        "how": "共 200 道應用題，每類 40 道。五類為合併裝箱與餘數、折扣與找零、含停留的兩段等速行程、現在與未來年齡、分階段分配箱內物品。每題須回答兩個整數。",
+        "scoring": "最終答案末行須依序給出兩個正確整數，格式為「Answer: <第一個>, <第二個>」。只在推理過程中出現不算。評分規則 v5 允許數字帶單位。",
+        "settings": "開啟思考 · 每題最多 8192 個 token · 思考型模型較慢。"
+      },
+      "arith": {
+        "measures": "測試長串運算的精確度，任何一步出錯都會使最終數字錯誤。",
+        "how": "共 200 組運算，從三位數開始，10 步和 20 步各 100 組。依序執行乘法、加法、減法、取餘數後加 1000 或無條件捨去的除法，寫出每步結果和最終數字。",
+        "scoring": "末行「Answer: <數字>」須符合正確結果，可用 Markdown 和千分位逗號。另列出「Step n: <值>」各步驟的正確率與區間，例如第 17 步出錯時仍可看出前 16 步正確。",
+        "settings": "開啟思考 · 每題最多 12288 個 token · 較慢。"
+      },
+      "track": {
+        "measures": "在連續多次小幅變動中維持正確狀態，類似追蹤程式的變數。",
+        "how": "共 200 個情境，五人各有初始代幣，接著發生 25 次或 50 次事件，各 100 題。事件包括轉給他人、撿到代幣、送出持有量的一半並無條件捨去小數。算出每人最後的代幣數。",
+        "scoring": "末行「Answer: Ana=<n>, Bo=<n>, …」的每個人總數皆須正確，另列出按人計算的正確率與區間。",
+        "settings": "開啟思考 · 每題最多 12288 個 token · 較慢。"
+      },
+      "gsm8k": {
+        "measures": "採用公開的 GSM8K 基準測試小學數學應用題。與公開成績對照時僅供粗略參考。",
+        "how": "共 188 題。從 GSM8K 測試集固定抽取 200 題，再依 GSM8K-Platinum（MIT 授權）標註移除 12 道誤標或有歧義的題目，修正 2 個參考答案。模型逐步解題後作答。",
+        "scoring": "末行「Answer: <數字>」不分大小寫，須與資料集最終答案相符。可含貨幣符號、千分位、百分號或單位。出現第二個值或答案含糊均不通過。",
+        "settings": "開啟思考 · 每題最多 8192 個 token。從全部 1,319 題抽取 200 題，單次分數的 95% 誤差範圍約 ±4–7 分。小差異請用配對比較，避免直接對照已發表的 GSM8K 分數。"
+      },
+      "mmlupro": {
+        "measures": "評估跨 14 個領域的知識與推理。MMLU-Pro 將一般 MMLU 的四選一擴增至最多十選一，並剔除過於簡單的題目，降低猜對的機會。",
+        "how": "從公開 MMLU-Pro 測試集固定分層抽樣 300 題，14 類各 21–22 題。開啟思考，上限 6144 個 token。使用 4096 個 token 時，GLM-5.3-Flash 的 300 筆回答有 8 筆遭截斷。",
+        "scoring": "末行「Answer: <字母>」、單獨的字母或末行「C. …」形式的選項，須為 A 到 J 中的正確字母。",
+        "settings": "開啟思考 · 每題最多 6144 個 token · 思考型模型較慢。套件 v2 起預設啟用，仍可選擇一般 MMLU。"
+      },
+      "math500": {
+        "measures": "競賽數學涵蓋代數至預備微積分的五個難度，答案可為精確的數學式。",
+        "how": "使用 MATH-500 的全部 500 題，取自 MIT 授權 MATH 資料集的 Let's Verify Step by Step 子集。開啟思考，預算 8192 個 token。因較慢，預設關閉。",
+        "scoring": "最後一行「Answer:」的正規化結果須與參考答案相符。移除 \\boxed、$、\\(...\\)、\\[...\\]、\\left、\\right、\\text、空白、度數和百分比符號，將 \\dfrac 轉為 \\frac，簡單的 \\frac{a}{b} 視為 a/b。一般數字或分數亦可按數值比對。",
+        "settings": "開啟思考 · 每題最多 8192 個 token · 較慢 · 預設關閉。"
+      },
+      "mmlu": {
+        "measures": "涵蓋法律、醫學、數學、歷史、電腦科學等 57 個學科的知識與考試型推理。較強的模型分數已接近上限，保留此項以便與舊結果比較。",
+        "how": "共 285 道四選一題。從 MIT 授權的 MMLU 測試集，以固定種子從 57 科各抽 5 題，選項為 A 到 D。",
+        "scoring": "末行「Answer: <字母>」或僅含單一字母的回覆須與正確選項相符。不分大小寫，答案行字母後可有文字，但「B or C」不通過。",
+        "settings": "關閉思考 · 每題最多 1024 個 token · 快速。285 題的單次分數在 95% 信心水準下誤差約 ±5 分。小差異請用配對比較，避免直接對照已發表的少樣本 MMLU 分數。"
+      },
+      "follow": {
+        "measures": "檢查是否遵循精確的格式指令。此類錯誤會影響後續解析模型輸出的流程。設計靈感來自 IFEval。",
+        "how": "共 40 項短文寫作工作，每項有 2 至 4 條可驗證規則，例如指定項目符號數、全小寫或全大寫、字數、必用或禁用詞、禁用逗號、<<雙尖括號>> 標題或指定結語。",
+        "scoring": "由程式碼檢查每項規則，不使用其他模型評分。必須全部符合才通過。",
+        "settings": "關閉思考 · 每題最多 1024 個 token · 快速。預設關閉，以便與舊總分比較。"
+      },
+      "long": {
+        "measures": "檢查模型是否能在長文件中記住並更新資訊，從大量上下文中找出最新值，排除過期資料。",
+        "how": "在長文開頭、中段或分散於前半段插入 16 筆「記住：<動物> 的代碼是 <5 位數字>」的紀錄。接近結尾時更正其中 4 筆，再詢問每種動物的最新代碼。可選 8k 至 256k 的上下文長度，每種長度預設 3 題，三種位置各 1 題。",
+        "scoring": "16 個最新代碼全部正確才通過。另按找回的鍵所占比例計分，以提示詞為群組計算區間。已更正的代碼若答舊值，計為過期。",
+        "settings": "關閉思考 · 逐題循序執行 · 長篇測試可能需數分鐘，超出模型上下文上限的長度會略過。"
+      },
+      "tokenizer": {
+        "measures": "測試字串反轉、字母計數、數字轉二進位等子詞問題。這些題目主要受分詞方式影響，關閉思考時各模型都會答錯部分題目。量化造成的分數變化有參考價值，但此分數難以代表整體品質。",
+        "how": "共 44 題，含 4 道固定題和 40 道以固定種子產生的題目，後者包括 15 道字串反轉、15 道字母計數和 10 道二進位轉換。關閉思考。套件 v2 以前，這些題目占問答類別的五分之一，現在預設關閉。",
+        "scoring": "評分規則同問答，回覆須明確給出完整反轉字串、最後一個數字或最後一段二進位數字。",
+        "settings": "關閉思考 · 每題 256 個 token · 快速 · 預設關閉。"
+      },
+      "fidelity": {
+        "measures": "比較部署模型與原始模型的 token 機率，有助於在模型答錯之前發現量化造成的精度損失。單次測試回報困惑度，與原始權重的參考結果比較時回報逐 token 損失的配對差異。",
+        "how": "固定語料包含 9 份文件，約 34k 個 token。技術文章、程式碼、已解的數學題和中文介面文字均來自本 MIT 授權儲存庫及基準測試產生器。整份文件送至 completions 端點，只要求提示詞的對數機率，不生成內容。需使用支援提示詞對數機率的引擎，例如 TensorFold 或 vLLM。",
+        "scoring": "逐一讀取模型對實際下一個 token 給出的精確對數機率。回報依 token 加權的 NLL、困惑度和每位元組位元數。比對參考結果時另列配對 ΔNLL、以文件為單位的自助法區間、Top-1 一致率、尾端損失和截斷支撐集上的差異度。最後一項僅供診斷，不代表 KL 散度。",
+        "settings": "不生成內容 · 循序執行 · 快速引擎約需一分鐘。各位置資料另存於附加檔以供逐 token 比較，分詞方式不同的測試不做配對。"
+      },
+      "divergence": {
+        "measures": "評估服務環境如何影響輸出，包括兩個組建的回覆是否相同、開始分歧的位置、長文是否偏移、重複或無法停止，以及 JSON 和工具呼叫的格式是否有效。所有聊天端點皆可測試，可在不支援保真度測試時使用。",
+        "how": "使用 120 個固定提示詞，設定種子、採貪婪解碼並關閉思考。涵蓋散文續寫、程式碼、數學、指令遵循、JSON 紀錄、附工具清單的工具呼叫、十種語言、含更正的兩輪對話，以及五篇約 1,000 詞的文章。每筆回覆均完整儲存。",
+        "scoring": "不計通過率，也不納入總分。單次執行回報終止率、重複率、JSON 有效性和結構描述、工具名稱與引數。兩次比較時列出相同回覆、首個相異字元、前 1,200 個字元的正規化編輯距離、長度比，以及約 256、1,024、2,048 個 token 時的長文偏移。回覆一致性衡量對服務環境的敏感度，不能判斷答案正確性。",
+        "settings": "關閉思考 · 每筆回覆最多 384 個 token，文章 2048 個 · 約 120 個請求。請使用相同引擎的測試來區分組建差異與引擎差異。"
+      }
+    },
+    "suiteMismatch": "兩次使用的題組不同（套件 v{{a}} 和 v{{b}}），相同編號也對應不同題目。請改用相同版本重跑其中一次再比較。",
+    "scoringMismatch": "兩次的評分規則不同（v{{a}} 和 v{{b}}），通過標準不一致。請使用相同規則重跑其中一次再比較。",
+    "verdictEvidence": {
+      "notMeasured": "兩次執行沒有共同的測量結果",
+      "rowDifferent": "{{name}} {{delta}} 分",
+      "rowSame": "{{name}} {{delta}} 分（{{verdict}}）",
+      "equivalent": "等效",
+      "insideNoise": "在雜訊範圍內",
+      "noDifference": "無明顯差異",
+      "mixed": "結果不一：",
+      "sameLoss": "逐 token 損失相同",
+      "thisLowerLoss": "本次執行的逐 token 損失較低",
+      "otherLowerLoss": "另一次執行的逐 token 損失較低",
+      "fidelity": "{{who}}（每個 token {{dNll}} nat{{suffix}}）",
+      "fidelitySuffix": "，下一個 token 一致率 {{top1}}%",
+      "identical": "{{paired}} 筆回覆中有 {{identical}} 筆相同",
+      "jsonSchema": "JSON 結構描述 {{a}}% 對 {{b}}%",
+      "toolCalls": "工具呼叫 {{a}}% 對 {{b}}%",
+      "needsDivergence": "兩次執行都須包含差異度測試",
+      "reliability": "重複迴圈 {{loopsA}} 對 {{loopsB}}，自行結束的回覆 {{terminatedA}} 對 {{terminatedB}}（共 {{paired}} 筆）",
+      "noCost": "兩次執行均無成本資料",
+      "summary": "A 較佳 {{a}} 項，B 較佳 {{b}} 項，大致相同 {{same}} 項，未測量 {{unknown}} 項"
+    },
+    "pass": "✓ 通過",
+    "fail": "✕ 失敗",
+    "filterAll": "全部",
+    "filterFailed": "失敗",
+    "hitMaxTokens": "已達 max_tokens",
+    "sameReply": "相同回覆 {{identical}}/{{paired}}",
+    "onlyThis": "僅本次 {{count}}",
+    "onlyOther": "僅另一次執行 {{count}}"
   },
   "share": {
     "completed": "已完成", "running": "執行中", "failed": "失敗", "cancelled": "已取消",
@@ -245,5 +379,26 @@
     "loading": "正在載入兩次執行…",
     "emptyTitle": "尚無可比較的內容",
     "emptyBody": "選擇受測執行與參考執行。若 A 的模型系列已有釘選的參考執行，系統會自動填入 B。"
+  },
+  "progress": {
+    "cancelling": "正在取消…",
+    "connecting": "正在連線至 LLM 伺服器…",
+    "warmup": "正在暖機…",
+    "warmupSsh": "正在透過 SSH 通道暖機…",
+    "calibrating": "正在校準…",
+    "concurrency": "正在測試並行數 {{level}}…",
+    "prefilling": "正在預填充 {{size}}…",
+    "prefillRepeat": "正在預填充 {{size}}（第 {{index}}/{{total}} 次）…",
+    "models": "正在讀取 /v1/models…",
+    "probe": "正在偵測推論引擎…",
+    "pausing": "正在暫停，等候 {{pending}} 個請求完成…",
+    "resuming": "正在繼續測試，已完成 {{done}} 項評分…",
+    "pass": "（第 {{index}}/{{total}} 輪，並行數 {{level}}）",
+    "items": "共 {{total}} 項，已完成 {{done}} 項"
+  },
+  "status": {
+    "completed": "已完成",
+    "failed": "失敗",
+    "cancelled": "已取消"
   }
 }

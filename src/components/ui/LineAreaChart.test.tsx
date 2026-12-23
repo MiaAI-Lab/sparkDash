@@ -2,12 +2,37 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { LineAreaChart, type LinePoint } from "./LineAreaChart";
 import { render } from "../../testing/render";
+import { setLocale } from "../../i18n";
 
 vi.mock("./useElementWidth", () => ({ useElementWidth: () => [() => undefined, 400] }));
 
 const points: LinePoint[] = [0, 1, 2].map((i) => ({ key: String(i), label: `${i}:00`, title: `Hour ${i}`, value: [100, 120, null][i] }));
 
 describe("LineAreaChart overlays", () => {
+  it("updates empty and missing-point text without turning a zero reading into a gap", async () => {
+    const { container } = render(
+      <>
+        <LineAreaChart points={[]} format={String} ariaLabel="empty" />
+        <LineAreaChart points={[...points, { key: "zero", label: "3:00", title: "3:00", value: 0 }]} format={String} unit="W" ariaLabel="power" />
+      </>
+    );
+    const gap = container.querySelector('rect[aria-label="Hour 2: no data"]')!;
+    act(() => { gap.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });
+    expect(container.querySelector(".chart__tip-total")?.textContent).toBe("No data");
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(container.querySelector(".chart__empty")?.textContent).toBe("所选时间范围内暂无数据。");
+      expect(gap.getAttribute("aria-label")).toBe("Hour 2：暂无数据");
+      expect(container.querySelector(".chart__tip-total")?.textContent).toBe("暂无数据");
+      const zero = container.querySelector('rect[aria-label="3:00: 0"]')!;
+      act(() => { zero.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+      expect(container.querySelector(".chart__tip-total")?.textContent).toBe("0 W");
+    } finally {
+      await act(() => setLocale("en"));
+    }
+    expect(container.querySelector(".chart__empty")?.textContent).toBe("No data in this range yet.");
+  });
+
   it("draws no extra lines without overlays", () => {
     const { container } = render(<LineAreaChart points={points} format={(v) => String(v)} ariaLabel="power" />);
     // One run of two points: an area path and its line.

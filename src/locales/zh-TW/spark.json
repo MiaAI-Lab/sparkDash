@@ -65,7 +65,8 @@
       "power": "功耗上限",
       "hw": "硬體效能下降",
       "unknown": "已降頻",
-      "ok": "未降頻"
+      "ok": "未降頻",
+      "missing": "限頻狀態不明"
     },
     "heat": {
       "hot": "高溫",
@@ -112,7 +113,17 @@
     "throttleNone": "無",
     "clockLocked": "時脈已鎖定 ≤ {{mhz}} MHz",
     "thermalPressureLastRecorded": "溫度壓力（最近一次記錄）",
-    "thermalPressureUnknown": "未知"
+    "thermalPressureUnknown": "未知",
+    "metricUnavailableSample": "本次取樣無法取得{{metric}}",
+    "metricUnavailablePlatform": "此平台不提供{{metric}}資料",
+    "powermetricsNeedsRoot": "macOS 上的 powermetrics 需要 root 權限",
+    "throttleDetail": {
+      "clocksNotLimited": "時脈未受限",
+      "hardwareThermalSlowdown": "硬體過熱降頻",
+      "softwareThermalSlowdown": "軟體過熱降頻",
+      "softwarePowerCap": "軟體功耗限制",
+      "hardwareSlowdown": "硬體降頻"
+    }
   },
   "gpuChart": {
     "combined": "合併",
@@ -149,7 +160,10 @@
       "prefixCache": "前綴快取查詢的終身命中比例（命中 ÷ 查詢）。數值越高表示提示詞重複使用越多、預填充工作越少；序列缺少或未使用時顯示 —。",
       "e2eP95": "引擎請求歷史中的第 95 百分位端到端請求延遲：從送達到請求完成。包含排隊等待、預填充與解碼 — 不只是 token 生成速度。",
       "itlP95": "引擎請求歷史中的第 95 百分位 token 間延遲（相鄰輸出 token 之間的時間）。尖峰代表解碼停滯或競爭；數值越低串流越順暢。",
-      "mtpAccept": "終身推測式／MTP 接受率（已接受的草稿 token ÷ 草擬的 token）。數值越高表示推測式解碼有成效；推測關閉或未使用時顯示 —。"
+      "mtpAccept": "終身推測式／MTP 接受率（已接受的草稿 token ÷ 草擬的 token）。數值越高表示推測式解碼有成效；推測關閉或未使用時顯示 —。",
+      "reqPerSec": "上次輪詢視窗內引擎每秒完成的請求數（成功與失敗合計），來自 /metrics 上的請求計數器。只有發布該計數器的引擎會顯示此值。",
+      "ok24h": "儀表板監控的最近 24 小時內正常完成的請求數。儀表板伺服器重新啟動時計數會重新開始。",
+      "fail24h": "儀表板監控的最近 24 小時內以中止或錯誤完成的請求數，及其佔全部已完成請求的比例。超過 5% 時會醒目標示。"
     },
     "showcase": "展示",
     "remote": {
@@ -233,7 +247,10 @@
       "prefixCache": "前綴命中",
       "e2eP95": "E2E p95",
       "itlP95": "token 間 p95",
-      "mtpAccept": "MTP 接受"
+      "mtpAccept": "MTP 接受",
+      "reqPerSec": "請求／秒",
+      "ok24h": "24h 成功",
+      "fail24h": "24h 失敗"
     },
     "metricInfo": "{{label}} 說明",
     "idleLastServed": "閒置 · 上次服務於 {{age}} 前",
@@ -595,7 +612,22 @@
       "cachedTokens": "快取的提示詞 token",
       "computedTokens": "已計算的提示詞 token",
       "prefillShare": "預填充佔比",
-      "cacheHitRate": "快取命中率"
+      "cacheHitRate": "快取命中率",
+      "peak": "峰值",
+      "stateAria": "各時段的{{queue}}、{{prefill}}、{{decode}}與{{overhead}}",
+      "tokenAria": "各時段的{{cached}}與{{computed}}提示詞 Token",
+      "queueAria": "各時段的{{queue}}、{{running}}與{{decode}}"
+    },
+    "cacheEvents": {
+      "engineRestart": "引擎重新啟動",
+      "counterReset": "計數器重設",
+      "observationBackwards": "觀測時間倒退",
+      "telemetryLost": "遙測資料遺失",
+      "telemetryInvalid": "遙測資料無效",
+      "histogramEdgesChanged": "直方圖區間邊界已變更",
+      "clockSkew": "時鐘偏移",
+      "collectionGap": "資料收集間斷",
+      "cachePressure": "快取壓力"
     }
   },
   "llmInsights": {

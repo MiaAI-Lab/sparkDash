@@ -276,7 +276,8 @@
     "resolved": "已解除",
     "critical": "嚴重",
     "warning": "警告",
-    "ago": "前"
+    "ago": "前",
+    "ntfyPlaceholder": "https://ntfy.sh/your-topic 或 http://192.168.1.10/topic"
   },
   "addSteps": {
     "connect": "連線",
@@ -382,5 +383,10 @@
       "ssdOrder": "SSD 警告溫度必須低於 SSD 嚴重溫度。",
       "ssdLifeRange": "請輸入 {{min}} 到 {{max}}% 之間的整數。"
     }
+  },
+  "macAgent": {
+    "port": "Mac 節點代理程式連接埠（選填）",
+    "url": "Mac 節點代理程式 URL（選填，優先於主機名稱和連接埠）",
+    "help": "兩欄皆留空時，僅透過 SSH 讀取 Mac 的資料。代理程式可回報模型執行環境。部分 macOS 指標需要 root 權限，無法讀取時會顯示「無法取得」，不會顯示為 0。"
   }
 }

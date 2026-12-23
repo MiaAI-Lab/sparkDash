@@ -1,5 +1,17 @@
 import type { ToolEvalRunStatus } from "../../../api/types";
+import type { TFunction } from "i18next";
 import { message, type ToolEvalPresentation } from "./presentation";
+
+/** Keep unfamiliar tool output intact while translating the four built-in labels. */
+export function scenarioStatusLabel(status: string, t: TFunction<"tooleval">): string {
+  switch (status) {
+    case "pass": return t("ui.pass");
+    case "partial": return t("ui.partial");
+    case "fail": return t("ui.fail");
+    case "other": return t("ui.other");
+    default: return status;
+  }
+}
 
 export type StatusTone = "good" | "bad" | "warn" | "acc" | "neutral";
 

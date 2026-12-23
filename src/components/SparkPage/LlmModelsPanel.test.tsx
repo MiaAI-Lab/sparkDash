@@ -6,6 +6,7 @@ const fetchLaunchers = vi.fn();
 const runLauncher = vi.fn();
 const reorderLaunchers = vi.fn();
 const fetchRuntimeControl = vi.fn();
+const readLauncherJob = vi.fn();
 vi.mock("../../api/client", () => ({
   fetchRuntimeControl: (...a: unknown[]) => fetchRuntimeControl(...a),
   startMacRuntime: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock("../../api/client", () => ({
   removeLauncher: vi.fn(),
   addLauncher: vi.fn(),
   updateLauncher: vi.fn(),
-  readLauncherJob: vi.fn(() => new Promise(() => {})),
+  readLauncherJob: (...a: unknown[]) => readLauncherJob(...a),
   cancelLauncherJob: vi.fn(),
   // The Add-a-model dialog scans on open; keep it pending so the validation alert is the only one.
   discoverModels: vi.fn(() => new Promise(() => {})),
@@ -75,6 +76,7 @@ describe("launcher job text", () => {
     expect(jobHeadline(job({ status: "failed", exitCode: 3 }))).toBe("GLM: start script failed (exit 3)");
     expect(jobHeadline(job({ action: "stop", status: "failed", exitCode: 1 }))).toBe("GLM: stop script failed (exit 1)");
     expect(jobHeadline(job({ status: "cancelled" }))).toBe("GLM: stopped watching");
+    expect(jobHeadline(job({ status: "detached" }))).toBe("GLM: stopped watching after 6 hours");
   });
 
   it("maps status to a tone", () => {
@@ -87,6 +89,76 @@ describe("launcher job text", () => {
     expect(formatElapsed(0)).toBe("0s");
     expect(formatElapsed(65_000)).toBe("1m 05s");
     expect(formatElapsed(3_725_000)).toBe("1h 02m");
+  });
+});
+
+describe("launcher job connection status", () => {
+  beforeEach(() => {
+    _resetLauncherCache();
+    fetchLaunchers.mockResolvedValue({
+      launchers: [{ id: "glm", name: "GLM", dir: "/m", startScript: "start.sh", stopScript: "stop.sh", port: 8000, notes: "" }],
+      job: job({}),
+      statuses: { glm: "running" },
+    });
+    readLauncherJob.mockReset();
+  });
+  afterEach(() => {
+    readLauncherJob.mockImplementation(() => new Promise(() => {}));
+  });
+
+  it("translates a gone job without presenting it as a retry", async () => {
+    const initialLocale = i18n.language;
+    readLauncherJob.mockRejectedValue(new Error("HTTP 404"));
+    try {
+      await setLocale("en");
+      const { container } = render(<LlmModelsPanel spark={makeSpark("s1")} />);
+      await flush();
+      expect(container.textContent).toContain("This job is no longer available. It may have been replaced by a newer job or the server restarted. Stopped tracking.");
+      expect(container.textContent).not.toContain("Retrying");
+      expect(container.textContent).not.toContain("after 6 hours");
+      await act(async () => { await setLocale("zh-CN"); });
+      expect(container.textContent).toContain("任务已失效，可能已被新任务替换或服务端已重启。已停止跟踪。");
+      expect(container.textContent).not.toContain("正在重试");
+      expect(container.querySelector(".sp-job__name")?.textContent).toBe("GLM 的输出");
+      expect(container.textContent).not.toContain("6 小时后");
+    } finally {
+      await act(async () => { await i18n.changeLanguage(initialLocale); });
+    }
+  });
+
+  it("shows a retry only for a temporary failure on a running job", async () => {
+    const initialLocale = i18n.language;
+    readLauncherJob.mockRejectedValue(new Error("HTTP 503"));
+    try {
+      await setLocale("zh-CN");
+      const { container } = render(<LlmModelsPanel spark={makeSpark("s1")} />);
+      await flush();
+      expect(container.textContent).toContain("与仪表盘服务端失去连接：HTTP 503。正在重试…");
+    } finally {
+      await act(async () => { await i18n.changeLanguage(initialLocale); });
+    }
+  });
+
+  it("keeps a completed job's failed initial read diagnostic without a retry label", async () => {
+    fetchLaunchers.mockResolvedValue({
+      launchers: [{ id: "glm", name: "GLM", dir: "/m", startScript: "start.sh", stopScript: "stop.sh", port: 8000, notes: "" }],
+      job: job({ status: "completed", finishedAt: 1 }),
+      statuses: { glm: "stopped" },
+    });
+    readLauncherJob.mockRejectedValue(new Error("HTTP 500"));
+    const initialLocale = i18n.language;
+    try {
+      await setLocale("en");
+      const { container } = render(<LlmModelsPanel spark={makeSpark("s1")} />);
+      await flush();
+      expect(container.textContent).toContain("Could not read job output: HTTP 500.");
+      expect(container.textContent).not.toContain("Retrying");
+      await act(async () => { await setLocale("zh-CN"); });
+      expect(container.textContent).toContain("无法读取任务输出：HTTP 500。");
+      expect(container.textContent).not.toContain("正在重试");
+    } finally {
+      await act(async () => { await i18n.changeLanguage(initialLocale); });
+    }
   });
 });
 

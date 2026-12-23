@@ -13,11 +13,12 @@ import {
 import type { DecodeBenchJob, DecodeBenchPromptType, LlmBenchTarget } from "../../api/types";
 import { useModalPresence } from "../../hooks/useModalPresence";
 import { BenchCopyButton } from "./BenchCopyButton";
+import { useBenchProgress, useBenchStatus } from "./useBenchStatus";
 import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
 import { XIcon } from "../ui/icons";
 import { buildDecodeShareCard, shareCardFileName } from "./benchShareCard";
 import { useShareCardLabels } from "../bench/tooleval/shareCardLabels";
-import { HistoryTable, PageCard, PageEmpty, PageLayout } from "../bench/sparkdash/pageParts";
+import { HistoryTable, PageCard, PageEmpty, PageLayout, useHistoryLabels } from "../bench/sparkdash/pageParts";
 import { decodeHistoryRow } from "../bench/sparkdash/historyRows";
 import { LiveTps } from "../bench/sparkdash/LiveTps";
 import { formatDuration } from "../../shared/formatDuration";
@@ -30,7 +31,7 @@ import {
 } from "../../shared/prefillBench.js";
 import {
   DECODE_BENCH_DEFAULT_TYPE,
-  DECODE_BENCH_TYPE_META,
+  DECODE_BENCH_TYPES,
   decodeBenchTypeLabel,
   normalizeDecodeBenchType,
 } from "../../shared/llmPrompts.js";
@@ -38,7 +39,7 @@ import {
 const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32] as const;
 const DEFAULT_SELECTED = [1, 2];
 const DEFAULT_MAX_TOKENS = 400;
-const DEFAULT_TEMPERATURE = 0.7;
+const DEFAULT_TEMPERATURE = 1;
 const DEFAULT_THINKING = true;
 const DEFAULT_PROMPT_TYPE: DecodeBenchPromptType = DECODE_BENCH_DEFAULT_TYPE;
 /** Start-context presets (tokens); 0 starts empty. A custom size can be typed too. */
@@ -52,10 +53,6 @@ function parseContextDraft(raw: string): number | null {
   if (!m) return null;
   const n = parseInt(m[1], 10) * (m[2] ? 1024 : 1);
   return n === 0 ? 0 : parseContextSize(n);
-}
-
-function contextLabel(tokens: number | undefined): string {
-  return tokens && tokens > 0 ? ` · ${formatContextSize(tokens)} ctx` : "";
 }
 
 interface BenchmarkDialogProps {
@@ -105,21 +102,6 @@ function useBodyScrollLock(locked: boolean) {
       document.body.style.overflow = prev;
     };
   }, [locked]);
-}
-
-function statusLabel(status: DecodeBenchJob["status"]): string {
-  switch (status) {
-    case "running":
-      return "Running";
-    case "completed":
-      return "Completed";
-    case "failed":
-      return "Failed";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return status;
-  }
 }
 
 function formatTtft(ms: number): string {
@@ -232,7 +214,17 @@ export function BenchmarkDialog({
 }: BenchmarkDialogProps) {
   const { t } = useTranslation("benchmarks");
   const shareCardLabels = useShareCardLabels();
-  const historyLabels = { peakAt: t("history.peakAt"), streamAtOne: t("history.streamAtOne"), startContext: t("history.startContext"), bestAt: t("history.bestAt"), category: t("history.category"), categories: t("history.categories") };
+  const statusLabel = useBenchStatus();
+  const progressLabel = useBenchProgress();
+  const types = {
+    prose: { label: t("decode.prose"), hint: t("decode.proseHint") },
+    json: { label: t("decode.json"), hint: t("decode.jsonHint") },
+  };
+  const formatSampling = (temperature: string | number, enabled: boolean) =>
+    t("decode.sampling", { temperature, thinking: enabled ? t("decode.thinkingOn") : t("decode.thinkingOff") });
+  const contextLabel = (tokens: number | undefined) =>
+    tokens && tokens > 0 ? ` · ${formatContextSize(tokens)} ${t("decode.contextAbbr")}` : "";
+  const historyLabels = useHistoryLabels();
   const isPage = variant === "page";
   const open = isPage || openProp;
   const [history, setHistory] = useState<DecodeBenchJob[]>([]);
@@ -250,7 +242,7 @@ export function BenchmarkDialog({
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const benchPort = remoteTarget?.port ?? llmPort;
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
-  const [modelNotice, setModelNotice] = useState<string | null>(null);
+  const [switchedModel, setSwitchedModel] = useState<string | null>(null);
   const selectionTargetRef = useRef<string | null>(null);
   const selectionTarget = JSON.stringify([sparkId, llmPort, remoteTarget?.host, remoteTarget?.port, remoteTarget?.tls]);
   const availableModels = useMemo(() => remoteTarget ? [] : [...new Set(
@@ -270,10 +262,7 @@ export function BenchmarkDialog({
     const next = hasModelDiscovery
       ? (targetChanged && modelId && availableModels.includes(modelId) ? modelId : availableModels[0] ?? null)
       : remoteTarget ? null : modelId;
-    if (targetChanged) setModelNotice(null);
-    else if (hasModelDiscovery && selectedModel && selectedModel !== next) {
-      setModelNotice(next ? `Selected model is no longer served. Switched to ${next}.` : "No models are currently served by this target.");
-    } else setModelNotice(null);
+    setSwitchedModel(!targetChanged && hasModelDiscovery && selectedModel && selectedModel !== next ? next : null);
     setSelectedModel(next);
   }, [open, selectionTarget, hasModelDiscovery, availableModels, modelId, remoteTarget, selectedModel]);
 
@@ -309,7 +298,7 @@ export function BenchmarkDialog({
       setMaxTokensDraft(String(j.config.maxTokens));
     }
     setContextDraft(j.config?.contextTokens ? String(j.config.contextTokens) : "");
-    // Last-run type is shown on results; the picker always defaults to Structured
+    // Last-run type is shown on results; the picker always defaults to Prose
     // for the next Run. Only a still-running job pins the picker.
     if (j.status === "running" && j.config?.promptType) {
       setPromptType(normalizeDecodeBenchType(j.config.promptType));
@@ -355,19 +344,11 @@ export function BenchmarkDialog({
                   stopPoll();
                   return;
                 }
-                setError(
-                  err.message === "Benchmark not found"
-                    ? "Benchmark interrupted — server restarted during the run"
-                    : err.message
-                );
+                setError(err.message);
                 stopPoll();
               })
               .catch(() => {
-                setError(
-                  err.message === "Benchmark not found"
-                    ? "Benchmark interrupted — server restarted during the run"
-                    : err.message
-                );
+                setError(err.message);
                 stopPoll();
               });
           });
@@ -481,9 +462,7 @@ export function BenchmarkDialog({
     }
     const contextTokens = parseContextDraft(contextDraft);
     if (contextTokens == null) {
-      setError(
-        `Start context must be ${PREFILL_MIN_CONTEXT_SIZE} to ${PREFILL_MAX_CONTEXT_SIZE.toLocaleString()} tokens (e.g. 131072 or 128k), or empty`
-      );
+      setError(t("decode.errorContext", { min: PREFILL_MIN_CONTEXT_SIZE, max: PREFILL_MAX_CONTEXT_SIZE.toLocaleString() }));
       return;
     }
     startLockRef.current = true;
@@ -566,6 +545,7 @@ export function BenchmarkDialog({
 
   const maxAgg = job ? Math.max(0, ...job.results.map(resultAgg)) : 0;
   const showConfig = (isPage || !job || job.status === "running") && !loadingLast;
+  const errorLabel = error === "Benchmark not found" ? t("dialog.interrupted") : error;
   const showResults = job && job.status !== "running";
 
   const configNode = (
@@ -585,14 +565,16 @@ export function BenchmarkDialog({
                     disabled={isRunning || starting}
                     onChange={(e) => {
                       setSelectedModel(e.target.value);
-                      setModelNotice(null);
+                      setSwitchedModel(null);
                     }}
                   >
                     {availableModels.map((id) => <option key={id} value={id}>{id}</option>)}
                   </select>
                 </div>
               )}
-              {modelNotice && availableModels.length > 0 && <p className="bench-sheet__hint" role="status">{modelNotice}</p>}
+              {switchedModel && availableModels.length > 0 && (
+                <p className="bench-sheet__hint" role="status">{t("decode.modelSwitched", { model: switchedModel })}</p>
+              )}
               {hasModelDiscovery && availableModels.length === 0 && (
                 <p className="bench-sheet__hint" role="status">{t("decode.noModels")}</p>
               )}
@@ -600,8 +582,7 @@ export function BenchmarkDialog({
                 <div className="bench-field__head">
                   <h3 className="bench-sheet__section-title">{t("decode.type")}</h3>
                   <p className="bench-sheet__hint">
-                    {DECODE_BENCH_TYPE_META.find((t) => t.id === promptType)?.hint}
-                    {` · temp ${temperatureDraft || "?"}, thinking ${thinking ? "on" : "off"}`}
+                    {types[promptType].hint} · {formatSampling(temperatureDraft || "?", thinking)}
                   </p>
                 </div>
                 <div
@@ -609,20 +590,20 @@ export function BenchmarkDialog({
                   role="radiogroup"
                   aria-label={t("decode.typeAria")}
                 >
-                  {DECODE_BENCH_TYPE_META.map((t) => {
-                    const on = promptType === t.id;
+                  {DECODE_BENCH_TYPES.map((id) => {
+                    const on = promptType === id;
                     return (
                       <button
-                        key={t.id}
+                        key={id}
                         type="button"
                         role="radio"
                         aria-checked={on}
-                        title={t.hint}
+                        title={types[id].hint}
                         disabled={isRunning || starting}
-                        onClick={() => setPromptType(t.id)}
+                        onClick={() => setPromptType(id)}
                         className={`bench-conc-btn${on ? " is-on" : ""}`}
                       >
-                        {t.label}
+                        {types[id].label}
                       </button>
                     );
                   })}
@@ -751,7 +732,7 @@ export function BenchmarkDialog({
                     {t("decode.maxTokens")}
                   </label>
                   <p className="bench-sheet__hint">
-                    {promptType === "structured" ? t("decode.maxStructuredHint") : t("decode.maxHint")}
+                    {t("decode.maxHint")}
                   </p>
                 </div>
                 <input
@@ -783,7 +764,7 @@ export function BenchmarkDialog({
                   <span className="bench-progress__status">
                     {t("dialog.running")}
                     {job.config?.promptType
-                      ? ` · ${decodeBenchTypeLabel(job.config.promptType)}`
+                      ? ` · ${types[normalizeDecodeBenchType(job.config.promptType)].label}`
                       : ""}
                     {job.progress.currentConcurrency != null
                       ? ` · ×${job.progress.currentConcurrency}`
@@ -802,7 +783,7 @@ export function BenchmarkDialog({
                   />
                 </div>
                 {job.progress.message ? (
-                  <p className="bench-sheet__hint">{job.progress.message}</p>
+                  <p className="bench-sheet__hint">{progressLabel(job.progress.message)}</p>
                 ) : null}
               </div>
               <LiveTps tps={job.progress.liveTps ?? liveTps} active />
@@ -830,10 +811,10 @@ export function BenchmarkDialog({
                   {statusLabel(job.status)}
                 </span>
                 <span className="bench-status-meta">
-                  {decodeBenchTypeLabel(job.config.promptType)} · {job.config.maxTokens} tok ·{" "}
-                  {decodeBenchSamplingLabel(job.config)}
+                  {types[normalizeDecodeBenchType(job.config.promptType)].label} · {job.config.maxTokens} tok ·{" "}
+                  {decodeBenchSamplingLabel(job.config, formatSampling)}
                   {contextLabel(job.config.contextTokens)} ·{" "}
-                  {job.config.concurrencies.join(", ")} conc
+                  {t("decode.concurrencySummary", { levels: job.config.concurrencies.join(", ") })}
                   {job.durationMs != null ? ` · ${formatDuration(job.durationMs)}` : ""}
                 </span>
               </div>
@@ -912,7 +893,7 @@ export function BenchmarkDialog({
           )
         }
       >
-        {error && <p className="bench-sheet__error">{error}</p>}
+        {errorLabel && <p className="bench-sheet__error">{errorLabel}</p>}
         {isRunning && <PageCard title={t("dialog.progress")}>{progressNode}</PageCard>}
         {showResults && (
           <PageCard
@@ -949,7 +930,7 @@ export function BenchmarkDialog({
               </p>
             )}
             <HistoryTable
-              rows={history.map((entry) => decodeHistoryRow(entry, historyLabels))}
+              rows={history.map((entry) => decodeHistoryRow(entry, historyLabels, formatSampling))}
               activeId={job?.benchId ?? null}
               labelHeader={t("decode.concurrency")}
               onView={handleView}
@@ -1009,7 +990,7 @@ export function BenchmarkDialog({
 
           {configNode}
 
-          {error && <p className="bench-sheet__error">{error}</p>}
+          {errorLabel && <p className="bench-sheet__error">{errorLabel}</p>}
 
           {progressNode}
 

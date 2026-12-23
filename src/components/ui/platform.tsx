@@ -1,4 +1,6 @@
 import type { MetricGap, SparkSnapshot } from "../../api/types";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 
 /**
  * Platform identity + honest availability for overview cards and panels.
@@ -13,27 +15,11 @@ import type { MetricGap, SparkSnapshot } from "../../api/types";
 
 type PlatformKey = "spark" | "host" | "mac" | "nas";
 
-const PLATFORMS: Record<PlatformKey, { label: string; title: string; className: string }> = {
-  spark: {
-    label: "DGX",
-    title: "NVIDIA DGX Spark",
-    className: "bg-accent/10 text-accent",
-  },
-  mac: {
-    label: "Mac",
-    title: "Apple Silicon Mac (macOS)",
-    className: "bg-warning/15 text-warning",
-  },
-  host: {
-    label: "Host",
-    title: "Linux GPU host",
-    className: "bg-border/60 text-muted",
-  },
-  nas: {
-    label: "NAS",
-    title: "NAS (Linux, read-only, no GPU)",
-    className: "bg-border/60 text-muted",
-  },
+const PLATFORM_CLASSES: Record<PlatformKey, string> = {
+  spark: "bg-accent/10 text-accent",
+  mac: "bg-warning/15 text-warning",
+  host: "bg-border/60 text-muted",
+  nas: "bg-border/60 text-muted",
 };
 
 export function platformKey(spark: Pick<SparkSnapshot, "kind"> | null | undefined): PlatformKey {
@@ -57,16 +43,44 @@ export function PlatformBadge({
   spark: Pick<SparkSnapshot, "kind">;
   className?: string;
 }) {
-  const platform = PLATFORMS[platformKey(spark)];
+  const { t } = useTranslation("hardware");
+  const key = platformKey(spark);
+  const [label, title] = {
+    spark: [t("platform.spark.label"), t("platform.spark.title")],
+    mac: [t("platform.mac.label"), t("platform.mac.title")],
+    host: [t("platform.host.label"), t("platform.host.title")],
+    nas: [t("platform.nas.label"), t("platform.nas.title")],
+  }[key];
   return (
     <span
       data-testid="platform-badge"
-      title={platform.title}
-      className={`shrink-0 rounded border border-border/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${platform.className} ${className}`}
+      title={title}
+      className={`shrink-0 rounded border border-border/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${PLATFORM_CLASSES[key]} ${className}`}
     >
-      {platform.label}
+      {label}
     </span>
   );
+}
+
+/** Translate only the collector's stable throttle-detail fragments; preserve any other diagnostic verbatim. */
+export function useThrottleDetail(detail: string | null | undefined): string | undefined {
+  const { t: tr } = useTranslation("spark");
+  return throttleDetailText(detail, tr);
+}
+
+export function throttleDetailText(detail: string | null | undefined, tr: TFunction<"spark">): string | undefined {
+  if (!detail) return undefined;
+  return detail.split(" · ").map((part) => {
+    switch (part) {
+      case "Clocks not limited": return tr("gpu.throttleDetail.clocksNotLimited");
+      case "HW thermal slowdown": return tr("gpu.throttleDetail.hardwareThermalSlowdown");
+      case "SW thermal slowdown": return tr("gpu.throttleDetail.softwareThermalSlowdown");
+      case "SW power cap": return tr("gpu.throttleDetail.softwarePowerCap");
+      case "HW slowdown": return tr("gpu.throttleDetail.hardwareSlowdown");
+    }
+    const locked = /^Clock locked ≤ (\d+) MHz$/.exec(part);
+    return locked ? tr("gpu.clockLocked", { mhz: locked[1] }) : part;
+  }).join(" · ");
 }
 
 /** The declared gap for a metric on this node, from the collector or the agent. */
@@ -90,14 +104,14 @@ export function honestGap(
   gaps: MetricGap[] | null | undefined,
   metric: string,
   value: string,
-  { nonDgx = false }: { nonDgx?: boolean } = {}
+  { nonDgx = false, nonDgxReason }: { nonDgx?: boolean; nonDgxReason?: string } = {}
 ): { text: string; title?: string; muted: boolean } {
   const gap = (gaps ?? []).find((row) => row?.metric === metric) ?? null;
   if (gap) return { text: "unavailable", title: gap.reason, muted: true };
   if (nonDgx) {
     return {
       text: "unavailable",
-      title: `${metric} is not reported by this platform`,
+      title: nonDgxReason ?? `${metric} is not reported by this platform`,
       muted: true,
     };
   }

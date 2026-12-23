@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { labelIndexes, niceScale } from "./chartScale";
 import { useElementWidth } from "./useElementWidth";
 import "../../styles/charts.css";
@@ -42,6 +43,8 @@ interface StackedBarChartProps {
   format: (value: number) => string;
   /** Shown under the tooltip total, e.g. "tokens". */
   unit?: string;
+  /** Localized total when a unit suffix alone cannot express the read-out. */
+  formatTotal?: (value: number) => string;
   /** Extra tooltip line for a bucket (e.g. coverage note). */
   footer?: (bucket: BarBucket) => ReactNode;
   /** Message when every value is zero. */
@@ -67,12 +70,14 @@ export function StackedBarChart({
   height = 220,
   format,
   unit,
+  formatTotal = (value) => `${format(value)}${unit ? ` ${unit}` : ""}`,
   footer,
-  empty = "No data in this range yet.",
-  totalLabel = "Total",
+  empty,
+  totalLabel,
   ariaLabel,
   line,
 }: StackedBarChartProps) {
+  const { t } = useTranslation("statistics");
   const [ref, width] = useElementWidth();
   const [hover, setHover] = useState<number | null>(null);
 
@@ -136,7 +141,7 @@ export function StackedBarChart({
                 height={ih}
                 fill="transparent"
                 tabIndex={0}
-                aria-label={`${b.title}: ${format(totals[i])}${unit ? ` ${unit}` : ""}`}
+                aria-label={`${b.title}: ${formatTotal(totals[i])}`}
                 onMouseEnter={() => setHover(i)}
                 onFocus={() => setHover(i)}
                 onBlur={() => setHover(null)}
@@ -185,7 +190,7 @@ export function StackedBarChart({
           </g>
         ) : null}
       </svg>
-      {!hasData ? <p className="chart__empty">{empty}</p> : null}
+      {!hasData ? <p className="chart__empty">{empty ?? t("chart.empty")}</p> : null}
       {hovered && hover != null ? (
         <div
           className="chart__tip"
@@ -203,7 +208,7 @@ export function StackedBarChart({
               </span>
             ))}
           <span className="chart__tip-total">
-            {totalLabel} <em>{format(totals[hover])}{unit ? ` ${unit}` : ""}</em>
+            {totalLabel ?? t("chart.total")} <em>{formatTotal(totals[hover])}</em>
           </span>
           {line && lineValue != null ? (
             <span className="chart__tip-row">
