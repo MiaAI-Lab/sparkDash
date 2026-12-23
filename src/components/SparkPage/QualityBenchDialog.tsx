@@ -27,6 +27,7 @@ import type {
   QualityFidelityCompare,
   QualityReference,
 } from "../../api/types";
+import { qualityItemDetail, qualityItemKind } from "./qualityItemDetail";
 import { useModalPresence } from "../../hooks/useModalPresence";
 import { BenchCopyButton } from "./BenchCopyButton";
 import { BenchSwitcher, type BenchKind } from "./BenchSwitcher";
@@ -520,7 +521,7 @@ function FidelityCard({
                   <tr key={r.id}>
                     <td className="q-cat-table__name">
                       {r.docId ?? r.id}
-                      <small className="q-muted"> {r.kind} · {r.lang}</small>
+                      <small className="q-muted"> {qualityItemKind(r.kind ?? "", t)} · {r.lang}</small>
                     </td>
                     <td className="is-num">{r.error ? <span className="text-danger">{r.error}</span> : r.tokens?.toLocaleString()}</td>
                     <td className="is-num is-strong">{fmtNll(r.nll)}</td>
@@ -605,7 +606,7 @@ function DivergenceCard({ job, compareJob }: { job: QualityBenchJob; compareJob:
             <tbody>
               {Object.entries(cmp.kinds).map(([kind, k]) => (
                 <tr key={kind}>
-                  <td className="q-cat-table__name">{kind}</td>
+                  <td className="q-cat-table__name">{qualityItemKind(kind, t)}</td>
                   <td className="is-num">{k.paired}</td>
                   <td className="is-num is-strong">{pct(k.identicalPct)}</td>
                   <td className="is-num">{k.medianFirstDivergence == null ? "—" : `${Math.round(k.medianFirstDivergence).toLocaleString()} ch`}</td>
@@ -1093,7 +1094,7 @@ function CategoryBars({
 function DisagreementTable({ job, compareJob }: { job: QualityBenchJob; compareJob: QualityBenchJob }) {
   const { t } = useTranslation("benchmarks");
   const qualityCategories = useQualityCategoryLabels();
-  const rows = useMemo(() => disagreements(job, compareJob), [job, compareJob]);
+  const rows = useMemo(() => disagreements(job, compareJob, (detail) => qualityItemDetail(detail, t)), [job, compareJob, t]);
   const paired = useMemo(() => {
     const ok = new Set((compareJob.results?.items ?? []).filter((it) => !it.error).map((it) => it.id));
     return (job.results?.items ?? []).filter((it) => !it.error && ok.has(it.id)).length;
@@ -1203,9 +1204,9 @@ function ItemTable({ job }: { job: QualityBenchJob }) {
                     <td className="py-1 break-words text-text [overflow-wrap:anywhere]">
                       {it.error ? <span className="text-danger">{it.error}</span> : it.excerpt}
                       {(it.detail || it.finishReason === "length" || (it.reasoningTokens ?? 0) > 0) && (
-                        <span className="block text-[10px] text-muted">
+                        <span className="block text-[10px] text-muted" title={it.detail ?? undefined}>
                           {[
-                            it.detail,
+                            qualityItemDetail(it.detail, t),
                             it.finishReason === "length" ? t("quality.hitMaxTokens") : null,
                             (it.reasoningTokens ?? 0) > 0 ? t("quality.reasoningTok", { count: it.reasoningTokens ?? 0 }) : null,
                           ]

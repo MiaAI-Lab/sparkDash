@@ -157,7 +157,11 @@ export function categoryVerdictLine(r: QualityCompareRow, band: number | null = 
 }
 
 /** Items present in both runs whose pass/fail differs, in this run's order. */
-export function disagreements(a: QualityBenchJob | null, b: QualityBenchJob | null): QualityDisagreement[] {
+export function disagreements(
+  a: QualityBenchJob | null,
+  b: QualityBenchJob | null,
+  formatDetail: (detail: string) => string | null | undefined = (detail) => detail
+): QualityDisagreement[] {
   const itemsA = a?.results?.items ?? [];
   const itemsB = b?.results?.items ?? [];
   if (!itemsA.length || !itemsB.length) return [];
@@ -174,7 +178,7 @@ export function disagreements(a: QualityBenchJob | null, b: QualityBenchJob | nu
       category: ia.category,
       okA: ia.ok,
       okB: ib.ok,
-      note: ia.error || ia.detail || ia.excerpt || "",
+      note: ia.error || (ia.detail && formatDetail(ia.detail)) || ia.excerpt || "",
     });
   }
   return out;
