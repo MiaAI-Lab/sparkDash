@@ -749,6 +749,19 @@ export class SparkRegistry {
         config.platform !== "windows" &&
         config.platform !== "darwin" &&
         Boolean(config.atticMonitoring),
+      /**
+       * Opt-in SparkBreeze fan-controller card & EC telemetry (default false):
+       * EC 3.13.7 5-step curve, dual-blower RPM/duty %, NVMe/mlx5 escalation,
+       * MokManager EC latch checks, and optional GB10 efficiency clock caps.
+       * Linux DGX Sparks only.
+       */
+      sparkbreezeMonitoring:
+        config.kind !== "host" &&
+        config.kind !== "mac" &&
+        config.kind !== "nas" &&
+        config.platform !== "windows" &&
+        config.platform !== "darwin" &&
+        Boolean(config.sparkbreezeMonitoring),
       disabledDevices: Array.isArray(config.disabledDevices) ? config.disabledDevices : [],
       disabledInterfaces: Array.isArray(config.disabledInterfaces) ? config.disabledInterfaces : [],
       storagePollDisabled: Boolean(config.storagePollDisabled),

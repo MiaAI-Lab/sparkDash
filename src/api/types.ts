@@ -116,6 +116,10 @@ export interface SparkConfig {
    * display carveout and how much of it is lent (default false; Linux Sparks).
    */
   atticMonitoring?: boolean;
+  /**
+   * Show the SparkBreeze fan-control card and EC blower telemetry (default false; Linux Sparks).
+   */
+  sparkbreezeMonitoring?: boolean;
   /** When true, storage is only updated on manual refresh, not auto-polled. */
   storagePollDisabled?: boolean;
 }
@@ -317,7 +321,19 @@ export type GpuPowerStatus =
 
 /** One health finding for a Spark (server rules in server/health/HealthEvaluator.js). */
 export interface HealthFinding {
-  id: "thermal" | "low-power" | "memory" | "xid" | "oom" | "concurrency" | "link-speed" | "roce-link" | "roce-loss" | "roce-pressure";
+  id:
+    | "thermal"
+    | "low-power"
+    | "memory"
+    | "xid"
+    | "oom"
+    | "concurrency"
+    | "link-speed"
+    | "roce-link"
+    | "roce-loss"
+    | "roce-pressure"
+    | "sparkbreeze-ec-latch"
+    | "sparkbreeze-error";
   severity: "warn" | "critical";
   title: string;
   detail: string;
@@ -1133,6 +1149,70 @@ export interface AtticMetrics {
   error: string | null;
 }
 
+// ─── SparkBreeze fan control & EC telemetry ───────────────
+export interface SparkBreezeUnit {
+  present: boolean | null;
+  active: boolean | null;
+  state: string | null;
+  result?: string | null;
+}
+
+export interface SparkBreezeErrors {
+  ownerError: number | null;
+  tachError: number | null;
+  idleError: number | null;
+  nativeError: number | null;
+  dutyError: number | null;
+  lastError: number | null;
+  restoreError: number | null;
+  rpcBusyRetries: number | null;
+  sendRetries: number | null;
+}
+
+export interface SparkBreezeClockCaps {
+  perfHwMaxKhz: number | null;
+  perfScalingMaxKhz: number | null;
+  cpuCapped: boolean | null;
+  efficiencyCapActive: boolean;
+  unit: SparkBreezeUnit;
+}
+
+export type SparkBreezeState =
+  | "active"
+  | "stock"
+  | "read-only"
+  | "ec-latch"
+  | "degraded"
+  | "off"
+  | "not installed"
+  | "unknown";
+
+export interface SparkBreezeMetrics {
+  available: boolean;
+  state: SparkBreezeState;
+  why: string | null;
+  level: number | null;
+  feedDeciC: number | null;
+  hottestC: number | null;
+  gpuC: number | null;
+  nvmeC: number | null;
+  mlx5C: number | null;
+  rpm: [number, number] | null;
+  dutyPercent: [number, number] | null;
+  baselineRpm: [number, number] | null;
+  leaseMs: number | null;
+  owner: string | null;
+  readOnly: boolean | null;
+  ageS: number | null;
+  stale: boolean;
+  ecLatch: boolean;
+  errors: SparkBreezeErrors | null;
+  daemonUnit: SparkBreezeUnit;
+  moduleUnit: SparkBreezeUnit;
+  clockCaps: SparkBreezeClockCaps | null;
+  error: string | null;
+}
+
 // ─── Full metrics snapshot ────────────────────────────────
 /** One NAS drive. Fields no read-only interface provided stay null (shown as Unknown). */
 export interface NasDrive {
@@ -1297,6 +1377,8 @@ export interface SparkMetrics {
   tailscale?: TailscaleMetrics | null;
   /** Display-carveout probe result when monitoring is enabled; null when off or not yet polled. */
   attic?: AtticMetrics | null;
+  /** SparkBreeze fan controller probe result when monitoring is enabled; null when off or not yet polled. */
+  sparkbreeze?: SparkBreezeMetrics | null;
   /** NAS units: drives, RAID arrays, volumes and UPS; null until the first NAS poll. */
   nas?: NasMetrics | null;
   /**
@@ -1459,6 +1541,8 @@ export interface SparkSnapshot {
   tailscaleMonitoring?: boolean;
   /** Whether the display carveout is probed (opt-in; Linux Sparks) */
   atticMonitoring?: boolean;
+  /** Whether SparkBreeze fan control & EC telemetry is probed (opt-in; Linux Sparks) */
+  sparkbreezeMonitoring?: boolean;
   /** Hermes Agent update monitoring state (present in every snapshot). */
   hermes?: HermesStatus;
   hardware: HardwareInfo;

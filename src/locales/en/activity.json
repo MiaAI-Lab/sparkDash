@@ -212,7 +212,12 @@
     "benchFailed": "{{name}} failed",
     "benchCancelled": "{{name}} cancelled",
     "llmAction": "{{action}} {{stage}}",
-    "event": "Event"
+    "event": "Event",
+    "sparkbreezeEcLatch": "EC mailbox latch",
+    "sparkbreezeError": "SparkBreeze fan fault",
+    "sparkbreezeInstall": "SparkBreeze installed",
+    "sparkbreezeService": "SparkBreeze service",
+    "sparkbreezeClockCaps": "Efficiency clock caps"
   },
   "stage": {
     "requested": "requested",

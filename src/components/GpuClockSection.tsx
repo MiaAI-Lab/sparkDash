@@ -228,6 +228,17 @@ export function GpuClockSection({ sparkId }: { sparkId: string }) {
         <button type="button" className="btn btn--sm btn--ghost" onClick={remove} disabled={busy || !pwOk || (sudoMissing && !secure)}>
           {t("gpu.removeLimit")}
         </button>
+        {(hwMax == null || hwMax >= 2300) && (
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            disabled={busy}
+            onClick={() => setMaxInput("2300")}
+            title={t("gpu.sparkbreezePresetHint")}
+          >
+            {t("gpu.sparkbreezePreset")}
+          </button>
+        )}
       </div>
       <label className="gpu-clock__check">
         <input

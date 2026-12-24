@@ -94,6 +94,7 @@ const MAX_ACTIVE_BENCH_JOBS = parseMaxActiveBenchJobs(process.env.MAX_ACTIVE_BEN
 const COMFY_PROBE_TIMEOUT_MS = parseInt(process.env.COMFY_PROBE_TIMEOUT_MS || "3000", 10);
 const TAILSCALE_PROBE_TIMEOUT_MS = parseInt(process.env.TAILSCALE_PROBE_TIMEOUT_MS || "8000", 10);
 const ATTIC_PROBE_TIMEOUT_MS = parseInt(process.env.ATTIC_PROBE_TIMEOUT_MS || "8000", 10);
+const SPARKBREEZE_PROBE_TIMEOUT_MS = parseInt(process.env.SPARKBREEZE_PROBE_TIMEOUT_MS || "8000", 10);
 /**
  * SSH connect timeout, in seconds. The default suits LAN and healthy Tailscale
  * links. A unit reached over a DERP relay (no direct path) can spend 300-900 ms
@@ -125,6 +126,8 @@ const POLL_INTERVAL_COMFY = parseInt(process.env.POLL_INTERVAL_COMFY || "2000", 
 const POLL_INTERVAL_TAILSCALE = parseInt(process.env.POLL_INTERVAL_TAILSCALE || "30000", 10);
 // The display-carveout card: what is lent changes when a server starts or stops; each poll is an SSH round-trip.
 const POLL_INTERVAL_ATTIC = parseInt(process.env.POLL_INTERVAL_ATTIC || "15000", 10);
+// SparkBreeze fan & EC telemetry: dual-blower RPM, duty %, 5-step curve level, NVMe/mlx5 temps.
+const POLL_INTERVAL_SPARKBREEZE = parseInt(process.env.POLL_INTERVAL_SPARKBREEZE || "5000", 10);
 // NAS per-drive health: an SSH round trip (plus per-disk smartctl, which can touch drives).
 // Slow on purpose so idle drives keep spinning down.
 const POLL_INTERVAL_DRIVES = parseInt(process.env.POLL_INTERVAL_DRIVES || "60000", 10);
@@ -285,6 +288,7 @@ export {
   COMFY_PROBE_TIMEOUT_MS,
   TAILSCALE_PROBE_TIMEOUT_MS,
   ATTIC_PROBE_TIMEOUT_MS,
+  SPARKBREEZE_PROBE_TIMEOUT_MS,
   SSH_CONNECT_TIMEOUT,
   SSH_MULTIPLEX,
   POLL_INTERVAL_GPU,
@@ -297,6 +301,7 @@ export {
   parseMaxActiveBenchJobs,
   POLL_INTERVAL_TAILSCALE,
   POLL_INTERVAL_ATTIC,
+  POLL_INTERVAL_SPARKBREEZE,
   POLL_INTERVAL_DRIVES,
   POLL_INTERVAL_NVERR,
   POLL_INTERVAL_BANDWIDTH,

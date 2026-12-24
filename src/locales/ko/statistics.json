@@ -170,7 +170,11 @@
     "noSamples": "이 기간에 온도 샘플이 없습니다.",
     "chartAria": "GPU 온도 기록",
     "fleetAverage": "전체 장비 평균",
-    "nowAxis": "현재"
+    "nowAxis": "현재",
+    "fanRpmDutyLevel": "팬 {{rpm}} RPM ({{duty}}% · L{{level}})",
+    "fanRpmOnly": "팬 {{rpm}} RPM",
+    "nvmeNow": "NVMe {{temperature}}°C",
+    "mlx5Now": "ConnectX {{temperature}}°C"
   },
   "kiosk": {
     "gpu": "GPU",

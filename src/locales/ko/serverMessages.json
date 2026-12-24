@@ -99,6 +99,17 @@
     "nasUpsBattery": {
       "titleWarn": "UPS에 점검이 필요합니다",
       "hint": "UPS 출력을 다시 켜거나 바이패스에서 해제하고, 마모된 배터리를 교체하거나 부하를 줄여 정전 시에도 NAS를 유지할 수 있도록 하세요."
+    },
+    "sparkbreezeEcLatch": {
+      "title": "UEFI MOK 재부팅 후 EC 메일박스 래치됨",
+      "detail": "웜 재부팅 후 RTC 및 팬 회전수 읽기가 0 RPM으로 실패했습니다.",
+      "hint": "sudo poweroff를 실행하고 AC 전원 케이블을 60초 동안 분리하여 EC 대기 전원을 방전한 후 다시 부팅하세요."
+    },
+    "sparkbreezeError": {
+      "titleWarn": "SparkBreeze 팬 상태가 오래됨",
+      "titleCritical": "SparkBreeze 팬 컨트롤러 오류",
+      "detail": "SparkBreeze가 비정상 상태를 보고했습니다: {{reason}}.",
+      "hint": "Spark에서 spark-fan.service 및 /sys/devices/faux/dgx_spark_fan/status를 확인하세요. 10초 커널 리스와 SoC 안전장치가 자동으로 기본 냉각으로 복구합니다."
     }
   },
   "event": {

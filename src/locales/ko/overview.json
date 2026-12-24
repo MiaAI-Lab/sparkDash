@@ -215,7 +215,14 @@
     "cacheStoreUnreported": "보고되지 않음",
     "peak": "피크 {{watts}} W",
     "powerPeakScale": "이 플랫폼은 전력 한도를 제공하지 않으므로 대시보드를 연 이후 관측된 최고 전력 기준으로 막대를 표시합니다({{peak}} W 피크 유지, 한도 아님).",
-    "systemPower": "시스템"
+    "systemPower": "시스템",
+    "sparkbreezeEcLatch": "EC 래치 · 0 RPM",
+    "sparkbreezeEcLatchTitle": "UEFI 웜 재부팅 후 EC 메일박스 래치됨 — 종료 후 AC 전원을 60초간 분리하세요",
+    "sparkbreezeFault": "팬 제어 오류",
+    "sparkbreezeRpmDutyLevel": "팬 {{rpm}} RPM · {{duty}}% · L{{level}}",
+    "sparkbreezeRpmDuty": "팬 {{rpm}} RPM · {{duty}}%",
+    "sparkbreezeRpmOnly": "팬 {{rpm}} RPM",
+    "sparkbreezeOff": "SparkBreeze · 일시정지"
   },
   "launcher": {
     "modelsUnavailable": "모델을 사용할 수 없음",

@@ -50,6 +50,8 @@ export function healthDetail(finding) {
     oom: [/^The kernel's OOM killer ended a process within the last hour \((\d+) since boot\)\.$/, ["count"]],
     concurrency: [/^(\d+) different models are serving while (\d+)% of memory is in use\.$/, ["count", "percent"]],
     "link-speed": [/^([^\n]+) negotiated ([\d.]+) Mb\/s\.$/, ["device", "speed"]],
+    "sparkbreeze-ec-latch": [/^RTC and fan tachometer reads failed with 0 RPM after a warm reboot\.$/, []],
+    "sparkbreeze-error": [/^SparkBreeze reported a degraded state: ([^\n]+)\.$/, ["reason"]],
   };
   const entry = patterns[finding.id];
   if (!entry) return undefined;

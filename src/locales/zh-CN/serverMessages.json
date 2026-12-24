@@ -99,6 +99,17 @@
     "nasUpsBattery": {
       "titleWarn": "UPS 需要处理",
       "hint": "重新打开 UPS 输出或退出旁路模式，更换老化的电池，或降低负载，确保停电时能撑住 NAS。"
+    },
+    "sparkbreezeEcLatch": {
+      "title": "UEFI MOK 重启后 EC 邮箱锁死",
+      "detail": "热重启后 RTC 与风扇转速读取失败并显示 0 RPM。",
+      "hint": "请运行 sudo poweroff，拔下交流电源线静置 60 秒以释放 EC 待机供电，然后重新开机。"
+    },
+    "sparkbreezeError": {
+      "titleWarn": "SparkBreeze 风扇状态已过期",
+      "titleCritical": "SparkBreeze 风扇控制器故障",
+      "detail": "SparkBreeze 报告了降级状态：{{reason}}。",
+      "hint": "请检查 Spark 上的 spark-fan.service 和 /sys/devices/faux/dgx_spark_fan/status。10 秒内核租约与 SoC 硬件保护会自动恢复原厂散热。"
     }
   },
   "event": {

@@ -216,7 +216,14 @@
     "cacheChip": "{{active}}% 活跃 · {{kept}}% 保留",
     "cacheChipTitle": "共享池 {{capacity}} 个位置，每请求 {{context}} 个位置，{{streams}} 路并发；快照存储 {{store}}",
     "cacheStoreBytes": "{{held}} / {{budget}} 字节",
-    "cacheStoreUnreported": "未报告"
+    "cacheStoreUnreported": "未报告",
+    "sparkbreezeEcLatch": "EC 锁死 · 0 RPM",
+    "sparkbreezeEcLatchTitle": "UEFI 热重启后 EC 邮箱锁死 — 请关机并拔掉电源线 60 秒",
+    "sparkbreezeFault": "风扇控制故障",
+    "sparkbreezeRpmDutyLevel": "风扇 {{rpm}} RPM · {{duty}}% · L{{level}}",
+    "sparkbreezeRpmDuty": "风扇 {{rpm}} RPM · {{duty}}%",
+    "sparkbreezeRpmOnly": "风扇 {{rpm}} RPM",
+    "sparkbreezeOff": "SparkBreeze · 已暂停"
   },
   "launcher": {
     "modelsUnavailable": "模型不可用",

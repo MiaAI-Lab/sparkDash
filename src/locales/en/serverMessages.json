@@ -99,6 +99,17 @@
     "nasUpsBattery": {
       "titleWarn": "UPS needs attention",
       "hint": "Turn the UPS output back on or take it off bypass, replace a worn battery, or reduce the load, so it can carry the NAS through an outage."
+    },
+    "sparkbreezeEcLatch": {
+      "title": "EC mailbox latched after UEFI MOK reboot",
+      "detail": "RTC and fan tachometer reads failed with 0 RPM after a warm reboot.",
+      "hint": "Run sudo poweroff, unplug the AC power cable for 60 seconds to discharge EC standby rails, then boot again."
+    },
+    "sparkbreezeError": {
+      "titleWarn": "SparkBreeze fan status is stale",
+      "titleCritical": "SparkBreeze fan controller fault",
+      "detail": "SparkBreeze reported a degraded state: {{reason}}.",
+      "hint": "Check spark-fan.service and /sys/devices/faux/dgx_spark_fan/status on the Spark. The 10 s kernel lease and SoC fail-safe revert fans to stock cooling automatically."
     }
   },
   "event": {

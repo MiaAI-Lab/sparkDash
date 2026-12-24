@@ -20,6 +20,7 @@ import { NasUpsPanel } from "./NasUpsPanel";
 import { NetworkPanel } from "./NetworkPanel";
 import { TailscalePanel } from "./TailscalePanel";
 import { AtticPanel } from "./AtticPanel";
+import { SparkBreezePanel } from "./SparkBreezePanel";
 import { LlmPanel } from "./LlmPanel";
 import { ComfyPanel } from "./ComfyPanel";
 import { RuntimesPanel } from "../ui/RuntimeChips";
@@ -157,6 +158,7 @@ export function SparkPage({
   const comfyOn = Boolean(spark.comfyMonitoring);
   const tailscaleOn = Boolean(spark.tailscaleMonitoring);
   const atticOn = Boolean(spark.atticMonitoring);
+  const sparkbreezeOn = Boolean(spark.sparkbreezeMonitoring);
   const showServices = llmOn || comfyOn;
   // Everything on one page: hardware and services together (no sub-tabs).
   const view: SparkView = showServices ? "all" : "resources";
@@ -342,6 +344,7 @@ export function SparkPage({
               {spark.kind !== "nas" && (
                 <GpuPanel
                   gpu={metrics.gpu}
+                  sparkbreeze={sparkbreezeOn ? (metrics.sparkbreeze ?? null) : null}
                   vramContext={showVramBreakdown ? vramContextFor(spark, fleet) : null}
                   sparkId={spark.id}
                   temperatureUnit={temperatureUnit}
@@ -479,6 +482,16 @@ export function SparkPage({
             {atticOn && (
               <Item order={9}>
                 <AtticPanel attic={metrics.attic ?? null} />
+              </Item>
+            )}
+            {sparkbreezeOn && (
+              <Item order={9}>
+                <SparkBreezePanel
+                  sparkId={spark.id}
+                  sparkbreeze={metrics.sparkbreeze ?? null}
+                  gpuClockCapMHz={metrics.gpu?.throttle?.clockCapMHz ?? null}
+                  temperatureUnit={temperatureUnit}
+                />
               </Item>
             )}
           </div>

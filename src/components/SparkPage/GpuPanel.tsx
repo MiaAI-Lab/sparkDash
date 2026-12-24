@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { GpuDevice, GpuMetrics, MetricGap } from "../../api/types";
+import type { GpuDevice, GpuMetrics, MetricGap, SparkBreezeMetrics } from "../../api/types";
 import { Sparkline } from "../ui/Sparkline";
 import { Panel } from "../ui/Panel";
 import { Ring } from "../ui/Ring";
@@ -23,6 +23,8 @@ import {
 
 interface GpuPanelProps {
   gpu: GpuMetrics | null;
+  /** Optional SparkBreeze EC fan telemetry when nvidia-smi reports no fan % on GB10. */
+  sparkbreeze?: SparkBreezeMetrics | null;
   /**
    * Draw the VRAM bars as an engine / system / free breakdown judged by
    * headroom (Settings → Detailed VRAM breakdown). null: the plain bar.
@@ -84,10 +86,30 @@ function tempColorFor(celsius: number, idle = "var(--color-text)"): string {
  * Fan, PCIe link and the throttle reasons of one card, as label / value rows. The fan and PCIe rows
  * show only when the server sent those readings (an NVIDIA card; "—" when the card has none).
  */
-function GpuCardFacts({ device: d, rowClass }: { device: GpuDevice; rowClass: string }) {
+function GpuCardFacts({
+  device: d,
+  rowClass,
+  sparkbreeze = null,
+}: {
+  device: GpuDevice;
+  rowClass: string;
+  sparkbreeze?: SparkBreezeMetrics | null;
+}) {
   const { t: tr } = useTranslation("spark");
-  const hasNvidiaReadings = "fanPct" in d || "pcie" in d;
+  const hasNvidiaReadings = "fanPct" in d || "pcie" in d || Boolean(sparkbreeze?.available && sparkbreeze.rpm);
   const link = pcieLinkText(d.pcie);
+  const fanDisplay = (() => {
+    const nv = formatFan(d.fanPct);
+    const sbRpm = sparkbreeze?.available ? sparkbreeze.rpm : null;
+    if (!sbRpm) return nv;
+    const avgDuty = sparkbreeze?.dutyPercent
+      ? Math.round((sparkbreeze.dutyPercent[0] + sparkbreeze.dutyPercent[1]) / 2)
+      : null;
+    const lvl = sparkbreeze?.level != null ? `L${sparkbreeze.level}` : null;
+    const suffix = [avgDuty != null ? `${avgDuty}%` : null, lvl].filter(Boolean).join(" · ");
+    const rpmText = `${sbRpm[0].toLocaleString("en-US")} / ${sbRpm[1].toLocaleString("en-US")} RPM`;
+    return suffix ? `${rpmText} (${suffix})` : rpmText;
+  })();
   // Literal keys per the i18n checker; the reason set is the closed ThrottleReason union.
   const throttleLabels = {
     thermal: tr("gpu.throttle.thermal"),
@@ -105,7 +127,7 @@ function GpuCardFacts({ device: d, rowClass }: { device: GpuDevice; rowClass: st
         <>
           <div className={rowClass} data-testid="gpu-fan">
             <span className="text-muted">{tr("gpu.fan")}</span>
-            <span className="font-tabular text-text">{formatFan(d.fanPct)}</span>
+            <span className="font-tabular text-text">{fanDisplay}</span>
           </div>
           <div className={rowClass} data-testid="gpu-pcie" title={tr("gpu.pcieLinkHelp")}>
             <span className="text-muted">{tr("gpu.pcieLink")}</span>
@@ -227,6 +249,7 @@ function GpuDeviceRow({
 
 export function GpuPanel({
   gpu,
+  sparkbreeze = null,
   vramContext = null,
   sparkId,
   temperatureUnit,
@@ -471,7 +494,7 @@ export function GpuPanel({
               {devices[0].name ?? "—"}
             </span>
           </div>
-          <GpuCardFacts device={devices[0]} rowClass="sp-gpu-meta__item" />
+          <GpuCardFacts device={devices[0]} rowClass="sp-gpu-meta__item" sparkbreeze={sparkbreeze} />
           {(gpu?.nvErrNoMemory ?? 0) > 0 && (
             <div
               className="sp-gpu-meta__item sp-gpu-meta__item--wide"

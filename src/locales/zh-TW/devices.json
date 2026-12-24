@@ -170,7 +170,21 @@
     "passwordSavedOffline": "密碼已加密儲存（主機離線時也可用）。",
     "passwordRequiredError": "使用密碼驗證的 Spark 需要密碼（加密儲存，主機可離線）。",
     "passwordFirstError": "請先輸入 SSH 密碼 — 即使主機離線也會儲存。",
-    "removeConfirm": "要移除 {{device}}「{{name}}」嗎？此操作無法復原。"
+    "removeConfirm": "要移除 {{device}}「{{name}}」嗎？此操作無法復原。",
+    "sparkbreeze": "SparkBreeze 風扇控制",
+    "sparkbreezeHelp": "透過 SSH 監控 SparkBreeze（/run/spark-fan/status.json、dgx_spark_fan sysfs 與 spark-fan.service），顯示雙鼓風機轉速與工作週期，切換五段 24/7 風扇曲線並管理選用 GB10 3.3 GHz CPU / 2.3 GHz GPU 能效上限。",
+    "sparkbreezeInstalled": "已安裝",
+    "sparkbreezeInstallConfirm": "要在 {{name}} 上安裝 SparkBreeze v1.0.0 嗎？這會編譯並簽署 dgx-spark-fan DKMS 核心模組並安裝 spark-fan.service，不會變動 CPU 或 GPU 時脈。",
+    "sparkbreezeInstallHint": "從 GitHub 下載並校驗 SHA-256 固定的 SparkBreeze v1.0.0 封存檔，編譯簽署 DKMS 模組並啟用 spark-fan.service。",
+    "sparkbreezeSudoPassword": "Sudo 密碼（已設定免密 sudo 時可留空）",
+    "sparkbreezeMokPassword": "一次性 UEFI MOK 密碼（8–16 字元，僅首次 Secure Boot 註冊需要）",
+    "sparkbreezeMokPlaceholder": "8–16 個字元（若已註冊 MOK 請留空）",
+    "sparkbreezeMokHint": "當啟用 Secure Boot 且尚未註冊本機 MOK 時，請輸入一次性密碼以排程匯入 mokutil，重啟後於藍色 UEFI 畫面完成註冊。註：若 MokManager 暖重啟導致 EC 鎖死（0 RPM），請執行 sudo poweroff 並拔除電源線 60 秒。",
+    "sparkbreezePasswordUnavailable": "如需輸入密碼，請透過 HTTPS 或本機開啟 sparkDash，或在設定中啟用明文 HTTP sudo 密碼選項。",
+    "sparkbreezeInstall": "安裝或更新 SparkBreeze",
+    "sparkbreezeInstalling": "正在安裝 SparkBreeze…",
+    "sparkbreezeInstallSuccess": "SparkBreeze v1.0.0 已安裝並啟動。",
+    "sparkbreezeInstallMokStaged": "SparkBreeze v1.0.0 已建置且 UEFI MOK（{{fp}}）已排程。請接上螢幕與鍵盤重啟以註冊 MOK；若暖重啟後風扇鎖在 0 RPM，請關機並拔除 AC 電源線 60 秒。"
   },
   "test": {
     "allPassed": "所有必要能力皆已通過。",
@@ -358,7 +372,9 @@
     "commandAria": "要在 Spark 上執行的指令",
     "copied": "已複製",
     "copy": "複製",
-    "refreshError": "無法重新整理"
+    "refreshError": "無法重新整理",
+    "sparkbreezePreset": "2,300 MHz 預設",
+    "sparkbreezePresetHint": "SparkBreeze 實測 GB10 GPU 能效時脈上限（2,300 MHz）"
   },
   "nasOptions": {
     "title": "NAS 監控",

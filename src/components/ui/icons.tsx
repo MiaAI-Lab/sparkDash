@@ -585,3 +585,16 @@ export function SparkleIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Dual-blower / fan icon for SparkBreeze cooling telemetry. */
+export function FanIcon({ className }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <circle cx="12" cy="12" r="2.2" />
+      <path d="M12 9.8C12 6 9.5 3 7 4.2 5 5.2 6.2 8.8 9.8 11" />
+      <path d="M14.2 12c3.8 0 6.8-2.5 5.6-5-1-2-4.6-.8-6.8 2.8" />
+      <path d="M12 14.2c0 3.8 2.5 6.8 5 5.6 2-1 .8-4.6-2.8-6.8" />
+      <path d="M9.8 12C6 12 3 14.5 4.2 17c1 2 4.6.8 6.8-2.8" />
+    </svg>
+  );
+}

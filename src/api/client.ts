@@ -69,6 +69,8 @@ import type {
   StorageQuarantineItem,
   StorageQuarantineResult,
   StorageAdvice,
+  AtticMetrics,
+  SparkBreezeMetrics,
   UpdateStatus,
 } from "./types";
 import { authHeaders, reportAuthRequired } from "./authToken";
@@ -1226,4 +1228,70 @@ export function fetchAtticInstallFlags(id: string): Promise<{ passwordAllowed: b
 
 export function fetchAtticInstallStatus(id: string): Promise<{ installed: boolean | null }> {
   return apiFetch(`/api/sparks/${encodeURIComponent(id)}/attic/status`);
+}
+
+// ─── SparkBreeze fan controller & optional GB10 efficiency caps ───
+export function fetchSparkBreezeInstallFlags(
+  id: string
+): Promise<{ passwordAllowed: boolean; plainPasswordAllowed: boolean }> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/install`);
+}
+
+export function fetchSparkBreezeStatus(id: string): Promise<{
+  supported: boolean;
+  reason?: string;
+  installed: boolean | null;
+  status: SparkBreezeMetrics | null;
+  passwordAllowed: boolean;
+  plainPasswordAllowed: boolean;
+}> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/status`);
+}
+
+export function installSparkBreeze(
+  id: string,
+  opts: { sudoPassword?: string; mokPassword?: string } = {}
+): Promise<{ success: boolean; mode: "live" | "mok-staged"; mokFingerprint: string | null }> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/install`, {
+    method: "POST",
+    body: JSON.stringify({
+      confirm: true,
+      ...(opts.sudoPassword ? { sudoPassword: opts.sudoPassword } : {}),
+      ...(opts.mokPassword ? { mokPassword: opts.mokPassword } : {}),
+    }),
+  });
+}
+
+export function controlSparkBreezeService(
+  id: string,
+  action: "start" | "stop" | "restart",
+  sudoPassword?: string
+): Promise<{ success: boolean; state: string }> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/service`, {
+    method: "POST",
+    body: JSON.stringify({ action, ...(sudoPassword ? { sudoPassword } : {}) }),
+  });
+}
+
+export function applySparkBreezeClockCaps(
+  id: string,
+  opts: { persist?: boolean; sudoPassword?: string } = {}
+): Promise<{ success: boolean; applied: boolean; persist: boolean }> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/clock-caps`, {
+    method: "PUT",
+    body: JSON.stringify({
+      persist: Boolean(opts.persist),
+      ...(opts.sudoPassword ? { sudoPassword: opts.sudoPassword } : {}),
+    }),
+  });
+}
+
+export function resetSparkBreezeClockCaps(
+  id: string,
+  sudoPassword?: string
+): Promise<{ success: boolean; applied: boolean; persist: boolean }> {
+  return apiFetch(`/api/sparks/${encodeURIComponent(id)}/sparkbreeze/clock-caps`, {
+    method: "DELETE",
+    ...(sudoPassword ? { body: JSON.stringify({ sudoPassword }) } : {}),
+  });
 }

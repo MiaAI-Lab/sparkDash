@@ -176,7 +176,11 @@
     "noSamples": "No temperature samples in this range.",
     "chartAria": "GPU temperature history",
     "fleetAverage": "Fleet average",
-    "nowAxis": "now"
+    "nowAxis": "now",
+    "fanRpmDutyLevel": "Fans {{rpm}} RPM ({{duty}}% · L{{level}})",
+    "fanRpmOnly": "Fans {{rpm}} RPM",
+    "nvmeNow": "NVMe {{temperature}}°C",
+    "mlx5Now": "ConnectX {{temperature}}°C"
   },
   "kiosk": {
     "gpu": "GPU",
