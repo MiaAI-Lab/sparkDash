@@ -3888,6 +3888,14 @@ export class LlmProbe {
     const promptMap = readByModel("lemonade_model_prompt_tokens_total");
     const inputMap = readByModel("lemonade_model_input_tokens_total");
     const cacheMap = readByModel("lemonade_model_cache_tokens_total");
+    // Live per-request generation rate, reported by the engine's own gauge.
+    // The cumulative counters above credit only at request completion, so a
+    // one-poll window delta is 0 during a long request and spikes on completion
+    // (e.g. ~10k tok/s) — never a meaningful live rate. The gauge is the engine's
+    // own live number and is absent when no request is in flight.
+    const tpsMap = readByModel("lemonade_model_tokens_per_second");
+    let liveGauge = 0;
+    for (const v of tpsMap.values()) liveGauge = Math.max(liveGauge, v);
 
     const modelKeys = new Set([...outMap.keys(), ...promptMap.keys(), ...inputMap.keys(), ...cacheMap.keys()]);
     if (modelKeys.size === 0) return false;
@@ -3952,21 +3960,38 @@ export class LlmProbe {
 
       if (dtSec > 0 && dtSec < 10) {
         const perSec = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
-        this.generationTps = perSec(dOut);
+        // Live generation rate from the engine's own gauge. The cumulative
+        // counters credit only at request completion, so the window delta is
+        // 0 during a long request and a huge one-shot spike on completion;
+        // neither reflects active use. The gauge is absent when no request is
+        // in flight, which maps to idle (0) rather than a burst.
+        if (liveGauge > 0) {
+          this.generationTps = Math.round(liveGauge * 100) / 100;
+          this.generationTpsSource = "gauge";
+          this.decodeActive = true;
+        } else {
+          this.generationTps = 0;
+          this.generationTpsSource = null;
+          this.decodeActive = false;
+        }
         this.prefillTps = perSec(inputMap.size > 0 ? dComputed : dPrompt);
         this.uncachedPrefillTps = inputMap.size > 0 ? perSec(dComputed) : null;
         this.cachedPrefillTps = sawCached ? perSec(dCached) : null;
-        this.decodeActive = this.generationTps > 0;
         this.prefillActive = this.prefillTps > 0;
-        this.generationTpsSource = this.decodeActive ? "window" : null;
       } else {
-        this.generationTps = 0;
+        if (liveGauge > 0) {
+          this.generationTps = Math.round(liveGauge * 100) / 100;
+          this.generationTpsSource = "gauge";
+          this.decodeActive = true;
+        } else {
+          this.generationTps = 0;
+          this.generationTpsSource = null;
+          this.decodeActive = false;
+        }
         this.prefillTps = 0;
         this.uncachedPrefillTps = inputMap.size > 0 ? 0 : null;
         this.cachedPrefillTps = sawCached ? 0 : null;
-        this.decodeActive = false;
         this.prefillActive = false;
-        this.generationTpsSource = null;
       }
     }
 

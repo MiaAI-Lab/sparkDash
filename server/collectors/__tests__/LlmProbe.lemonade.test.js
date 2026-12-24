@@ -64,12 +64,15 @@ lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 117
 lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 90
 lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 226
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 109
+lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 40
 `;
   const second = await probe.probe();
   assert.equal(second.totalOutputTokens, 90);
   assert.equal(second.totalPromptTokens, 226);
   assert.equal(second.totalCachedTokens, 109);
-  assert.ok(second.generationTps >= 38 && second.generationTps <= 42, `got ${second.generationTps}`);
+  assert.equal(second.generationTps, 40, "live rate comes from the engine gauge, not the cumulative-counter delta");
+  assert.equal(second.generationTpsSource, "gauge");
+  assert.equal(second.decodeActive, true);
   assert.ok(second.prefillTps >= 48 && second.prefillTps <= 52, `got ${second.prefillTps}`);
   assert.ok(second.cachedPrefillTps >= 48 && second.cachedPrefillTps <= 52, `got ${second.cachedPrefillTps}`);
 
@@ -87,6 +90,47 @@ lemonade_model_cache_tokens_total{model_name="Catalog-A"} 0
   assert.equal(afterUnload.totalOutputTokens, 100);
   assert.equal(afterUnload.totalPromptTokens, 246);
   assert.equal(afterUnload.totalCachedTokens, 109);
+});
+
+test("Lemonade reports 0.0 tok/s during a long request and no burst on completion (#live-rate)", async () => {
+  // A long-running streaming request: cumulative counters stay flat while the
+  // engine's per-request gauge reports the live rate.
+  let metrics = `
+lemonade_model_loaded{model_name="Qwen4-35B-A3B-Gufo"} 1
+lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 100
+lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 50
+lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 150
+lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
+lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
+`;
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 13305);
+  probe._fetch = lemonadeFetch({ metricsFn: () => metrics });
+
+  const first = await probe.probe();
+  assert.equal(first.generationTps, 0, "first poll seeds baseline");
+
+  // 20 s of active generation: counters flat, gauge present → live rate.
+  probe.lastProbeTime -= 20_000;
+  const active = await probe.probe();
+  assert.equal(active.generationTps, 72.5, "engine gauge reflects active use");
+  assert.equal(active.generationTpsSource, "gauge");
+  assert.equal(active.decodeActive, true);
+
+  // Request completes between polls: the counter credits the batch at once and
+  // the gauge disappears. The panel must not show a one-shot burst — idle is 0.
+  probe.lastProbeTime -= 1000;
+  metrics = `
+lemonade_model_loaded{model_name="Qwen4-35B-A3B-Gufo"} 1
+lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 100
+lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 1050
+lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 1050
+lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
+`;
+  const done = await probe.probe();
+  assert.equal(done.generationTps, 0, "no completion-burst, even though the counter credited a batch");
+  assert.equal(done.generationTpsSource, null);
+  assert.equal(done.decodeActive, false);
+  assert.equal(done.totalOutputTokens, 1050, "lifetime totals still credit the completion");
 });
 
 test("Lemonade marks poll unmeasured and leaves totalOutputTokens null when /metrics fails (#444)", async () => {
