@@ -274,9 +274,12 @@
 
 /* Spark card */
 .ov .ov-sc {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  grid-row: span 7;
+  row-gap: 12px;
+  align-content: start;
   min-width: 0;
   padding: 16px;
   transition: border-color 0.2s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
@@ -574,12 +577,17 @@
   }
 }
 .ov .ov-foot {
-  margin-top: auto;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.ov .ov-foot__row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-border);
 }
 .ov .ov-kv {
   display: flex;
@@ -599,14 +607,37 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.ov .ov-chips:not(:empty) {
-  margin-top: auto;
-}
-.ov .ov-chips:not(:empty) + .ov-foot {
-  margin-top: 0;
+.ov .ov-chips {
+  align-self: start;
 }
 .ov .ov-chips:empty {
-  display: none;
+  min-height: 0;
+}
+.ov .ov-sc__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ov .ov-sc__perf {
+  min-width: 0;
+  align-self: start;
+}
+.ov .ov-sc__off {
+  grid-row: 2 / -1;
+}
+.ov .ov-runtimes--empty,
+.ov .ov-foot--empty {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.ov .ov-models {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  align-self: start;
 }
 
 /* Side cards */

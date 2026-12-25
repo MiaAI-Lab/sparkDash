@@ -2,7 +2,7 @@ import { PlatformBadge, gapFor, honestValue, useThrottleDetail } from "../ui/pla
 import { RuntimeChips } from "../ui/RuntimeChips";
 import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { GpuDevice, NasDrive, SparkSnapshot } from "../../api/types";
+import type {GpuDevice, NasDrive, SparkSnapshot, MacRuntime } from "../../api/types";
 import { classifyUpsStatus, driveTempTone } from "../../shared/nasDefaults";
 import { resolveSparkRole } from "../../api/sparkRole";
 import { usableHead } from "../../shared/sparkHead";
@@ -12,7 +12,7 @@ import { measuredGenerationTps } from "../../shared/llmRate";
 import { formatDiskSize, formatMb } from "../../shared/formatBytes";
 import { shortProcessName } from "../../shared/processName";
 import { shortGpuName } from "../../shared/gpuName";
-import { mainFilesystem, metricsView } from "../../shared/mainFilesystem";
+import { listVisibleFilesystems, mainFilesystem, metricsView } from "../../shared/mainFilesystem";
 import { Tag } from "../ui/Tag";
 import { HealthChips, worstSeverity } from "../ui/HealthFindings";
 import { AppLink } from "../ui/AppLink";
@@ -196,8 +196,11 @@ function SparkCardImpl({
   const power = gpu?.power;
   // Apple publishes no power limits, so a Mac's bars scale to the highest draw
   // seen instead (see shared/powerPeak.ts). NVIDIA hosts keep draw / limit.
-  const macGpuPower = spark.kind === "mac" ? (power?.draw ?? 0) : 0;
-  const gpuPeak = usePowerPeak(spark.id, "gpu", macGpuPower);
+  const uncapGpuPower =
+    spark.kind === "mac" || gpu?.metricAvailability?.powerLimit === false || !(power && power.limit > 0)
+      ? (power?.draw ?? 0)
+      : 0;
+  const gpuPeak = usePowerPeak(spark.id, "gpu", uncapGpuPower);
   const cpuPeak = usePowerPeak(spark.id, "cpu", cpuMetrics?.draw ?? 0);
   // Mac units: a metric the node cannot measure (powermetrics needs root) is a
   // declared gap, never a 0.
@@ -230,6 +233,11 @@ function SparkCardImpl({
   const rootDisk =
     (spark.kind === "nas" ? mainFilesystem(storageRows.filter((d) => d.label !== "/"), metricsView) : null) ??
     mainFilesystem(spark.metrics.storage, metricsView);
+  const visibleDisks = listVisibleFilesystems(
+    storageRows.filter((d) => !d.disabled && (spark.kind !== "nas" || d.label !== "/")),
+    metricsView
+  );
+  const cardDisks = visibleDisks.length > 0 ? visibleDisks : rootDisk ? [rootDisk] : [];
 
   const comfy = spark.comfyMonitoring ? spark.metrics?.comfy : undefined;
   const hermes = spark.hermes;
@@ -319,16 +327,22 @@ function SparkCardImpl({
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
   // Engines that report requests (TensorFold, Strata, …) used to hide their parallelism behind
   // "N running": a unit set to --parallel 4 and one set to 8 read the same. Name the capacity too.
-  const parallel = llm && llm.slotsTotal > 0 ? llm.slotsTotal : null;
+  const onlineLlms = llmList.filter((entry) => entry.available);
+  const totalSlots = onlineLlms.reduce((sum, entry) => sum + (entry.slotsTotal > 0 ? entry.slotsTotal : 0), 0);
+  const parallel = totalSlots > 0 ? totalSlots : null;
+  const anyReqReported = onlineLlms.some((entry) => entry.requestsRunning != null);
+  const totalRunning = onlineLlms.reduce((sum, entry) => sum + (entry.requestsRunning ?? entry.slotsActive ?? 0), 0);
+  const anyWaitReported = onlineLlms.some((entry) => entry.requestsWaiting != null);
+  const totalWaiting = onlineLlms.reduce((sum, entry) => sum + (entry.requestsWaiting ?? 0), 0);
   const llmChip = llm
-    ? llm.requestsRunning != null
-      ? t("card.requestStatus", { running: llm.requestsRunning, waiting: llm.requestsWaiting == null ? t("card.queueUnknown") : t("card.queued", { count: llm.requestsWaiting }), slots: parallel == null ? "" : t("card.slots", { count: parallel }) })
-      : llm.slotsTotal > 0
-        ? t("card.activeSlots", { active: llm.slotsActive ?? "?", total: llm.slotsTotal })
+    ? anyReqReported
+      ? t("card.requestStatus", { running: totalRunning, waiting: !anyWaitReported ? t("card.queueUnknown") : t("card.queued", { count: totalWaiting }), slots: parallel == null ? "" : t("card.slots", { count: parallel }) })
+      : parallel != null
+        ? t("card.activeSlots", { active: onlineLlms.some((entry) => entry.slotsActive != null) ? totalRunning : "?", total: parallel })
         : null
     : null;
   const llmChipTitle =
-    parallel != null && llm?.requestsRunning != null ? t("card.parallelRequests", { count: parallel }) : undefined;
+    parallel != null && anyReqReported ? t("card.parallelRequests", { count: parallel }) : undefined;
   // TensorFold's shared cache: how much of the pool is reserved and how much is kept, from the
   // engine's own accounting. Absent for engines or builds that report no cache group.
   const cache = llm?.cache;
@@ -503,10 +517,9 @@ function SparkCardImpl({
         {spark.lanIp ? <span className="ov-sc__ip mono">{spark.lanIp}</span> : null}
       </div>
 
-      {online ? <HealthChips findings={spark.health} /> : null}
-
       {!online || (!gpu && !isNas) ? (
         <div className="ov-sc__off">
+          {online ? <HealthChips findings={spark.health} /> : null}
           <span>{online ? t("card.waitingForMetrics") : t("card.hostUnreachable")}</span>
           {!online && spark.kind === "host" ? (
             <button
@@ -525,6 +538,7 @@ function SparkCardImpl({
       ) : (
         <>
           <div className="ov-sc__body">
+            <HealthChips findings={spark.health} />
             <div className="ov-sc__stats">
               {um?.memoryPressure !== undefined ? (
                 <MacPhysicalMemoryBar memory={um} />
@@ -581,10 +595,10 @@ function SparkCardImpl({
                         macPower!.muted
                           ? macPower!.text
                           : gpuPeak > 0
-                            ? `${macPower!.text} · ${t("card.peak", { watts: Math.round(gpuPeak) })}`
+                            ? `${macPower!.text} · ${t("card.peak", { watts: formatPeakWatts(gpuPeak) })}`
                             : macPower!.text
                       }
-                      title={macPower!.muted ? macPower!.title : t("card.powerPeakScale", { peak: Math.round(gpuPeak) })}
+                      title={macPower!.muted ? macPower!.title : t("card.powerPeakScale", { peak: formatPeakWatts(gpuPeak) })}
                       pct={macPower!.muted ? 0 : powerPeakPercent(power?.draw ?? 0, gpuPeak)}
                       color="var(--color-violet)"
                       sub={
@@ -593,12 +607,34 @@ function SparkCardImpl({
                           : null
                       }
                     />
-                  ) : (
+                  ) : gpu.metricAvailability?.powerDraw !== false && (gpu.metricAvailability?.powerLimit === false || !(power && power.limit > 0)) ? (
                     <Bar
                       label={t("card.gpuPower")}
-                      caption={gpu.metricAvailability?.powerDraw === false ? "—" : `${power?.draw ?? 0} / ${gpu.metricAvailability?.powerLimit === false ? "—" : power?.limit ?? 0} W`}
-                      pct={gpu.metricAvailability?.powerDraw === false ? 0 : powerPct}
+                      caption={
+                        gpuPeak > 0
+                          ? `${Math.round(power?.draw ?? 0)} W · ${t("card.peak", { watts: formatPeakWatts(gpuPeak) })}`
+                          : `${Math.round(power?.draw ?? 0)} W`
+                      }
+                      title={gpuPeak > 0 ? t("card.powerPeakScale", { peak: formatPeakWatts(gpuPeak) }) : undefined}
+                      pct={powerPeakPercent(power?.draw ?? 0, gpuPeak)}
                       color="var(--color-violet)"
+                      sub={
+                        (power?.systemDraw ?? 0) > 0
+                          ? { label: t("card.systemPower"), value: `${Math.round(power!.systemDraw!)} W` }
+                          : null
+                      }
+                    />
+                  ) : gpu.metricAvailability?.powerDraw === false ? null : (
+                    <Bar
+                      label={t("card.gpuPower")}
+                      caption={`${Math.round(power?.draw ?? 0)} / ${Math.round(power?.limit ?? 0)} W`}
+                      pct={powerPct}
+                      color="var(--color-violet)"
+                      sub={
+                        (power?.systemDraw ?? 0) > 0
+                          ? { label: t("card.systemPower"), value: `${Math.round(power!.systemDraw!)} W` }
+                          : null
+                      }
                     />
                   )}
                 </>
@@ -631,6 +667,7 @@ function SparkCardImpl({
               ) : null}
             </div>
           </div>
+          <div className="ov-sc__perf">
           {showLauncher ? <ModelLauncher spark={spark} onOpen={onSelect} busy={loadingHint} busyHolders={gpuHolders.length > 0} suggestWorkerRole={suggestWorkerRole} freeMb={memTotal > 0 ? memAvail : null} lowFreeMb={HEADROOM_THRESHOLDS_MB[memoryModel].low} /> : null}
           {role === "worker" ? (
             <div className="ov-launch ov-launch--worker">
@@ -742,41 +779,89 @@ function SparkCardImpl({
               </div>
             </div>
           ) : null}
+          </div>
           {chips}
           {/* Mac agent units report what is serving from the node's process table.
               null means this transport has no inventory: show nothing rather than
               an empty row that reads as "nothing serving". */}
-          {Array.isArray(spark.metrics.runtimes) ? (
-            <div className="ov-runtimes" data-testid="spark-card-runtimes">
-              <div className="eyebrow">
-                {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnreachable") : hardwareT("macRuntime.runtimes")}
+          {(() => {
+            if (Array.isArray(spark.metrics.runtimes)) {
+              return (
+                <div className="ov-runtimes" data-testid="spark-card-runtimes">
+                  <div className="eyebrow">
+                    {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnreachable") : hardwareT("macRuntime.runtimes")}
+                  </div>
+                  {spark.metrics.runtimes.length > 0 ? (
+                    <RuntimeChips runtimes={spark.metrics.runtimes} />
+                  ) : (
+                    <span className="text-muted">
+                      {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnknown") : hardwareT("macRuntime.nothingServing")}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+            if (!online || spark.kind === "mac" || role === "worker") return <div className="ov-runtimes ov-runtimes--empty" aria-hidden="true" />;
+            const derived: MacRuntime[] = [
+              ...onlineLlms.map((entry, idx) => ({
+                name: backendLabel(entry.backend) ?? entry.backend ?? "LLM",
+                label: backendLabel(entry.backend) ?? entry.backend ?? "LLM",
+                role: "server" as const,
+                pid: entry.port ?? idx,
+                command: entry.backend ?? "llm",
+                script: null,
+                port: entry.port ?? null,
+                model: entry.modelId ?? null,
+                state: ((entry.slotsActive ?? 0) > 0 || entry.generationTps > 0 || (entry.requestsRunning ?? 0) > 0 ? "serving" : "listening") as "serving" | "listening",
+                detectedBy: "probe" as const,
+              })),
+              ...(spark.comfyMonitoring
+                ? [{
+                    name: "ComfyUI",
+                    label: "ComfyUI",
+                    role: "server" as const,
+                    pid: spark.comfyPort ?? 8188,
+                    command: "comfyui",
+                    script: null,
+                    port: spark.comfyPort ?? 8188,
+                    model: comfy?.activeJob?.title ?? null,
+                    state: (!comfy?.available ? "stopped" : (comfy.queueRunning ?? 0) > 0 ? "serving" : "listening") as "serving" | "listening" | "stopped",
+                    detectedBy: "probe" as const,
+                  }]
+                : []),
+            ];
+            if (derived.length === 0) return <div className="ov-runtimes ov-runtimes--empty" aria-hidden="true" />;
+            return (
+              <div className="ov-runtimes" data-testid="spark-card-runtimes">
+                <div className="eyebrow">{hardwareT("macRuntime.runtimes")}</div>
+                <RuntimeChips runtimes={derived} />
               </div>
-              {spark.metrics.runtimes.length > 0 ? (
-                <RuntimeChips runtimes={spark.metrics.runtimes} />
-              ) : (
-                <span className="text-muted">
-                  {spark.metrics.agentOnline === false ? hardwareT("macRuntime.runtimesAgentUnknown") : hardwareT("macRuntime.nothingServing")}
-                </span>
-              )}
-            </div>
-          ) : null}
-          {rootDisk ? (
+            );
+          })()}
+          {cardDisks.length > 0 ? (
             <div className="ov-foot">
-              <div className="ov-kv">
-                <span>{t("card.storage")}</span>
-                <b
-                  className="mono"
-                  title={t("card.storageUsed", { used: fmtStorage(rootDisk.used, true), total: fmtStorage(rootDisk.total, true), percentage: Math.round(rootDisk.percentage) })}
-                >
-                  {formatDiskSize(rootDisk.used)} / {formatDiskSize(rootDisk.total)}
-                </b>
-              </div>
-              <div className="ov-kv">
-                <span>{t("card.storageAvailable")}</span>
-                <b className="mono">{fmtStorage(rootDisk.available ?? Math.max(0, rootDisk.total - rootDisk.used), true)}</b>
-              </div>
+              {cardDisks.map((disk, idx) => (
+                <div className="ov-foot__row" key={disk.device || disk.label || idx}>
+                  <div className="ov-kv">
+                    <span>{cardDisks.length > 1 ? `${idx === 0 ? t("card.storage") + " · " : ""}${disk.label || disk.device}` : t("card.storage")}</span>
+                    <b
+                      className="mono"
+                      title={t("card.storageUsed", { used: fmtStorage(disk.used, true), total: fmtStorage(disk.total, true), percentage: Math.round(disk.percentage) })}
+                    >
+                      {formatDiskSize(disk.used)} / {formatDiskSize(disk.total)}
+                    </b>
+                  </div>
+                  <div className="ov-kv">
+                    <span>{idx === 0 ? t("card.storageAvailable") : " "}</span>
+                    <b className="mono">{fmtStorage(disk.available ?? Math.max(0, disk.total - disk.used), true)}</b>
+                  </div>
+                </div>
+              ))}
             </div>
-          ) : null}
+          ) : (
+            <div className="ov-foot ov-foot--empty" aria-hidden="true" />
+          )}
+          <div className="ov-models">
           {modelText ? (
             <div className="ov-modelrow" title={modelTitle}>
               <code>{modelText}</code>
@@ -791,12 +876,23 @@ function SparkCardImpl({
           {online && role !== "worker" && [...new Set([
             ...llmList.filter((entry) => entry.available).flatMap((entry) => entry.models?.length ? entry.models : entry.modelId ? [entry.modelId] : []),
             ...(spark.metrics.residentModels ?? []).map((entry) => entry.modelId),
-          ])].filter((name) => name !== modelText).map((name) => (
-            <div className="ov-modelrow" key={name} title={t("card.loadedModelTitle", { name })}>
-              <code>{name}</code>
-              <span className="ov-modelrow__ctx">{t("card.loaded")}</span>
-            </div>
-          ))}
+          ])].filter((name) => name !== modelText).map((name) => {
+            const ep = llmList.find((entry) => entry.available && (entry.modelId === name || entry.models?.includes(name)));
+            const epCtx = ep ? formatCtx(ep.contextLength) : null;
+            const epEngine = ep ? (backendLabel(ep.backend) ?? ep.backend ?? "LLM") : null;
+            const epTps = ep && ep.generationTps > 0 ? `${Math.round(ep.generationTps)} ${t("card.tokPerSecond")}` : null;
+            const rightLabel = [epTps, epCtx].filter(Boolean).join(" · ") || t("card.loaded");
+            const rowTitle = ep
+              ? `${name} · ${epEngine}${ep.port ? ` :${ep.port}` : ""}${epCtx ? ` · ${epCtx}` : ""}`
+              : t("card.loadedModelTitle", { name });
+            return (
+              <div className="ov-modelrow" key={name} title={rowTitle}>
+                <code>{name}</code>
+                <span className="ov-modelrow__ctx">{rightLabel}</span>
+              </div>
+            );
+          })}
+          </div>
         </>
       )}
 

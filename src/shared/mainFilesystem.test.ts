@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "./mainFilesystem.fixtures.json";
-import { isSystemMount, mainFilesystem, metricsView, statusView } from "./mainFilesystem";
+import { isSystemMount, listVisibleFilesystems, mainFilesystem, metricsView, statusView } from "./mainFilesystem";
 
 interface Row {
   device: string;
@@ -49,5 +49,23 @@ describe("mainFilesystem", () => {
       expect(isSystemMount(mount)).toBe(false);
     }
     expect(isSystemMount(undefined)).toBe(true);
+  });
+});
+
+describe("Windows drive mounts and listVisibleFilesystems", () => {
+  const winDrives = [
+    { device: "F:", label: "F: COM", total: 2861571 },
+    { device: "C:", label: "C: SYS", total: 976644 },
+    { device: "D:", label: "D: TOOL", total: 1907712 },
+  ];
+
+  it("picks C: as the main filesystem on Windows hosts", () => {
+    const picked = mainFilesystem(winDrives, metricsView);
+    expect(picked?.device).toBe("C:");
+  });
+
+  it("lists all non-system deduplicated drives with C: first", () => {
+    const listed = listVisibleFilesystems(winDrives, metricsView);
+    expect(listed.map((d) => d.device)).toEqual(["C:", "D:", "F:"]);
   });
 });
