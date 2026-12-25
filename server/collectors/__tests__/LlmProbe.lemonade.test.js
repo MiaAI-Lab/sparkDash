@@ -12,6 +12,7 @@ lemonade_model_output_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4
 lemonade_model_prompt_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 26
 lemonade_model_cache_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 9
 lemonade_model_output_tokens{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 10
+lemonade_model_prompt_tokens{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 10
 `;
 
 function lemonadeFetch({ metricsFn, models = ["Catalog-A", "Qwen4-35B-A3B-Gufo"], requested = [] }) {
@@ -67,6 +68,7 @@ lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 226
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 109
 lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 40
 lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 32
+lemonade_model_prompt_tokens{model_name="Qwen4-35B-A3B-Gufo"} 110
 `;
   const second = await probe.probe();
   assert.equal(second.totalOutputTokens, 90);
@@ -125,6 +127,7 @@ lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 150
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
 lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 150
 lemonade_model_input_tokens{model_name="Qwen4-35B-A3B-Gufo"} 130
+lemonade_model_prompt_tokens{model_name="Qwen4-35B-A3B-Gufo"} 200
 lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
 `;
   const active = await probe.probe();

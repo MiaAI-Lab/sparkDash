@@ -279,6 +279,7 @@ export class LlmProbe {
     /** Per-model Lemonade Prometheus baselines and monotonic session accumulators (#444). */
     this._lemonadePrev = new Map();
     this._lemonadePrevReq = null;
+    this._lemonadePrevPromptReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -843,6 +844,7 @@ export class LlmProbe {
     this._rexl3PrevComputed = null;
     this._lemonadePrev = new Map();
     this._lemonadePrevReq = null;
+    this._lemonadePrevPromptReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -3914,6 +3916,17 @@ export class LlmProbe {
       this._lemonadePrevReq != null &&
       (reqOutSum !== this._lemonadePrevReq.output || reqInSum !== this._lemonadePrevReq.input);
     this._lemonadePrevReq = { output: reqOutSum, input: reqInSum };
+    // Per-request prompt gauge (the latest request's processed prompt tokens).
+    // Unlike the cumulative counters — which credit only at request completion —
+    // this gauge moves continuously during prefill: a live prefill rate is just
+    // the change over the poll window.
+    const reqPrompt = readByModel("lemonade_model_prompt_tokens");
+    let reqPromptSum = 0;
+    for (const v of reqPrompt.values()) reqPromptSum += v;
+    const reqPromptDelta = this._lemonadePrevPromptReq != null
+      ? reqPromptSum - this._lemonadePrevPromptReq
+      : 0;
+    this._lemonadePrevPromptReq = reqPromptSum;
 
     const modelKeys = new Set([...outMap.keys(), ...promptMap.keys(), ...inputMap.keys(), ...cacheMap.keys()]);
     if (modelKeys.size === 0) return false;
@@ -3992,7 +4005,11 @@ export class LlmProbe {
           this.generationTpsSource = null;
         }
         this.decodeActive = reqActivity;
-        this.prefillTps = perSec(inputMap.size > 0 ? dComputed : dPrompt);
+        // Live prefill rate from the per-request prompt gauge. The cumulative
+        // input/prompt counters (dComputed/dPrompt) freeze during the request and
+        // credit at completion, so they read 0.0 mid-prefill — not a live rate.
+        // The per-request gauge moves continuously, so its window delta is the rate.
+        this.prefillTps = reqPromptDelta > 0 ? perSec(reqPromptDelta) : 0;
         this.uncachedPrefillTps = inputMap.size > 0 ? perSec(dComputed) : null;
         this.cachedPrefillTps = sawCached ? perSec(dCached) : null;
         this.prefillActive = this.prefillTps > 0;
