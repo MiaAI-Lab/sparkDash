@@ -733,7 +733,8 @@ def parse_powermetrics_temperatures(text: str) -> dict[str, object]:
 
 
 def _smc_temperature_text_from_reader() -> str:
-    """Read AppleSMC float keys and render them as powermetrics die lines.
+    """Read AppleSMC float keys and render temperatures as powermetrics die lines,
+    while recording whole-system power (PSTR/PDTR) in Watts.
 
     Apple Silicon powermetrics has no die-temperature format strings. The same
     OS power controller still exposes Tp/Te/Ts (CPU) and Tg (GPU) floats. Those
@@ -741,7 +742,7 @@ def _smc_temperature_text_from_reader() -> str:
     `parse_powermetrics_temperatures` remains the only parser. Failures return
     "" — never a guessed number.
     """
-    global _SMC_KEYS
+    global _SMC_KEYS, _SMC_LAST_POWER_W
     try:
         import ctypes
         import ctypes.util
@@ -878,8 +879,17 @@ def _smc_temperature_text_from_reader() -> str:
 
         cpu = average_floats(cpu_keys)
         gpu = average_floats(gpu_keys)
+        system_power = None
+        for pkey in ("PSTR", "PDTR"):
+            info = read_info(pkey)
+            raw = read_bytes(pkey, info) if info is not None else None
+            if info is not None and info.data_size == 4 and info.data_type.to_bytes(4, "big") == b"flt " and raw and len(raw) >= 4:
+                val = struct.unpack("<f", raw[:4])[0]
+                if 0 < val < 1000:
+                    system_power = round(val, 1)
+                    break
     except Exception:
-        cpu = gpu = None
+        cpu = gpu = system_power = None
     finally:
         try:
             iokit.IOServiceClose(conn.value)
@@ -887,12 +897,19 @@ def _smc_temperature_text_from_reader() -> str:
         except OSError:
             pass
 
+    with _SMC_POWER_LOCK:
+        _SMC_LAST_POWER_W = system_power
+
     lines = []
     if cpu is not None:
         lines.append(f"CPU die temperature: {cpu:.2f} C")
     if gpu is not None:
         lines.append(f"GPU die temperature: {gpu:.2f} C")
     return "\n".join(lines)
+
+
+_SMC_POWER_LOCK = threading.Lock()
+_SMC_LAST_POWER_W: float | None = None
 
 
 def read_smc_temperature_text(timeout: float = 4.0) -> str:
@@ -924,6 +941,395 @@ def read_smc_temperature_text(timeout: float = 4.0) -> str:
         if _SMC_READ is not None and _SMC_READ[0] is thread:
             _SMC_READ = None
         return box.get("text", "")
+
+
+def last_smc_system_power_w() -> float | None:
+    """Most recent AppleSMC PSTR/PDTR system power reading in Watts."""
+    with _SMC_POWER_LOCK:
+        return _SMC_LAST_POWER_W
+
+
+# ─── non-root Apple Silicon IOReport telemetry ───────────────────────────────
+
+_GPU_FREQ_TABLE_MHz: list[float] | None = None
+
+
+def _load_gpu_freq_table_mhz() -> list[float]:
+    """Read Apple Silicon GPU DVFS frequency table (MHz) from IORegistry pmgr."""
+    global _GPU_FREQ_TABLE_MHz
+    if _GPU_FREQ_TABLE_MHz is not None:
+        return _GPU_FREQ_TABLE_MHz
+    freqs: list[float] = []
+    try:
+        import plistlib
+        import struct
+        proc = subprocess.run(
+            ["ioreg", "-ar", "-n", "pmgr"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=3.0,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            nodes = plistlib.loads(proc.stdout)
+
+            def walk(obj) -> bytes | None:
+                if isinstance(obj, list):
+                    for item in obj:
+                        found = walk(item)
+                        if found:
+                            return found
+                elif isinstance(obj, dict):
+                    val = obj.get("voltage-states9") or obj.get("voltage-states9-sram")
+                    if isinstance(val, bytes) and len(val) >= 8:
+                        return val
+                    for v in obj.values():
+                        if isinstance(v, (dict, list)):
+                            found = walk(v)
+                            if found:
+                                return found
+                return None
+
+            raw = walk(nodes)
+            if raw:
+                freqs = [struct.unpack("<II", raw[i:i + 8])[0] / 1e6 for i in range(0, len(raw) - 7, 8)]
+    except Exception:
+        freqs = []
+    _GPU_FREQ_TABLE_MHz = freqs
+    return freqs
+
+
+def parse_pmp_energy_buckets(buckets: list[tuple[str, int]]) -> tuple[float | None, int]:
+    """Weighted average power (W) and total tick count from a PMP/Energy state channel."""
+    if not buckets:
+        return None, 0
+    vals: list[float] = []
+    counts: list[int] = []
+    for name, count in buckets:
+        match = re.search(r"([\d.]+)\s*W", name)
+        vals.append(float(match.group(1)) if match else 0.0)
+        counts.append(max(0, int(count)))
+    total = sum(counts)
+    if total <= 0:
+        return None, 0
+    step = vals[1] - vals[0] if len(vals) >= 2 and vals[1] > vals[0] else 0.0
+    weighted = sum(max(0.0, v - step / 2.0) * c for v, c in zip(vals, counts))
+    return weighted / total, total
+
+
+def compute_gpu_state_metrics(states: list[tuple[str, int]], freq_table_mhz: list[float]) -> tuple[float | None, float | None]:
+    """Compute (activePercent, weightedActiveFreqMHz) from GPUPH residency states."""
+    total = sum(max(0, int(res)) for _, res in states)
+    if total <= 0:
+        return None, None
+    idle = 0
+    active_res = 0
+    freq_weighted = 0.0
+    for idx, (sname, raw_res) in enumerate(states):
+        res = max(0, int(raw_res))
+        upper = sname.strip().upper()
+        if upper in ("OFF", "IDLE", "DOWN"):
+            idle += res
+            continue
+        active_res += res
+        p_idx = None
+        match = re.fullmatch(r"P(\d+)", upper)
+        if match:
+            p_idx = int(match.group(1))
+        elif 0 < idx < len(freq_table_mhz):
+            p_idx = idx
+        if p_idx is not None and 0 <= p_idx < len(freq_table_mhz) and freq_table_mhz[p_idx] > 0:
+            freq_weighted += freq_table_mhz[p_idx] * res
+    active_pct = max(0.0, min(100.0, round((1.0 - idle / total) * 100.0, 1)))
+    freq_mhz = round(freq_weighted / active_res, 1) if active_res > 0 and freq_weighted > 0 else None
+    return active_pct, freq_mhz
+
+
+class NativeTelemetryProbe:
+    """Non-root Apple Silicon GPU/CPU telemetry via libIOReport.dylib + pmgr.
+
+    Maintains one persistent IOReport subscription and computes deltas across
+    the background sampling interval, releasing every temporary CoreFoundation
+    object on each tick.
+    """
+
+    def __init__(self, interval: float = SAMPLE_TTL_S):
+        self._interval = max(1.0, float(interval))
+        self._lock = threading.Lock()
+        self._sample: dict[str, object] | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._cf = None
+        self._ir = None
+        self._sub = None
+        self._sub_chan = None
+        self._k_channels = None
+        self._prev_sample = None
+        self._prev_time = 0.0
+        self._freqs: list[float] = []
+
+    def _init_ioreport(self) -> bool:
+        if self._sub is not None:
+            return True
+        try:
+            import ctypes
+            import ctypes.util
+            cf_path = ctypes.util.find_library("CoreFoundation")
+            if not cf_path:
+                return False
+            cf = ctypes.cdll.LoadLibrary(cf_path)
+            ir = ctypes.cdll.LoadLibrary("/usr/lib/libIOReport.dylib")
+
+            cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+            cf.CFStringGetCString.restype = ctypes.c_bool
+            cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+            cf.CFDictionaryCreateMutableCopy.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+            cf.CFDictionaryCreateMutableCopy.restype = ctypes.c_void_p
+            cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+            cf.CFArrayGetCount.restype = ctypes.c_long
+            cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+            cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            cf.CFRelease.restype = None
+
+            ir.IOReportCopyChannelsInGroup.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+            ir.IOReportCopyChannelsInGroup.restype = ctypes.c_void_p
+            ir.IOReportMergeChannels.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+            ir.IOReportMergeChannels.restype = None
+            ir.IOReportCreateSubscription.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint64, ctypes.c_void_p]
+            ir.IOReportCreateSubscription.restype = ctypes.c_void_p
+            ir.IOReportCreateSamples.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+            ir.IOReportCreateSamples.restype = ctypes.c_void_p
+            ir.IOReportCreateSamplesDelta.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+            ir.IOReportCreateSamplesDelta.restype = ctypes.c_void_p
+            ir.IOReportChannelGetGroup.argtypes = [ctypes.c_void_p]
+            ir.IOReportChannelGetGroup.restype = ctypes.c_void_p
+            ir.IOReportChannelGetChannelName.argtypes = [ctypes.c_void_p]
+            ir.IOReportChannelGetChannelName.restype = ctypes.c_void_p
+            ir.IOReportChannelGetUnitLabel.argtypes = [ctypes.c_void_p]
+            ir.IOReportChannelGetUnitLabel.restype = ctypes.c_void_p
+            ir.IOReportSimpleGetIntegerValue.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+            ir.IOReportSimpleGetIntegerValue.restype = ctypes.c_int64
+            ir.IOReportStateGetCount.argtypes = [ctypes.c_void_p]
+            ir.IOReportStateGetCount.restype = ctypes.c_int32
+            ir.IOReportStateGetNameForIndex.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+            ir.IOReportStateGetNameForIndex.restype = ctypes.c_void_p
+            ir.IOReportStateGetResidency.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+            ir.IOReportStateGetResidency.restype = ctypes.c_int64
+
+            def cfstr(text: str):
+                return cf.CFStringCreateWithCString(None, text.encode("utf-8"), 0x08000100)
+
+            g_energy = cfstr("Energy Model")
+            g_gpu = cfstr("GPU Stats")
+            sg_gpu = cfstr("GPU Performance States")
+            g_pmp = cfstr("PMP")
+            sg_pmp = cfstr("Energy")
+
+            ch_energy = ir.IOReportCopyChannelsInGroup(g_energy, None, 0, 0, 0)
+            ch_gpu = ir.IOReportCopyChannelsInGroup(g_gpu, sg_gpu, 0, 0, 0)
+            ch_pmp = ir.IOReportCopyChannelsInGroup(g_pmp, sg_pmp, 0, 0, 0)
+
+            base = ch_energy or ch_gpu or ch_pmp
+            if not base:
+                for ref in (g_energy, g_gpu, sg_gpu, g_pmp, sg_pmp):
+                    if ref:
+                        cf.CFRelease(ref)
+                return False
+
+            merged = cf.CFDictionaryCreateMutableCopy(None, 0, base)
+            for extra in (ch_energy, ch_gpu, ch_pmp):
+                if extra and extra != base:
+                    ir.IOReportMergeChannels(merged, extra, None)
+
+            sub_chan = ctypes.c_void_p(0)
+            sub = ir.IOReportCreateSubscription(None, merged, ctypes.byref(sub_chan), 0, None)
+
+            for ref in (merged, ch_energy, ch_gpu, ch_pmp, g_energy, g_gpu, sg_gpu, g_pmp, sg_pmp):
+                if ref:
+                    cf.CFRelease(ref)
+
+            if not sub or not sub_chan.value:
+                if sub_chan.value:
+                    cf.CFRelease(sub_chan.value)
+                if sub:
+                    cf.CFRelease(sub)
+                return False
+
+            self._cf = cf
+            self._ir = ir
+            self._sub = sub
+            self._sub_chan = sub_chan
+            self._k_channels = cfstr("IOReportChannels")
+            self._freqs = _load_gpu_freq_table_mhz()
+            self._prev_sample = ir.IOReportCreateSamples(sub, sub_chan, None)
+            self._prev_time = time.monotonic()
+            return bool(self._prev_sample)
+        except Exception:
+            self.close()
+            return False
+
+    def _py_str(self, ref) -> str:
+        if not ref or self._cf is None:
+            return ""
+        import ctypes
+        buf = ctypes.create_string_buffer(256)
+        if self._cf.CFStringGetCString(ref, buf, 256, 0x08000100):
+            return buf.value.decode("utf-8", "replace")
+        return ""
+
+    def _collect_delta(self) -> dict[str, object] | None:
+        if not self._init_ioreport():
+            return None
+        cf, ir = self._cf, self._ir
+        now = time.monotonic()
+        cur = ir.IOReportCreateSamples(self._sub, self._sub_chan, None)
+        if not cur:
+            return None
+        prev = self._prev_sample
+        dt = now - self._prev_time
+        self._prev_sample = cur
+        self._prev_time = now
+        if not prev or dt <= 0.05:
+            if prev:
+                cf.CFRelease(prev)
+            return None
+
+        delta = ir.IOReportCreateSamplesDelta(prev, cur, None)
+        cf.CFRelease(prev)
+        if not delta:
+            return None
+
+        try:
+            arr = cf.CFDictionaryGetValue(delta, self._k_channels)
+            count = cf.CFArrayGetCount(arr) if arr else 0
+            gpu_active_pct = None
+            gpu_freq_mhz = None
+            gpu_em_w = None
+            cpu_em_w = None
+            ane_em_w = None
+            pmp_channels: dict[str, tuple[float, int]] = {}
+
+            for i in range(count):
+                item = cf.CFArrayGetValueAtIndex(arr, i)
+                grp = self._py_str(ir.IOReportChannelGetGroup(item))
+                name = self._py_str(ir.IOReportChannelGetChannelName(item))
+                if grp == "GPU Stats" and (name == "GPUPH" or gpu_active_pct is None):
+                    scnt = ir.IOReportStateGetCount(item)
+                    states = [
+                        (self._py_str(ir.IOReportStateGetNameForIndex(item, j)), ir.IOReportStateGetResidency(item, j))
+                        for j in range(scnt)
+                    ]
+                    active, freq = compute_gpu_state_metrics(states, self._freqs)
+                    if active is not None:
+                        gpu_active_pct = active
+                        gpu_freq_mhz = freq
+                elif grp == "Energy Model":
+                    unit = self._py_str(ir.IOReportChannelGetUnitLabel(item)).strip()
+                    scale = 1e-9 if unit == "nJ" else 1e-6 if unit == "uJ" else 1e-3 if unit == "mJ" else None
+                    if scale is None:
+                        continue
+                    val = ir.IOReportSimpleGetIntegerValue(item, 0)
+                    if val < 0:
+                        continue
+                    watts = (val * scale) / dt
+                    if name == "GPU Energy":
+                        gpu_em_w = watts
+                    elif name == "CPU Energy" and val > 0:
+                        cpu_em_w = watts
+                    elif name.startswith("ANE") and val > 0:
+                        ane_em_w = (ane_em_w or 0.0) + watts
+                elif grp == "PMP":
+                    scnt = ir.IOReportStateGetCount(item)
+                    buckets = [
+                        (self._py_str(ir.IOReportStateGetNameForIndex(item, j)), ir.IOReportStateGetResidency(item, j))
+                        for j in range(scnt)
+                    ]
+                    avg_w, ticks = parse_pmp_energy_buckets(buckets)
+                    if avg_w is not None and ticks > 0:
+                        pmp_channels[name] = (avg_w, ticks)
+
+            max_ticks = max((ticks for _, ticks in pmp_channels.values()), default=0)
+
+            def pmp_sum(prefixes: tuple[str, ...]) -> float | None:
+                if max_ticks <= 0:
+                    return None
+                matched = [(w, t) for k, (w, t) in pmp_channels.items() if k.startswith(prefixes)]
+                if not matched:
+                    return None
+                return sum(w * min(1.0, t / max_ticks) for w, t in matched)
+
+            gpu_w = gpu_em_w if gpu_em_w is not None else pmp_sum(("AGX",))
+            cpu_w = cpu_em_w if cpu_em_w is not None else pmp_sum(("EACC", "PACC"))
+            if gpu_active_pct is None and gpu_w is None and cpu_w is None:
+                return None
+            return {
+                "gpuActivePct": gpu_active_pct,
+                "gpuFreqMHz": gpu_freq_mhz,
+                "gpuW": round(gpu_w, 1) if gpu_w is not None else None,
+                "cpuW": round(cpu_w, 1) if cpu_w is not None else None,
+                "aneW": round(ane_em_w, 1) if ane_em_w is not None else None,
+            }
+        finally:
+            cf.CFRelease(delta)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._loop, name="native-telemetry", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        self._init_ioreport()
+        while not self._stop.wait(self._interval):
+            sample = self._collect_delta()
+            if sample is not None:
+                with self._lock:
+                    self._sample = sample
+
+    def sample(self) -> dict[str, object] | None:
+        with self._lock:
+            if self._sample is not None:
+                return dict(self._sample)
+        if not self._init_ioreport():
+            return None
+        time.sleep(0.25)
+        sample = self._collect_delta()
+        if sample is not None:
+            with self._lock:
+                self._sample = sample
+            return dict(sample)
+        return None
+
+    def close(self) -> None:
+        cf = self._cf
+        if cf is not None:
+            for ref in (
+                self._prev_sample,
+                self._k_channels,
+                self._sub_chan.value if self._sub_chan is not None else None,
+                self._sub,
+            ):
+                if ref:
+                    try:
+                        cf.CFRelease(ref)
+                    except Exception:
+                        pass
+        self._prev_sample = None
+        self._k_channels = None
+        self._sub_chan = None
+        self._sub = None
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        self.close()
 
 
 def resolve_die_temperatures(powermetrics_text: str, *, elevated: bool,
@@ -959,11 +1365,13 @@ def resolve_die_temperatures(powermetrics_text: str, *, elevated: bool,
     return parsed
 
 
-def gpu_stats(allow_powermetrics: bool) -> tuple[dict[str, object], list[dict[str, str]]]:
+def gpu_stats(allow_powermetrics: bool, *, native_sample: dict[str, object] | None = None) -> tuple[dict[str, object], list[dict[str, str]]]:
     """GPU/ANE/power block plus explicit `unavailable` entries for what we can't read.
 
-    powermetrics is the only source for GPU residency, GPU/CPU/ANE power and
-    thermal pressure, and it needs root. Without it these fields stay null and
+    powermetrics is the root source for GPU residency, GPU/CPU/ANE power and
+    thermal pressure. When `--native-telemetry` is opted in, a non-root
+    IOReport + AppleSMC sample can supply live GPU utilization, GPU/CPU power,
+    and system power directly. Without either source these fields stay null and
     are listed as unavailable — the dashboard renders "n/a", not 0.
     """
     unavailable: list[dict[str, str]] = []
@@ -978,6 +1386,36 @@ def gpu_stats(allow_powermetrics: bool) -> tuple[dict[str, object], list[dict[st
         "thermalPressure": None,
     }
     if not allow_powermetrics:
+        if isinstance(native_sample, dict) and (
+            native_sample.get("gpuActivePct") is not None
+            or native_sample.get("gpuW") is not None
+            or native_sample.get("cpuW") is not None
+        ):
+            gpu_w = native_sample.get("gpuW")
+            cpu_w = native_sample.get("cpuW")
+            ane_w = native_sample.get("aneW")
+            combined_w = native_sample.get("combinedW")
+            if combined_w is None and (gpu_w is not None or cpu_w is not None):
+                combined_w = round((gpu_w or 0.0) + (cpu_w or 0.0) + (ane_w or 0.0), 1)
+            block.update({
+                "powermetrics": "ok",
+                "activePercent": native_sample.get("gpuActivePct"),
+                "freqMHz": native_sample.get("gpuFreqMHz"),
+                "powerW": gpu_w,
+                "cpuW": cpu_w,
+                "anePowerW": ane_w,
+                "combinedPowerW": combined_w,
+                "thermalPressure": native_sample.get("thermalPressure"),
+            })
+            if block["activePercent"] is None:
+                unavailable.append({"metric": "gpu.utilization", "reason": "GPU utilization was not reported by IOReport"})
+            if block["powerW"] is None:
+                unavailable.append({"metric": "gpu.power", "reason": "GPU power was not reported by IOReport"})
+            if block["cpuW"] is None:
+                unavailable.append({"metric": "cpu.power", "reason": "CPU power was not reported by IOReport"})
+            if block["anePowerW"] is None:
+                unavailable.append({"metric": "ane.power", "reason": "ANE power was not reported by IOReport"})
+            return block, unavailable
         reason = "powermetrics requires root (run as a LaunchDaemon, or grant sudo -n)"
         unavailable.append({"metric": "gpu.utilization", "reason": reason})
         unavailable.append({"metric": "gpu.power", "reason": reason})
@@ -1321,7 +1759,9 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
                      procs: dict[int, dict[str, object]] | None = None,
                      listeners: dict[int, list[dict[str, object]]] | None = None,
                      elevated: bool | None = None,
-                     smc_temperature_text: str | None = None) -> dict[str, object]:
+                     smc_temperature_text: str | None = None,
+                     native_telemetry: bool = False,
+                     native_probe: NativeTelemetryProbe | None = None) -> dict[str, object]:
     unavailable: list[dict[str, str]] = []
     started = time.time()
 
@@ -1354,30 +1794,56 @@ def collect_snapshot(inventory: dict[str, object], *, allow_powermetrics: bool,
     if network is not None:
         network["reachability"] = reachability
 
-    gpu, gpu_unavailable = gpu_stats(allow_powermetrics)
-    unavailable.extend(gpu_unavailable)
-    power_text = str(gpu.pop("_powermetricsText", "") or "")
+    thermal = parse_pmset_therm(run(["pmset", "-g", "therm"], timeout=3.0))
+    if thermal["pressureState"] == "unknown":
+        unavailable.append({"metric": "thermal.pressureState", "reason": "pmset returned no recognized thermal state"})
+
     if elevated is None:
         elevated = os.geteuid() == 0
+    publish_temps = bool(elevated or native_telemetry)
+    # When native_telemetry is enabled, read SMC first so PSTR system power is
+    # available alongside die temperatures in a single AppleSMC pass.
+    prefetched_smc_text = smc_temperature_text
+    if native_telemetry and prefetched_smc_text is None:
+        prefetched_smc_text = read_smc_temperature_text()
+
+    native_sample = None
+    if native_telemetry and not allow_powermetrics:
+        if native_probe is not None:
+            native_sample = native_probe.sample()
+        else:
+            oneshot = NativeTelemetryProbe()
+            try:
+                native_sample = oneshot.sample()
+            finally:
+                oneshot.close()
+        if isinstance(native_sample, dict):
+            sys_power = last_smc_system_power_w()
+            if sys_power is not None:
+                native_sample["combinedW"] = sys_power
+            pressure_map = {"nominal": "Nominal", "slow": "Moderate", "trapped": "Heavy"}
+            native_sample["thermalPressure"] = pressure_map.get(str(thermal.get("pressureState") or ""))
+
+    gpu, gpu_unavailable = gpu_stats(allow_powermetrics, native_sample=native_sample)
+    unavailable.extend(gpu_unavailable)
+    power_text = str(gpu.pop("_powermetricsText", "") or "")
     # Ordinary users stay on the honesty path even if SMC is readable without
-    # root. Only an elevated process (the LaunchDaemon) publishes die temperatures.
+    # root unless `--native-telemetry` is explicitly opted in.
     temps = resolve_die_temperatures(
-        power_text, elevated=elevated, smc_text=smc_temperature_text,
+        power_text, elevated=publish_temps, smc_text=prefetched_smc_text,
     )
-    cpu_temp = temps["cpuCelsius"] if elevated else None
-    gpu_temp = temps["gpuCelsius"] if elevated else None
-    if not elevated:
+    cpu_temp = temps["cpuCelsius"] if publish_temps else None
+    gpu_temp = temps["gpuCelsius"] if publish_temps else None
+    if not publish_temps:
         temperature_reason = "requires root for powermetrics" if not allow_powermetrics else "temperature is not reported by powermetrics"
         for metric in ("cpu.temperature", "gpu.temperature"):
             unavailable.append({"metric": metric, "reason": temperature_reason})
     else:
+        missing_reason = "temperature is not reported by AppleSMC" if native_telemetry and not elevated else "temperature is not reported by powermetrics"
         if cpu_temp is None:
-            unavailable.append({"metric": "cpu.temperature", "reason": "temperature is not reported by powermetrics"})
+            unavailable.append({"metric": "cpu.temperature", "reason": missing_reason})
         if gpu_temp is None:
-            unavailable.append({"metric": "gpu.temperature", "reason": "temperature is not reported by powermetrics"})
-    thermal = parse_pmset_therm(run(["pmset", "-g", "therm"], timeout=3.0))
-    if thermal["pressureState"] == "unknown":
-        unavailable.append({"metric": "thermal.pressureState", "reason": "pmset returned no recognized thermal state"})
+            unavailable.append({"metric": "gpu.temperature", "reason": missing_reason})
 
     try:
         runtimes = detect_runtimes(
@@ -1447,11 +1913,15 @@ class SampleCache:
 
     def __init__(self, inventory: dict[str, object], allow_powermetrics: bool,
                  cpu_probe: CpuProbe | None = None, network_probe: NetworkProbe | None = None,
-                 ttl: float = SAMPLE_TTL_S):
+                 ttl: float = SAMPLE_TTL_S,
+                 native_telemetry: bool = False,
+                 native_probe: NativeTelemetryProbe | None = None):
         self._inventory = inventory
         self._allow_powermetrics = allow_powermetrics
         self._cpu_probe = cpu_probe
         self._network_probe = network_probe
+        self._native_telemetry = native_telemetry
+        self._native_probe = native_probe
         self._ttl = ttl
         self._lock = threading.Lock()
         self._sample: dict[str, object] | None = None
@@ -1504,6 +1974,8 @@ class SampleCache:
                 allow_powermetrics=self._allow_powermetrics,
                 cpu_probe=self._cpu_probe,
                 network_probe=self._network_probe,
+                native_telemetry=self._native_telemetry,
+                native_probe=self._native_probe,
             )
         except Exception:
             sample = None
@@ -1708,6 +2180,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="runtime control catalog JSON; missing means control is unavailable")
     parser.add_argument("--powermetrics", action="store_true",
                         help="attempt powermetrics even when not root (needs sudo -n)")
+    parser.add_argument("--native-telemetry", action="store_true",
+                        help="read Apple Silicon GPU/CPU power, utilization, and SMC temperatures without root")
     parser.add_argument("--sample-interval", type=float, default=SAMPLE_TTL_S,
                         help="background CPU sampling interval for --serve")
     parser.add_argument("--pretty", action="store_true", help="indent --once output")
@@ -1715,25 +2189,42 @@ def main(argv: list[str] | None = None) -> int:
 
     inventory = load_inventory(Path(args.config))
     allow_powermetrics = args.powermetrics or os.geteuid() == 0
+    native_telemetry = bool(args.native_telemetry)
 
     if args.serve:
         cpu_probe = CpuProbe(interval=args.sample_interval)
         cpu_probe.start()
         network_probe = NetworkProbe()
         network_probe.start()
+        native_probe = NativeTelemetryProbe(interval=args.sample_interval) if (native_telemetry and not allow_powermetrics) else None
+        if native_probe is not None:
+            native_probe.start()
         try:
             serve(
                 args.host,
                 args.port,
-                SampleCache(inventory, allow_powermetrics, cpu_probe, network_probe),
+                SampleCache(
+                    inventory,
+                    allow_powermetrics,
+                    cpu_probe,
+                    network_probe,
+                    native_telemetry=native_telemetry,
+                    native_probe=native_probe,
+                ),
                 build_runtime_control(inventory, Path(args.control)),
             )
         finally:
+            if native_probe is not None:
+                native_probe.stop()
             network_probe.stop()
             cpu_probe.stop()
         return 0
 
-    snapshot = collect_snapshot(inventory, allow_powermetrics=allow_powermetrics)
+    snapshot = collect_snapshot(
+        inventory,
+        allow_powermetrics=allow_powermetrics,
+        native_telemetry=native_telemetry,
+    )
     json.dump(snapshot, sys.stdout, indent=2 if args.pretty else None, sort_keys=False)
     sys.stdout.write("\n")
     return 0

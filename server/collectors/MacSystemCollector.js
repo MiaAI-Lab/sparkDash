@@ -1,9 +1,22 @@
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { SystemCollector, tagCollectionResult, parseMacGpuMemory, macGpuUsedMB } from "./SystemCollector.js";
 import { sshExec } from "./ssh.js";
 import { macMemoryFromOutput, macMemoryPressure } from "./macMemory.js";
 
 const macTempProbeUrl = new URL("./macTempProbe.py", import.meta.url);
+
+function defaultMacExec(spark, cmd, opts = {}) {
+  const host = String(spark?.ssh?.host || "").trim();
+  const isLocalMac = process.platform === "darwin" && (spark?.isLocal || host === "127.0.0.1" || host === "localhost");
+  if (!isLocalMac) return sshExec(spark, cmd, opts);
+  return new Promise((resolve, reject) => {
+    execFile("/bin/sh", ["-c", cmd], { timeout: opts.timeoutMs || 10000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (err && !opts.allowNonZeroExit) return reject(err);
+      resolve(String(stdout || ""));
+    });
+  });
+}
 
 /**
  * MacSystemCollector — hardware metrics for an Apple Silicon Mac (unit kind
@@ -345,7 +358,7 @@ export class MacSystemCollector extends SystemCollector {
    * @param {object} spark
    * @param {{ exec?: typeof sshExec }} [options] exec is the SSH runner (a test seam).
    */
-  constructor(spark, { exec = sshExec } = {}) {
+  constructor(spark, { exec = defaultMacExec } = {}) {
     super(spark, { exec });
     /** @type {{ at: number, data: Record<string, string> } | null} */
     this._snapshotCache = null;
