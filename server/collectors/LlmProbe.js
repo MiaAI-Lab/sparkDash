@@ -278,6 +278,8 @@ export class LlmProbe {
     this._rexl3PrevComputed = null;
     /** Per-model Lemonade Prometheus baselines and monotonic session accumulators (#444). */
     this._lemonadePrev = new Map();
+    this._lemonadePrevReq = null;
+    this._lemonadePrevPromptReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -841,6 +843,8 @@ export class LlmProbe {
     this._rexl3PrevCached = null;
     this._rexl3PrevComputed = null;
     this._lemonadePrev = new Map();
+    this._lemonadePrevReq = null;
+    this._lemonadePrevPromptReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -3888,6 +3892,41 @@ export class LlmProbe {
     const promptMap = readByModel("lemonade_model_prompt_tokens_total");
     const inputMap = readByModel("lemonade_model_input_tokens_total");
     const cacheMap = readByModel("lemonade_model_cache_tokens_total");
+    // Live per-request generation rate, reported by the engine's own gauge.
+    // The cumulative counters above credit only at request completion, so a
+    // one-poll window delta is 0 during a long request and spikes on completion
+    // (e.g. ~10k tok/s) — never a meaningful live rate. The gauge is the engine's
+    // own live number and is absent when no request is in flight.
+    const tpsMap = readByModel("lemonade_model_tokens_per_second");
+    let liveGauge = 0;
+    for (const v of tpsMap.values()) liveGauge = Math.max(liveGauge, v);
+    // Per-request "latest request" gauges. Lemonade credits cumulative counters
+    // only at request completion, and the live tok/s gauge goes stale (keeps the
+    // last request's value) once the request ends — the gauge alone is NOT a
+    // liveness signal. A moving latest-request gauge is the honest in-flight
+    // signal: input/output count rises for the duration of a request and freezes
+    // once it completes.
+    const reqOut = readByModel("lemonade_model_output_tokens");
+    const reqIn = readByModel("lemonade_model_input_tokens");
+    let reqOutSum = 0;
+    let reqInSum = 0;
+    for (const v of reqOut.values()) reqOutSum += v;
+    for (const v of reqIn.values()) reqInSum += v;
+    const reqActivity =
+      this._lemonadePrevReq != null &&
+      (reqOutSum !== this._lemonadePrevReq.output || reqInSum !== this._lemonadePrevReq.input);
+    this._lemonadePrevReq = { output: reqOutSum, input: reqInSum };
+    // Per-request prompt gauge (the latest request's processed prompt tokens).
+    // Unlike the cumulative counters — which credit only at request completion —
+    // this gauge moves continuously during prefill: a live prefill rate is just
+    // the change over the poll window.
+    const reqPrompt = readByModel("lemonade_model_prompt_tokens");
+    let reqPromptSum = 0;
+    for (const v of reqPrompt.values()) reqPromptSum += v;
+    const reqPromptDelta = this._lemonadePrevPromptReq != null
+      ? reqPromptSum - this._lemonadePrevPromptReq
+      : 0;
+    this._lemonadePrevPromptReq = reqPromptSum;
 
     const modelKeys = new Set([...outMap.keys(), ...promptMap.keys(), ...inputMap.keys(), ...cacheMap.keys()]);
     if (modelKeys.size === 0) return false;
@@ -3952,21 +3991,41 @@ export class LlmProbe {
 
       if (dtSec > 0 && dtSec < 10) {
         const perSec = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
-        this.generationTps = perSec(dOut);
-        this.prefillTps = perSec(inputMap.size > 0 ? dComputed : dPrompt);
+        // Live generation rate from the engine's own gauge, gated on actual
+        // in-flight activity (a moving per-request gauge). Cumulative counters
+        // credit only at request completion, so the window delta is 0 during
+        // a long request and a one-shot spike on completion — never a live rate.
+        // The gauge goes stale once the request ends, so it is trusted only
+        // while a request is demonstrably in flight.
+        if (reqActivity && liveGauge > 0) {
+          this.generationTps = Math.round(liveGauge * 100) / 100;
+          this.generationTpsSource = "gauge";
+        } else {
+          this.generationTps = 0;
+          this.generationTpsSource = null;
+        }
+        this.decodeActive = reqActivity;
+        // Live prefill rate from the per-request prompt gauge. The cumulative
+        // input/prompt counters (dComputed/dPrompt) freeze during the request and
+        // credit at completion, so they read 0.0 mid-prefill — not a live rate.
+        // The per-request gauge moves continuously, so its window delta is the rate.
+        this.prefillTps = reqPromptDelta > 0 ? perSec(reqPromptDelta) : 0;
         this.uncachedPrefillTps = inputMap.size > 0 ? perSec(dComputed) : null;
         this.cachedPrefillTps = sawCached ? perSec(dCached) : null;
-        this.decodeActive = this.generationTps > 0;
         this.prefillActive = this.prefillTps > 0;
-        this.generationTpsSource = this.decodeActive ? "window" : null;
       } else {
-        this.generationTps = 0;
+        if (reqActivity && liveGauge > 0) {
+          this.generationTps = Math.round(liveGauge * 100) / 100;
+          this.generationTpsSource = "gauge";
+        } else {
+          this.generationTps = 0;
+          this.generationTpsSource = null;
+        }
+        this.decodeActive = reqActivity;
         this.prefillTps = 0;
         this.uncachedPrefillTps = inputMap.size > 0 ? 0 : null;
         this.cachedPrefillTps = sawCached ? 0 : null;
-        this.decodeActive = false;
         this.prefillActive = false;
-        this.generationTpsSource = null;
       }
     }
 
