@@ -119,9 +119,17 @@ export function parseAmdSmiMetrics(raw, limitRaw = null) {
     return Number.isFinite(n) ? n : null;
   };
   return rows.map((row, i) => {
-    const used = number(row?.mem_usage?.used_vram);
-    const total = number(row?.mem_usage?.total_vram);
-    const free = number(row?.mem_usage?.free_vram);
+    const vramUsed = number(row?.mem_usage?.used_vram);
+    const vramTotal = number(row?.mem_usage?.total_vram);
+    const vramFree = number(row?.mem_usage?.free_vram);
+    const gttUsed = number(row?.mem_usage?.used_gtt);
+    const gttTotal = number(row?.mem_usage?.total_gtt);
+    const gttFree = number(row?.mem_usage?.free_gtt);
+    // AMD APU / Strix Halo exposes a small fixed VRAM carveout (<= 4 GiB) + large unified GTT pool.
+    const useGttPool = gttTotal != null && gttTotal > 0 && (vramTotal == null || (vramTotal <= 4096 && gttTotal > vramTotal * 2));
+    const used = useGttPool ? (vramUsed ?? 0) + (gttUsed ?? 0) : vramUsed;
+    const total = useGttPool ? (vramTotal ?? 0) + gttTotal : vramTotal;
+    const free = useGttPool ? (vramFree ?? 0) + (gttFree ?? Math.max(0, gttTotal - (gttUsed ?? 0))) : vramFree;
     const temperature = number(row?.temperature?.edge);
     const usage = number(row?.usage?.gfx_activity);
     const powerDraw = number(row?.power?.socket_power);
@@ -2124,6 +2132,9 @@ export class SystemCollector {
         [...this.nvidiaComputeAppsCache.values()].reduce((a, b) => a + (b.vramMB || 0), 0)
       );
     }
+    if (gpuUsedMB === 0 && (this._amdGpuUsedMB || 0) > 0) {
+      gpuUsedMB = Math.round(this._amdGpuUsedMB);
+    }
     if (gpuUsedMB === 0) {
       gpuUsedMB = this._readGpuMemoryFile();
     }
@@ -2210,6 +2221,7 @@ export class SystemCollector {
       const apps = this._parseComputeApps(legacy ? (legacySections[2] || "") : computeOut);
       const amdDevices = legacy ? [] : parseAmdSmiMetrics(amdMetrics, amdLimits)
         .map((device) => ({ ...device, index: AMD_GPU_INDEX_OFFSET + device.index }));
+      this._amdGpuUsedMB = amdDevices.reduce((sum, d) => sum + (d.vram?.used || 0), 0);
       // Probe output only exists in the section format; legacy fixtures carry no Intel data.
       const intelDevices = this._intelDevices(this._sampleIntel(legacy ? "" : intelOut, vramRead), cliDevices.length + amdDevices.length);
       const otherDevices = [...amdDevices, ...intelDevices];
@@ -3002,6 +3014,9 @@ export class SystemCollector {
         gpuUsedMB += vramMB;
       }
       gpuUsedMB = Math.round(gpuUsedMB);
+      if (gpuUsedMB === 0 && (this._amdGpuUsedMB || 0) > 0) {
+        gpuUsedMB = Math.round(this._amdGpuUsedMB);
+      }
 
       // CPU memory = total - available - GPU
       const systemUsedKB = totalKB - availKB;
