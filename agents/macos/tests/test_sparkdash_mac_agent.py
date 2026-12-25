@@ -1105,3 +1105,60 @@ class AuthenticatedHealthTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(2)
+
+
+class NativeTelemetryTests(unittest.TestCase):
+    def test_parse_pmp_energy_buckets_and_gpu_state_metrics(self):
+        avg, total = agent.parse_pmp_energy_buckets([(" 1W", 10), (" 2W", 10), (" 3W", 0)])
+        self.assertEqual(total, 20)
+        self.assertAlmostEqual(avg, 1.0, places=3)
+
+        active, freq = agent.compute_gpu_state_metrics(
+            [("OFF", 60), ("P1", 10), ("P3", 30)],
+            [0.0, 338.0, 618.0, 796.0],
+        )
+        self.assertEqual(active, 40.0)
+        self.assertAlmostEqual(freq, (10 * 338.0 + 30 * 796.0) / 40.0, places=1)
+
+    def test_native_telemetry_publishes_gpu_power_usage_and_smc_temperatures(self):
+        die = "CPU die temperature: 78.50 C\nGPU die temperature: 71.25 C"
+
+        class FakeNativeProbe:
+            def sample(self):
+                return {
+                    "gpuActivePct": 42.5,
+                    "gpuFreqMHz": 928.0,
+                    "gpuW": 1.8,
+                    "cpuW": 9.4,
+                    "aneW": None,
+                }
+
+        with (
+            patch.object(agent, "run", side_effect=lambda cmd, timeout=1: "Note: No thermal warning level has been recorded\n" if cmd and cmd[0] == "pmset" else ""),
+            patch.object(agent, "last_smc_system_power_w", return_value=21.6),
+        ):
+            snap = agent.collect_snapshot(
+                {"defaults": {}, "runtimes": []},
+                allow_powermetrics=False,
+                cpu_probe=None,
+                procs={},
+                listeners={},
+                elevated=False,
+                smc_temperature_text=die,
+                native_telemetry=True,
+                native_probe=FakeNativeProbe(),
+            )
+        self.assertEqual(snap["gpu"]["powermetrics"], "ok")
+        self.assertEqual(snap["gpu"]["activePercent"], 42.5)
+        self.assertEqual(snap["gpu"]["freqMHz"], 928.0)
+        self.assertEqual(snap["gpu"]["powerW"], 1.8)
+        self.assertEqual(snap["gpu"]["cpuW"], 9.4)
+        self.assertEqual(snap["gpu"]["combinedPowerW"], 21.6)
+        self.assertEqual(snap["gpu"]["thermalPressure"], "Nominal")
+        self.assertEqual(snap["gpu"]["temperature"], 71.25)
+        self.assertEqual(snap["gpu"]["temperatureSource"], "smc")
+        self.assertEqual(snap["cpu"]["temperature"], 78.5)
+        self.assertEqual(snap["cpu"]["temperatureSource"], "smc")
+        unavailable_metrics = {row["metric"] for row in snap["unavailable"]}
+        for metric in ("gpu.utilization", "gpu.power", "gpu.temperature", "cpu.temperature", "cpu.power"):
+            self.assertNotIn(metric, unavailable_metrics)
