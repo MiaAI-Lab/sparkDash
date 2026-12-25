@@ -15,7 +15,7 @@
 
 import { fetch as undiciFetch } from "undici";
 import { LLM_STREAM_AGENT } from "./LlmStreaming.js";
-import { engineRecordLine } from "../../src/shared/qualityBench.js";
+import { engineRecordLine, qualityRowUnscored } from "../../src/shared/qualityBench.js";
 
 const PROBE_TIMEOUT_MS = 20_000;
 const PROBE_PROMPT = "The quick brown fox jumps over the lazy dog.";
@@ -306,7 +306,7 @@ export function thinkingWarnings(rows, { final = false } = {}) {
     const c = byCat[r.category] || (byCat[r.category] = { rows: 0, reasoningRows: 0, truncated: 0 });
     c.rows += 1;
     if ((Number(r.reasoningTokens) || 0) > 0 || (Number(r.reasoningChars) || 0) > 0) c.reasoningRows += 1;
-    if (!r.ok && !r.disputed && r.finishReason === "length") c.truncated += 1;
+    if (qualityRowUnscored(r) === "truncated") c.truncated += 1;
   }
   const out = [];
   for (const [category, c] of Object.entries(byCat)) {

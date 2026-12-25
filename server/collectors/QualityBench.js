@@ -219,6 +219,7 @@ export async function runQualityItem({ baseUrl, modelId, item, abortSignal, apiK
       hash: replyHash(answer),
       finishReason: result.finishReason || null,
       completionTokens: Number(result.usage?.completionTokens ?? result.completionTokens) || 0,
+      maxTokens: item.maxTokens,
       promptTokens: Number(result.usage?.promptTokens ?? result.prefillTokens) || 0,
       // Reasoning as the server counted it (null when it reports none), and the reasoning text's
       // length, so a thinking-off category that still reasons is visible per row.

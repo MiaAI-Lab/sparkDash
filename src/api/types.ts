@@ -2649,6 +2649,7 @@ export interface QualityItemResult {
   hash: string;
   finishReason: string | null;
   completionTokens: number;
+  maxTokens?: number;
   promptTokens: number;
   durationMs: number;
   error: string | null;

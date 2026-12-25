@@ -261,6 +261,8 @@ test("thinkingWarnings flags a thinking-off category that reasons or truncates, 
   assert.deepEqual(thinkingWarnings(reasons), [{ kind: "thinkingNotHonoured", category: "mmlu", rows: 20, reasoningRows: 3, truncated: 0 }]);
   const cut = quiet.map((x, i) => (i < 5 ? { ...x, ok: false, finishReason: "length" } : x));
   assert.equal(thinkingWarnings(cut)[0].truncated, 5);
+  const silentCut = quiet.map((x, i) => (i < 5 ? { ...x, ok: false, finishReason: "stop", completionTokens: 512, maxTokens: 512 } : x));
+  assert.equal(thinkingWarnings(silentCut)[0].truncated, 5);
   // too few rows while running; counted at the end
   const few = [r("qa", 1, { reasoningChars: 90 }), r("qa", 2)];
   assert.deepEqual(thinkingWarnings(few), []);

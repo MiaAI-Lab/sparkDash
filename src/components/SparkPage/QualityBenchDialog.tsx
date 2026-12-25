@@ -60,6 +60,7 @@ import {
   QUALITY_MAX_LONG_ITEMS,
   checkQualityComparable,
   compareQualityRuns,
+  qualityRowHitMaxTokens,
   qualityRowUnscored,
   type QualityCompareRow,
 } from "../../shared/qualityBench.js";
@@ -1202,11 +1203,11 @@ function ItemTable({ job }: { job: QualityBenchJob }) {
                     </td>
                     <td className="py-1 break-words text-text [overflow-wrap:anywhere]">
                       {it.error ? <span className="text-danger">{it.error}</span> : it.excerpt}
-                      {(it.detail || it.finishReason === "length" || (it.reasoningTokens ?? 0) > 0) && (
+                      {(it.detail || qualityRowHitMaxTokens(it) || (it.reasoningTokens ?? 0) > 0) && (
                         <span className="block text-[10px] text-muted">
                           {[
                             it.detail,
-                            it.finishReason === "length" ? t("quality.hitMaxTokens") : null,
+                            qualityRowHitMaxTokens(it) ? t("quality.hitMaxTokens") : null,
                             (it.reasoningTokens ?? 0) > 0 ? t("quality.reasoningTok", { count: it.reasoningTokens ?? 0 }) : null,
                           ]
                             .filter(Boolean)

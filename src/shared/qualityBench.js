@@ -49,6 +49,28 @@ export const QUALITY_MAX_LONG_ITEMS = 5;
 export const QUALITY_DEFAULT_CONCURRENCY = 4;
 
 /**
+ * True when a row exhausted its `max_tokens` budget: either the server reported
+ * `finish_reason: "length"`, or the reply failed after generating at least its requested
+ * `maxTokens` (catching OpenAI-compatible servers that misreport budget cutoffs as `"stop"`).
+ * @param {{ ok?: boolean, error?: string | null, finishReason?: string | null, completionTokens?: number, maxTokens?: number }} row
+ */
+export function qualityRowHitMaxTokens(row) {
+  if (!row) return false;
+  if (row.finishReason === "length") return true;
+  const cap = Number(row.maxTokens);
+  const toks = Number(row.completionTokens);
+  return (
+    !row.ok &&
+    !row.error &&
+    row.finishReason !== "tool_calls" &&
+    Number.isFinite(cap) &&
+    cap > 0 &&
+    Number.isFinite(toks) &&
+    toks >= cap
+  );
+}
+
+/**
  * Why a row is left out of a category's score, or null when it counts.
  *  - "error": the request failed or timed out; the model never answered.
  *  - "truncated": the reply hit `max_tokens` before committing to an answer (a model that
@@ -59,14 +81,14 @@ export const QUALITY_DEFAULT_CONCURRENCY = 4;
  *    moves the score.
  * A reply that hit `max_tokens` after its answer line still counts (it passed or failed
  * on what it committed to).
- * @param {{ ok?: boolean, error?: string | null, finishReason?: string | null, disputed?: boolean | string | null }} row
+ * @param {{ ok?: boolean, error?: string | null, finishReason?: string | null, completionTokens?: number, maxTokens?: number, disputed?: boolean | string | null }} row
  * @returns {"error" | "truncated" | "disputed" | null}
  */
 export function qualityRowUnscored(row) {
   if (!row) return null;
   if (row.error) return "error";
   if (row.disputed) return "disputed";
-  if (!row.ok && row.finishReason === "length") return "truncated";
+  if (!row.ok && qualityRowHitMaxTokens(row)) return "truncated";
   return null;
 }
 export const QUALITY_MAX_CONCURRENCY = 16;
