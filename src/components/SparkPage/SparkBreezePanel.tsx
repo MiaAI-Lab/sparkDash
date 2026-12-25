@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -54,10 +54,21 @@ export function SparkBreezePanel({
 }: SparkBreezePanelProps) {
   const { t } = useTranslation("hardware");
   const [busy, setBusy] = useState(false);
-  const [persistCaps, setPersistCaps] = useState(false);
+  const caps = sparkbreeze?.clockCaps ?? null;
+  const serverPersisted = Boolean(
+    caps?.persisted ??
+      (caps?.unit?.present &&
+        (caps?.unit?.enabled === true ||
+          (caps?.unit?.enabled == null && caps?.unit?.active === true)))
+  );
+  const [persistCaps, setPersistCaps] = useState<boolean>(serverPersisted);
   const [needsSudoPw, setNeedsSudoPw] = useState(false);
   const [sudoPw, setSudoPw] = useState("");
   const [actionResult, setActionResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    setPersistCaps(serverPersisted);
+  }, [sparkId, serverPersisted]);
 
   const state: SparkBreezeState = sparkbreeze?.available ? sparkbreeze.state : "unknown";
   const level = sparkbreeze?.level ?? null;
@@ -163,7 +174,30 @@ export function SparkBreezePanel({
   const handleResetCaps = () => {
     void runAction(async (pw) => {
       await resetSparkBreezeClockCaps(sparkId, pw);
+      setPersistCaps(false);
       setActionResult({ ok: true, message: t("sparkbreeze.capsResetMsg") });
+    });
+  };
+
+  const handleTogglePersist = (nextPersist: boolean) => {
+    setPersistCaps(nextPersist);
+    // When efficiency caps (or an existing boot service) are already active on the Spark,
+    // toggling "Keep after reboot" immediately installs or removes spark-clock-caps.service
+    // so the user doesn't have to click Apply a second time for the checkbox to stick.
+    if (!efficiencyActive && !serverPersisted) return;
+    void runAction(async (pw) => {
+      try {
+        await applySparkBreezeClockCaps(sparkId, { persist: nextPersist, sudoPassword: pw });
+        setActionResult({
+          ok: true,
+          message: nextPersist
+            ? t("sparkbreeze.capsAppliedPersistMsg")
+            : t("sparkbreeze.capsPersistRemovedMsg"),
+        });
+      } catch (err) {
+        setPersistCaps(serverPersisted);
+        throw err;
+      }
     });
   };
 
@@ -178,9 +212,8 @@ export function SparkBreezePanel({
         sparkbreeze.owner != null
     );
   const serviceRunning = sparkbreeze?.daemonUnit.active === true;
-  const caps = sparkbreeze?.clockCaps ?? null;
   const efficiencyActive = Boolean(caps?.efficiencyCapActive) && (gpuClockCapMHz == null || gpuClockCapMHz <= 2300);
-  const anyCapActive = Boolean(caps?.cpuCapped) || gpuClockCapMHz != null;
+  const anyCapActive = Boolean(caps?.cpuCapped) || gpuClockCapMHz != null || serverPersisted;
 
   const errorCount = sparkbreeze?.errors
     ? [
@@ -294,10 +327,15 @@ export function SparkBreezePanel({
             label={t("sparkbreeze.efficiencyCaps")}
             value={
               efficiencyActive
-                ? t("sparkbreeze.capsActiveValue", {
-                    cpuGhz: (caps.perfScalingMaxKhz / 1_000_000).toFixed(1),
-                    gpuMhz: gpuClockCapMHz ?? 2300,
-                  })
+                ? serverPersisted
+                  ? t("sparkbreeze.capsActivePersistValue", {
+                      cpuGhz: (caps.perfScalingMaxKhz / 1_000_000).toFixed(1),
+                      gpuMhz: gpuClockCapMHz ?? 2300,
+                    })
+                  : t("sparkbreeze.capsActiveValue", {
+                      cpuGhz: (caps.perfScalingMaxKhz / 1_000_000).toFixed(1),
+                      gpuMhz: gpuClockCapMHz ?? 2300,
+                    })
                 : caps.cpuCapped
                   ? t("sparkbreeze.cpuCapOnlyValue", {
                       cpuGhz: (caps.perfScalingMaxKhz / 1_000_000).toFixed(2),
@@ -382,7 +420,7 @@ export function SparkBreezePanel({
                   type="checkbox"
                   checked={persistCaps}
                   disabled={busy}
-                  onChange={(e) => setPersistCaps(e.target.checked)}
+                  onChange={(e) => handleTogglePersist(e.target.checked)}
                 />
                 <span>{t("sparkbreeze.persistCaps")}</span>
               </label>

@@ -1,13 +1,20 @@
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as apiClient from "../../api/client";
 import { setLocale } from "../../i18n";
 import { SparkBreezePanel } from "./SparkBreezePanel";
-import { render } from "../../testing/render";
+import { flush, render } from "../../testing/render";
 import type { SparkBreezeMetrics, SparkBreezeUnit } from "../../api/types";
 
-const unit = (present: boolean | null, active: boolean | null, state: string | null): SparkBreezeUnit => ({
+const unit = (
+  present: boolean | null,
+  active: boolean | null,
+  state: string | null,
+  enabled: boolean | null = active
+): SparkBreezeUnit => ({
   present,
   active,
+  enabled,
   state,
 });
 
@@ -49,7 +56,8 @@ function makeMetrics(over: Partial<SparkBreezeMetrics> = {}): SparkBreezeMetrics
       perfScalingMaxKhz: 3300000,
       cpuCapped: true,
       efficiencyCapActive: true,
-      unit: unit(true, true, "active"),
+      persisted: true,
+      unit: unit(true, true, "active", true),
     },
     error: null,
     ...over,
@@ -95,7 +103,42 @@ describe("SparkBreezePanel", () => {
     expect(rows["NVMe temperature"]).toBe("53°C");
     expect(rows["ConnectX (mlx5)"]).toBe("65°C");
     expect(rows["FF-A owner"]).toBe("nvidia-ffa-ec · 0 EC errors");
-    expect(rows["GB10 clock caps"]).toBe("3.3 GHz CPU · 2300 MHz GPU");
+    expect(rows["GB10 clock caps"]).toBe("3.3 GHz CPU · 2300 MHz GPU (boot)");
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox?.checked).toBe(true);
+  });
+
+  it("keeps 'Keep after reboot' checked when persisted and immediately calls the server when toggled while caps are active", async () => {
+    const spy = vi
+      .spyOn(apiClient, "applySparkBreezeClockCaps")
+      .mockResolvedValue({ success: true, applied: true, persist: true });
+
+    const unpersisted = makeMetrics({
+      clockCaps: {
+        perfHwMaxKhz: 3900000,
+        perfScalingMaxKhz: 3300000,
+        cpuCapped: true,
+        efficiencyCapActive: true,
+        persisted: false,
+        unit: unit(false, false, "not installed", false),
+      },
+    });
+    const { container } = render(
+      <SparkBreezePanel
+        sparkId="s1"
+        sparkbreeze={unpersisted}
+        gpuClockCapMHz={2300}
+        temperatureUnit="celsius"
+      />
+    );
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox.checked).toBe(false);
+
+    await act(async () => checkbox.click());
+    await flush();
+    expect(spy).toHaveBeenCalledWith("s1", { persist: true, sudoPassword: undefined });
+    expect(checkbox.checked).toBe(true);
+    spy.mockRestore();
   });
 
   it("surfaces the MokManager warm-reboot EC latch warning callout", () => {

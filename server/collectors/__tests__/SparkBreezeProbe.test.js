@@ -53,6 +53,7 @@ test("parseSparkBreezeProbe reports active 5-step curve, component temps, and CP
     "sparkbreeze-probe unit spark-fan-module.service ActiveState=active",
     "sparkbreeze-probe unit spark-clock-caps.service LoadState=loaded",
     "sparkbreeze-probe unit spark-clock-caps.service ActiveState=active",
+    "sparkbreeze-probe unit spark-clock-caps.service UnitFileState=enabled",
     "sparkbreeze-probe rtc ok",
     "sparkbreeze-probe cpufreq 2808000 2808000",
     "sparkbreeze-probe cpufreq 3900000 3300000",
@@ -75,6 +76,23 @@ test("parseSparkBreezeProbe reports active 5-step curve, component temps, and CP
   assert.equal(parsed.clockCaps?.perfScalingMaxKhz, 3300000);
   assert.equal(parsed.clockCaps?.cpuCapped, true);
   assert.equal(parsed.clockCaps?.efficiencyCapActive, true);
+  assert.equal(parsed.clockCaps?.persisted, true);
+  assert.equal(parsed.clockCaps?.unit?.enabled, true);
+});
+
+test("parseSparkBreezeProbe reports persisted=false when spark-clock-caps.service is disabled or absent", () => {
+  const out = [
+    "sparkbreeze-probe now 1700000100",
+    "sparkbreeze-probe file none",
+    "sparkbreeze-probe sysfs none",
+    "sparkbreeze-probe unit spark-clock-caps.service LoadState=not-found",
+    "sparkbreeze-probe unit spark-clock-caps.service ActiveState=inactive",
+    "sparkbreeze-probe unit spark-clock-caps.service UnitFileState=not-found",
+    "sparkbreeze-probe cpufreq 3900000 3300000",
+  ].join("\n");
+  const parsed = parseSparkBreezeProbe(out);
+  assert.equal(parsed.clockCaps?.efficiencyCapActive, true);
+  assert.equal(parsed.clockCaps?.persisted, false);
 });
 
 test("parseSparkBreezeProbe detects stock L0 idle state when feed_deci_c is 0", () => {

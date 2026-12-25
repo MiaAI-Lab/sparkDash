@@ -684,5 +684,7 @@
   "sparkbreeze.resetCaps": "Reset caps",
   "sparkbreeze.persistCaps": "Keep after reboot",
   "sparkbreeze.sudoPassword": "Sudo password",
-  "sparkbreeze.sudoPlaceholder": "Used once for this action"
+  "sparkbreeze.sudoPlaceholder": "Used once for this action",
+  "sparkbreeze.capsActivePersistValue": "{{cpuGhz}} GHz CPU · {{gpuMhz}} MHz GPU (boot)",
+  "sparkbreeze.capsPersistRemovedMsg": "Removed boot service; efficiency caps remain active until reboot."
 }

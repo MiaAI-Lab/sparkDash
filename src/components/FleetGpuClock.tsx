@@ -78,7 +78,7 @@ function bootHook({ service, cron }: ReadyStatus): BootHook {
   const clocks = service.installed
     ? service.enabled === "enabled" ? service.clocks : null
     : cron.failed ? null : cron.clocks;
-  const m = /^0,(\d+)$/.exec(clocks ?? "");
+  const m = /^(?:0|300),(\d+)$/.exec(clocks ?? "");
   return m ? Number(m[1]) : false;
 }
 

@@ -690,5 +690,7 @@
   "sparkbreeze.resetCaps": "제한 해제",
   "sparkbreeze.persistCaps": "재부팅 후 유지",
   "sparkbreeze.sudoPassword": "Sudo 비밀번호",
-  "sparkbreeze.sudoPlaceholder": "이번 작업에 한 번만 사용됨"
+  "sparkbreeze.sudoPlaceholder": "이번 작업에 한 번만 사용됨",
+  "sparkbreeze.capsActivePersistValue": "{{cpuGhz}} GHz CPU · {{gpuMhz}} MHz GPU (재부팅 유지)",
+  "sparkbreeze.capsPersistRemovedMsg": "부팅 서비스를 제거했습니다. 다음 재부팅 전까지 효율 제한은 유지됩니다."
 }

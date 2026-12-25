@@ -684,5 +684,7 @@
   "sparkbreeze.resetCaps": "重置上限",
   "sparkbreeze.persistCaps": "重启后保持",
   "sparkbreeze.sudoPassword": "Sudo 密码",
-  "sparkbreeze.sudoPlaceholder": "仅用于本次操作"
+  "sparkbreeze.sudoPlaceholder": "仅用于本次操作",
+  "sparkbreeze.capsActivePersistValue": "{{cpuGhz}} GHz CPU · {{gpuMhz}} MHz GPU（开机保持）",
+  "sparkbreeze.capsPersistRemovedMsg": "已移除开机服务；当前能效上限在下次重启前继续生效。"
 }

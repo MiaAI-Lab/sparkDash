@@ -307,6 +307,10 @@ printf '2300 %s\\n' "$BOOT_ID" | as_root tee /run/sparkdash/gpu-clock-cap >/dev/
 ${
   persist
     ? `umask 022
+if [ -f /etc/systemd/system/spark-gpu-clock-limit.service ]; then
+  as_root systemctl disable spark-gpu-clock-limit.service >/dev/null 2>&1 || true
+  as_root rm -f /etc/systemd/system/spark-gpu-clock-limit.service
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/apply-efficiency-caps.sh" <<'SCRIPT_APPLY'
@@ -320,7 +324,11 @@ for p in /sys/devices/system/cpu/cpufreq/policy*; do
     echo 3300000 > "$p/scaling_max_freq"
   fi
 done
-nvidia-smi -lgc 300,2300
+for attempt in 1 2 3; do
+  if nvidia-smi -lgc 300,2300; then break; fi
+  [[ "$attempt" -lt 3 ]] || exit 1
+  sleep 2
+done
 mkdir -p /run/sparkdash
 echo "2300 $(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)" > /run/sparkdash/gpu-clock-cap
 SCRIPT_APPLY
@@ -337,7 +345,7 @@ SCRIPT_RESET
 cat >"$tmp/spark-clock-caps.service" <<'UNIT_EOF'
 [Unit]
 Description=DGX Spark Optional Standalone CPU/GPU Efficiency Caps (3.3 GHz CPU / 300-2300 MHz GPU)
-After=local-fs.target nvidia-persistenced.service nv-cpu-governor.service
+After=local-fs.target nvidia-persistenced.service nv-cpu-governor.service power-profiles-daemon.service
 Wants=nvidia-persistenced.service
 
 [Service]
@@ -347,7 +355,7 @@ TimeoutStartSec=90
 TimeoutStopSec=30
 ExecStart=/usr/local/lib/spark-clock-caps/apply-efficiency-caps.sh
 ExecStop=/usr/local/lib/spark-clock-caps/reset-efficiency-caps.sh
-ExecStopPost=/bin/sh -c '[ "\${SERVICE_RESULT:-}" = "success" ] || /usr/local/lib/spark-clock-caps/reset-efficiency-caps.sh'
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = "success" ] || /usr/local/lib/spark-clock-caps/reset-efficiency-caps.sh'
 
 [Install]
 WantedBy=multi-user.target
@@ -358,6 +366,7 @@ as_root install -m 0755 "$tmp/reset-efficiency-caps.sh" /usr/local/lib/spark-clo
 as_root install -m 0644 "$tmp/spark-clock-caps.service" /etc/systemd/system/spark-clock-caps.service
 as_root systemctl daemon-reload
 as_root systemctl enable --now spark-clock-caps.service >/dev/null 2>&1 || fail persist-failed "Failed to enable spark-clock-caps.service"
+systemctl is-enabled --quiet spark-clock-caps.service || fail persist-failed "spark-clock-caps.service did not remain enabled"
 printf 'RESULT=ok\\nCAPS=applied\\nPERSIST=1\\n'`
     : `if systemctl cat spark-clock-caps.service >/dev/null 2>&1; then
   as_root systemctl disable spark-clock-caps.service >/dev/null 2>&1 || true

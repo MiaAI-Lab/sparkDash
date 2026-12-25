@@ -1153,6 +1153,7 @@ export interface AtticMetrics {
 export interface SparkBreezeUnit {
   present: boolean | null;
   active: boolean | null;
+  enabled?: boolean | null;
   state: string | null;
   result?: string | null;
 }
@@ -1174,6 +1175,7 @@ export interface SparkBreezeClockCaps {
   perfScalingMaxKhz: number | null;
   cpuCapped: boolean | null;
   efficiencyCapActive: boolean;
+  persisted?: boolean;
   unit: SparkBreezeUnit;
 }
 

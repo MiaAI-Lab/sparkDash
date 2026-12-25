@@ -34,7 +34,7 @@ export const SPARKBREEZE_PROBE_COMMAND = [
   `if [ -r ${SPARKBREEZE_SYSFS_STATUS} ]; then printf 'sparkbreeze-probe sysfs '; head -c 2048 ${SPARKBREEZE_SYSFS_STATUS} | tr -d '\\n'; printf '\\n'; ` +
     `else printf 'sparkbreeze-probe sysfs none\\n'; fi`,
   `for u in ${SPARK_FAN_UNIT} ${SPARK_FAN_MODULE_UNIT} ${SPARK_CLOCK_CAPS_UNIT}; do ` +
-    `systemctl show -p LoadState -p ActiveState -p Result "$u" 2>/dev/null | sed "s/^/sparkbreeze-probe unit $u /"; done`,
+    `systemctl show -p LoadState -p ActiveState -p UnitFileState -p Result "$u" 2>/dev/null | sed "s/^/sparkbreeze-probe unit $u /"; done`,
   `if [ -e /sys/class/rtc/rtc0/time ]; then if head -c 32 /sys/class/rtc/rtc0/time >/dev/null 2>&1; ` +
     `then printf 'sparkbreeze-probe rtc ok\\n'; else printf 'sparkbreeze-probe rtc ioerr\\n'; fi; fi`,
   `for f in /sys/class/hwmon/hwmon*/fan*_input; do [ -r "$f" ] && printf 'sparkbreeze-probe hwfan %s\\n' "$(head -c 16 "$f" 2>/dev/null | tr -d '\\n')"; done`,
@@ -43,8 +43,8 @@ export const SPARKBREEZE_PROBE_COMMAND = [
 ].join("; ");
 
 const LINE = /^sparkbreeze-probe (\S+)(?: (.*))?$/;
-const UNIT_LINE = /^(\S+) (LoadState|ActiveState|Result)=(\S*)$/;
-const NO_UNIT = Object.freeze({ present: null, active: null, state: null, result: null });
+const UNIT_LINE = /^(\S+) (LoadState|ActiveState|UnitFileState|Result)=(\S*)$/;
+const NO_UNIT = Object.freeze({ present: null, active: null, enabled: null, state: null, result: null });
 
 function finiteInt(v) {
   return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : null;
@@ -75,13 +75,19 @@ function pairOfInts(v, min = 0, max = 20000) {
 function unitState(u) {
   const load = u?.LoadState || null;
   const active = u?.ActiveState || null;
+  const fileState = u?.UnitFileState || null;
   const result = u?.Result || null;
   if (load == null) return { ...NO_UNIT };
-  if (load === "not-found") return { present: false, active: false, state: "not installed", result: null };
+  if (load === "not-found") {
+    return { present: false, active: false, enabled: false, state: "not installed", result: null };
+  }
   let running = null;
   if (active === "active" || active === "reloading") running = true;
   else if (active === "inactive" || active === "failed") running = false;
-  return { present: true, active: running, state: active, result };
+  let enabled = null;
+  if (fileState === "enabled" || fileState === "enabled-runtime") enabled = true;
+  else if (fileState) enabled = false;
+  return { present: true, active: running, enabled, state: active, result };
 }
 
 /**
@@ -322,11 +328,17 @@ export function parseSparkBreezeProbe(out) {
       perfScalingMaxKhz != null &&
       perfHwMaxKhz > EFFICIENCY_CPU_CAP_KHZ &&
       perfScalingMaxKhz <= EFFICIENCY_CPU_CAP_KHZ;
+    const persisted = Boolean(
+      clockCapsUnit.present &&
+        (clockCapsUnit.enabled === true ||
+          (clockCapsUnit.enabled == null && clockCapsUnit.active === true))
+    );
     clockCaps = {
       perfHwMaxKhz,
       perfScalingMaxKhz,
       cpuCapped,
       efficiencyCapActive,
+      persisted,
       unit: clockCapsUnit,
     };
   }
