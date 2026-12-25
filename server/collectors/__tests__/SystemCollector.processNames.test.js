@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { SystemCollector, cmdlineLabel, cmdlineModelHint, cgroupQualifier } from "../SystemCollector.js";
+import {
+  SystemCollector,
+  argv0MatchesInterpreter,
+  cmdlineLabel,
+  cmdlineModelHint,
+  cgroupQualifier,
+  redactCmdline,
+} from "../SystemCollector.js";
 
 function collector() {
   return new SystemCollector({
@@ -43,6 +50,69 @@ test("cmdlineLabel: null for inline code, empty or missing targets", () => {
   assert.equal(cmdlineLabel(["python3"]), null);
   assert.equal(cmdlineLabel(["python3", "-m"]), null);
   assert.equal(cmdlineLabel(["python3", "--help"]), null);
+});
+
+test("cmdlineLabel: node -e/--eval are inline code, -r preloads are skipped", () => {
+  assert.equal(cmdlineLabel(["node", "-e", "require('http').listen(3000)"]), null);
+  assert.equal(cmdlineLabel(["node", "--eval", "console.log(1)"]), null);
+  assert.equal(cmdlineLabel(["node", "-r", "tsconfig-paths/register", "server.js"]), "server.js");
+  assert.equal(cmdlineLabel(["node", "--require", "./perf-hooks.js", "server.js"]), "server.js");
+});
+
+test("cmdlineLabel: java -cp value skipped, -jar names the jar, main class as-is", () => {
+  assert.equal(cmdlineLabel(["java", "-cp", "libs/*:classes", "com.example.Main"]), "com.example.Main");
+  assert.equal(cmdlineLabel(["java", "-classpath", "/opt/app/lib/*", "com.example.Main"]), "com.example.Main");
+  assert.equal(cmdlineLabel(["java", "-Dx=y", "-jar", "app.jar", "--server.port=8080"]), "app.jar");
+  assert.equal(cmdlineLabel(["java", "-jar"]), null);
+});
+
+test("argv0MatchesInterpreter: same interpreter family, version suffixes included", () => {
+  assert.equal(argv0MatchesInterpreter("python3", "python3"), true);
+  assert.equal(argv0MatchesInterpreter("/venv/bin/python3.11", "python3"), true);
+  assert.equal(argv0MatchesInterpreter("python", "python3.12"), true);
+  assert.equal(argv0MatchesInterpreter("/usr/lib/jvm/bin/java", "java"), true);
+  assert.equal(argv0MatchesInterpreter("node", "node"), true);
+});
+
+test("argv0MatchesInterpreter: a different process is rejected", () => {
+  assert.equal(argv0MatchesInterpreter("nginx", "python3"), false);
+  assert.equal(argv0MatchesInterpreter("python3", "node"), false);
+  assert.equal(argv0MatchesInterpreter("", "python3"), false);
+  assert.equal(argv0MatchesInterpreter(undefined, "python3"), false);
+});
+
+test("redactCmdline: --flag value and --flag=value shapes", () => {
+  assert.deepEqual(redactCmdline(["python3", "-m", "vllm.entrypoints.openai.api_server", "--api-key", "sk-secret123"]), [
+    "python3",
+    "-m",
+    "vllm.entrypoints.openai.api_server",
+    "--api-key",
+    "[redacted]",
+  ]);
+  assert.deepEqual(redactCmdline(["python3", "serve.py", "--hf-token=hf_abcdef"]), ["python3", "serve.py", "--hf-token=[redacted]"]);
+  assert.deepEqual(redactCmdline(["python3", "serve.py", "--password", "hunter2", "--port", "8000"]), [
+    "python3",
+    "serve.py",
+    "--password",
+    "[redacted]",
+    "--port",
+    "8000",
+  ]);
+});
+
+test("redactCmdline: env-style assignments with sensitive names", () => {
+  assert.deepEqual(redactCmdline(["docker", "run", "--env", "HUGGING_FACE_HUB_TOKEN=hf_xyz"]), [
+    "docker",
+    "run",
+    "--env",
+    "HUGGING_FACE_HUB_TOKEN=[redacted]",
+  ]);
+  assert.deepEqual(redactCmdline(["python3", "serve.py", "API_KEY=abc"]), ["python3", "serve.py", "API_KEY=[redacted]"]);
+});
+
+test("redactCmdline: model and ordinary flags stay readable", () => {
+  const argv = ["python3", "-m", "sglang.launch_server", "--model-path", "/models/target", "--served-model-name=qwen", "--port", "8000"];
+  assert.deepEqual(redactCmdline(argv), argv);
 });
 
 test("cmdlineModelHint: flag priority beats position", () => {
@@ -140,6 +210,64 @@ test("_resolveProcessIdentity: null when /proc is unreadable", async () => {
   c._canEnrichProcessNames = () => true;
   stubProcFiles(c, {});
   assert.equal(await c._resolveProcessIdentity(999, "python3"), null);
+});
+
+test("_resolveProcessIdentity: null for a pid that is not a positive integer", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, { "/proc/7/cmdline": cmdline("python3", "-m", "foo.bar") });
+  assert.equal(await c._resolveProcessIdentity(0, "python3"), null);
+  assert.equal(await c._resolveProcessIdentity(-5, "python3"), null);
+  assert.equal(await c._resolveProcessIdentity(7.5, "python3"), null);
+  assert.equal(await c._resolveProcessIdentity(Number.NaN, "python3"), null);
+  assert.equal(await c._resolveProcessIdentity(undefined, "python3"), null);
+});
+
+test("_resolveProcessIdentity: null when the cmdline is not the interpreter nvidia-smi named (PID reuse)", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    // PID 4242 was reported as python3, but the process is now (or belongs to
+    // another PID namespace as) a different binary: keep the raw name.
+    "/proc/4242/cmdline": cmdline("nginx", "-g", "daemon off;"),
+    "/proc/4243/cmdline": cmdline("node", "server.js"),
+  });
+  assert.equal(await c._resolveProcessIdentity(4242, "python3"), null);
+  assert.equal(await c._resolveProcessIdentity(4243, "python3"), null);
+});
+
+test("_resolveProcessIdentity: a versioned interpreter is still the same family", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/902/cmdline": cmdline("/venv/bin/python3.12", "serve.py"),
+    "/proc/902/cgroup": "0::/system.slice/serve.service",
+  });
+  const identity = await c._resolveProcessIdentity(902, "python3");
+  assert.equal(identity.name, "serve.py · serve.service");
+});
+
+test("_resolveProcessIdentity: secrets in the cmdline are redacted before it leaves the host", async () => {
+  const c = collector();
+  c._canEnrichProcessNames = () => true;
+  stubProcFiles(c, {
+    "/proc/903/cmdline": cmdline(
+      "python3",
+      "-m",
+      "vllm.entrypoints.openai.api_server",
+      "--model",
+      "meta-llama/Llama-3-8B",
+      "--api-key",
+      "sk-super-secret",
+      "--hf-token=hf_abcdef",
+    ),
+  });
+  const identity = await c._resolveProcessIdentity(903, "python3");
+  assert.ok(!identity.cmd.includes("sk-super-secret"));
+  assert.ok(!identity.cmd.includes("hf_abcdef"));
+  assert.match(identity.cmd, /--api-key \[redacted\]/);
+  assert.match(identity.cmd, /--hf-token=\[redacted\]/);
+  assert.match(identity.cmd, /--model meta-llama\/Llama-3-8B/);
 });
 
 test("_resolveProcessIdentity: bounds the tooltip cmdline", async () => {

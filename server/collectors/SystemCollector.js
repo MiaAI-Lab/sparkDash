@@ -603,16 +603,29 @@ const PROCESS_CMD_MAX_LENGTH = 240;
 /**
  * What an interpreter command line actually runs: the `-m module`, or the
  * script basename. Options before the target are skipped (`python3 -u -X utf8
- * -m mod` → "sglang.launch_server"), including the known value-taking ones.
- * `-c` (inline code) and empty command lines return null: nothing meaningful
- * to show. Exported for tests.
+ * -m mod` → "sglang.launch_server"), including the known value-taking ones of
+ * each interpreter (`python -X/-W`, `node -r/--require`, `java -cp/-classpath`).
+ * The target itself: `-m` returns the module, `java -jar` the jar basename,
+ * `-c`/`-e`/`--eval` (inline code) and empty command lines return null:
+ * nothing meaningful to show. Exported for tests.
  */
 export function cmdlineLabel(argv) {
-  const valueFlags = new Set(["-X", "-W", "--check-hash-based-pycs"]);
+  const valueFlags = new Set([
+    "-X",
+    "-W",
+    "--check-hash-based-pycs", // python
+    "-r",
+    "--require", // node preloads
+    "-cp",
+    "-classpath",
+    "--class-path", // java
+  ]);
   let i = 1;
   while (i < argv.length) {
     const arg = argv[i];
-    if (arg === "-m" || arg === "-c") break;
+    if (arg === "-m") return argv[i + 1] || null;
+    if (arg === "-jar") return argv[i + 1] ? path.basename(argv[i + 1]) : null;
+    if (arg === "-c" || arg === "-e" || arg === "--eval") return null;
     if (valueFlags.has(arg)) {
       i += 2;
       continue;
@@ -624,8 +637,6 @@ export function cmdlineLabel(argv) {
     break;
   }
   if (i >= argv.length) return null;
-  if (argv[i] === "-m") return argv[i + 1] || null;
-  if (argv[i] === "-c") return null;
   return path.basename(argv[i]) || null;
 }
 
@@ -645,6 +656,84 @@ export function cmdlineModelHint(argv) {
     }
   }
   return null;
+}
+
+/**
+ * Whether /proc/<pid>/cmdline's argv[0] is the interpreter nvidia-smi named.
+ * The GPU driver reports host-namespace PIDs, so when sparkDash runs in a
+ * container with `network_mode: host` but no `pid: host`, or the PID was
+ * reused between the nvidia-smi poll and the /proc read, the cmdline read
+ * could belong to an unrelated process. Version suffixes count as the same
+ * family ("python3" matches "python3.11"); anything else does not.
+ * Exported for tests.
+ */
+export function argv0MatchesInterpreter(argv0, expectedName) {
+  const family = (s) =>
+    String(s ?? "").trim().split(/[\\/]/).pop()?.replace(/(\.\d+)+$/, "").replace(/\d+$/, "") ?? "";
+  const got = family(argv0);
+  const want = family(expectedName);
+  return got.length > 0 && got === want;
+}
+
+/**
+ * Credential flags whose value must never leave the host through the `cmd`
+ * field (the API payload and the tooltips). Matched by name segments, so
+ * `--api-key`, `--hf-token`, `--token`, `--password`, `--auth-token`, … all
+ * count, in both `--flag value` and `--flag=value` shapes; `ENV=value`
+ * assignments (e.g. a Hugging Face token in a docker `--env` argument) too.
+ * Values are replaced with a placeholder, never dropped, so the command line
+ * keeps its shape. Exported for tests.
+ */
+const SECRET_NAME_WORDS = new Set([
+  "key",
+  "apikey",
+  "token",
+  "tokens",
+  "secret",
+  "secrets",
+  "password",
+  "passwd",
+  "credential",
+  "credentials",
+  "auth",
+  "authorization",
+  "jwt",
+  "bearer",
+]);
+const REDACTED_VALUE = "[redacted]";
+
+function isSecretName(name) {
+  return String(name)
+    .toLowerCase()
+    .split(/[-_.]/)
+    .some((seg) => SECRET_NAME_WORDS.has(seg));
+}
+
+export function redactCmdline(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] ?? "");
+    const eq = /^(-{1,2}[^=\s]+)=(.*)$/s.exec(arg);
+    if (eq && isSecretName(eq[1])) {
+      out.push(`${eq[1]}=${REDACTED_VALUE}`);
+      continue;
+    }
+    if (/^-{1,2}[^=\s]+$/.test(arg) && isSecretName(arg)) {
+      out.push(arg);
+      if (i + 1 < argv.length) {
+        out.push(REDACTED_VALUE);
+        i += 1;
+      }
+      continue;
+    }
+    const env = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(arg);
+    if (env && isSecretName(env[1])) {
+      out.push(`${env[1]}=${REDACTED_VALUE}`);
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
 }
 
 /**
@@ -1532,10 +1621,14 @@ export class SystemCollector {
    * "sglang::scheduler", a binary path like "…/bin/whisper-server") stay as they
    * are. The label comes from the script/module in argv; a model flag value is
    * the second part ("sglang.launch_server · qwen4-35b-a3b-nvfp4"), falling back
-   * to the cgroup's systemd unit / container id.
+   * to the cgroup's systemd unit / container id. Guards: the pid must be a
+   * positive integer, and the cmdline's argv[0] must still be the interpreter
+   * nvidia-smi named (PID reuse, container PID namespaces). The `cmd` field is
+   * credential-redacted before it leaves the host.
    */
   async _resolveProcessIdentity(pid, rawName) {
     if (!this._canEnrichProcessNames()) return null;
+    if (!Number.isInteger(pid) || pid <= 0) return null;
     const base = String(rawName ?? "").trim().split(/[\\/]/).pop() ?? "";
     if (!base || !BARE_INTERPRETER_NAME.test(base)) return null;
     let argv;
@@ -1544,9 +1637,10 @@ export class SystemCollector {
     } catch {
       return null;
     }
+    if (!argv0MatchesInterpreter(argv[0], base)) return null;
     const label = cmdlineLabel(argv);
     if (!label) return null;
-    const cmd = argv.join(" ");
+    const cmd = redactCmdline(argv).join(" ");
     const qualifier = cmdlineModelHint(argv) ?? (await this._cgroupQualifier(pid));
     const name = [label, qualifier].filter(Boolean).join(" · ");
     return {

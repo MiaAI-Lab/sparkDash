@@ -26,4 +26,12 @@ describe("shortProcessName", () => {
     expect(shortProcessName("[Not Found]")).toBe("[Not Found]");
     expect(shortProcessName("")).toBe("");
   });
+
+  it("keeps the qualifier of collector-enriched names (label · model)", () => {
+    expect(shortProcessName("sglang.launch_server · qwen4-35b-a3b-nvfp4")).toBe(
+      "sglang.launch_server · qwen4-35b-a3b-nvfp4"
+    );
+    expect(shortProcessName("infinity_emb · bge-reranker-v2-m3")).toBe("infinity_emb · bge-reranker-v2-m3");
+    expect(shortProcessName("server.py · tts-server.service")).toBe("server.py · tts-server.service");
+  });
 });
