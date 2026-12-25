@@ -1404,7 +1404,7 @@ export class LlmProbe {
         this.modelPath = null;
         // ds4-server uses context_length; vLLM uses max_model_len
         this.contextLength =
-          model?.max_model_len ?? model?.context_length ?? null;
+          model?.max_model_len ?? model?.context_length ?? model?.meta?.n_ctx ?? null;
         owned = model?.owned_by;
         if (owned === "basalt" || this.backendType === "basalt") {
           this.slotsTotal = LlmProbe._positiveNumber(model?.basalt?.slots) ?? 0;
@@ -1507,7 +1507,18 @@ export class LlmProbe {
           headers: { Accept: "application/openmetrics-text" },
         });
         this._noteAuthStatus(res.status);
-        if (res.ok) this._applyBasaltMetrics(await res.text(), dtSec);
+        if (res.ok) {
+          const rawTxt = await res.text();
+          if (rawTxt.trimStart().startsWith("{")) {
+            try {
+              this._applyBasaltJsonMetrics(JSON.parse(rawTxt), dtSec);
+            } catch {
+              this._markUnmeasured("basalt /metrics returned invalid JSON");
+            }
+          } else {
+            this._applyBasaltMetrics(rawTxt, dtSec);
+          }
+        }
         else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
       } catch {
         this._markUnmeasured("metrics request failed");
@@ -3345,6 +3356,105 @@ export class LlmProbe {
    * @param {string} txt
    * @param {number} dtSec
    */
+  /**
+   * Apply Basalt JSON /metrics payload (e.g. Basalt 0.6.x when OpenMetrics text is not served).
+   * @param {any} data
+   * @param {number} dtSec
+   */
+  _applyBasaltJsonMetrics(data, dtSec) {
+    if (!data || typeof data !== "object") {
+      this._markUnmeasured("basalt /metrics returned invalid JSON");
+      return;
+    }
+    const engine = data.engine && typeof data.engine === "object" ? data.engine : {};
+    const live = data.live && typeof data.live === "object" ? data.live : {};
+    const totals = data.totals && typeof data.totals === "object" ? data.totals : {};
+    const reqs = Array.isArray(data.requests) ? data.requests : [];
+    const slotsObj = live.slots && typeof live.slots === "object" ? live.slots : {};
+
+    this.measurementValid = true;
+    this.measurementError = null;
+    if (typeof engine.version === "string" && engine.version.trim()) {
+      this.engineVersion = engine.version.trim();
+    }
+    const ctxLen = Number(engine.context || engine.max_context || 0);
+    if (Number.isFinite(ctxLen) && ctxLen > 0) this.contextLength = Math.round(ctxLen);
+
+    const state = typeof live.state === "string" ? live.state.toLowerCase() : "";
+    if (state === "unloaded" || state === "sleeping" || state === "offloaded") {
+      this.gpuMemoryUtilization = 0;
+    } else {
+      this.gpuMemoryUtilization = 1;
+    }
+
+    const sTotal = Number(slotsObj.total);
+    const sActive = Number(slotsObj.active);
+    const sQueued = Number(slotsObj.queue_depth ?? live.queued);
+    if (Number.isFinite(sTotal) && sTotal > 0) this.slotsTotal = Math.round(sTotal);
+    if (Number.isFinite(sActive) && sActive >= 0) {
+      this.slotsActive = Math.round(sActive);
+      this.requestsRunning = Math.round(sActive);
+    }
+    if (Number.isFinite(sQueued) && sQueued >= 0) this.requestsWaiting = Math.round(sQueued);
+
+    const liveTokS = Number(live.tok_s);
+    const livePrefill = Number(live.prefill_tok_s_mean);
+    const phase = typeof live.phase === "string" ? live.phase.toLowerCase() : "";
+    this.generationTps = Number.isFinite(liveTokS) && liveTokS > 0 ? Math.round(liveTokS * 100) / 100 : 0;
+    this.prefillTps = Number.isFinite(livePrefill) && livePrefill > 0 ? Math.round(livePrefill * 100) / 100 : 0;
+    this.decodeActive = (this.slotsActive > 0 && phase === "decode") || this.generationTps > 0;
+    this.prefillActive = (this.slotsActive > 0 && (phase === "prefill" || !this.decodeActive)) || this.prefillTps > 0;
+
+    const prompt = Number(totals.prompt);
+    const reused = Number(totals.reused);
+    const written = Number(totals.written);
+    if (Number.isFinite(written) && written >= 0) this.totalOutputTokens = Math.round(written);
+    if (Number.isFinite(prompt) && prompt >= 0) this.totalPromptTokens = Math.round(prompt);
+    if (Number.isFinite(reused) && reused >= 0) {
+      this.totalCachedTokens = Math.round(reused);
+      if (Number.isFinite(prompt) && prompt > 0) {
+        this.prefixCacheHitRate = Math.round((Math.min(reused, prompt) / prompt) * 10000) / 10000;
+        const computed = Math.max(0, prompt - reused);
+        this._setPrefillSplitRates(reused, computed, dtSec);
+      }
+    }
+
+    // Recent requests provide speculative/MTP acceptance rate and TTFT/E2E P95
+    let offered = 0;
+    let accepted = 0;
+    const ttfts = [];
+    const e2es = [];
+    for (const r of reqs) {
+      if (!r || typeof r !== "object") continue;
+      const o = Number(r.drafts_offered);
+      const a = Number(r.drafts_accepted);
+      if (Number.isFinite(o) && o > 0 && Number.isFinite(a) && a >= 0) {
+        offered += o;
+        accepted += a;
+      }
+      const ttft = Number(r.ttft_s);
+      if (Number.isFinite(ttft) && ttft > 0) ttfts.push(ttft);
+      const dur = Number(r.duration_s);
+      if (Number.isFinite(dur) && dur > 0) e2es.push(dur);
+    }
+    if (offered > 0) {
+      this.mtpAcceptanceRate = Math.round(Math.min(1, accepted / offered) * 10000) / 10000;
+    }
+    const p95 = (arr) => {
+      if (!arr.length) return null;
+      arr.sort((a, b) => a - b);
+      return arr[Math.min(arr.length - 1, Math.floor((arr.length - 1) * 0.95))];
+    };
+    const ttft95 = p95(ttfts);
+    const e2e95 = p95(e2es);
+    if (ttft95 != null) this.ttftP95Seconds = Math.round(ttft95 * 1000) / 1000;
+    if (e2e95 != null) this.e2eP95Seconds = Math.round(e2e95 * 1000) / 1000;
+
+    if (this.generationTps > 0 || this.prefillTps > 0 || this.slotsActive > 0) {
+      this.lastActiveAt = Date.now();
+    }
+  }
+
   _applyBasaltMetrics(txt, dtSec) {
     const gen = this._getPromMetric(txt, "basalt_generation_tokens_total");
     const prompt = this._getPromMetric(txt, "basalt_prompt_tokens_total");
@@ -5552,7 +5662,9 @@ export class LlmProbe {
     const computedPrompt = this._getPromMetric(txt, "llamacpp:prompt_tokens_total");
     const promptSeconds = this._getPromMetric(txt, "llamacpp:prompt_seconds_total");
     const predictedSeconds = this._getPromMetric(txt, "llamacpp:tokens_predicted_seconds_total");
-    const cachedPrompt = this._getPromMetric(txt, "halogen:prompt_tokens_cached_total");
+    const cachedPrompt =
+      this._getPromMetric(txt, "halogen:prompt_tokens_cached_total") ??
+      this._getPromMetric(txt, "llamacpp:prompt_tokens_cached_total");
     const processing = this._getPromMetric(txt, "llamacpp:requests_processing");
     const deferred = this._getPromMetric(txt, "llamacpp:requests_deferred");
     const kvUsage = this._getPromMetric(txt, "llamacpp:kv_cache_usage_ratio");
@@ -5633,6 +5745,11 @@ export class LlmProbe {
     if (processing != null) {
       this.requestsRunning = processing;
       this.slotsActive = Math.max(0, Math.round(processing));
+    }
+    const specDraftGen = this._getPromMetric(txt, "llamacpp:spec_decode_num_draft_tokens_total");
+    const specDraftAcc = this._getPromMetric(txt, "llamacpp:spec_decode_num_accepted_tokens_total");
+    if (specDraftGen != null && specDraftGen > 0 && specDraftAcc != null) {
+      this.mtpAcceptanceRate = Math.round(Math.min(1, specDraftAcc / specDraftGen) * 10000) / 10000;
     }
     if (deferred != null) this.requestsWaiting = deferred;
     this.decodeActive = processing != null && processing > 0;
@@ -5855,8 +5972,8 @@ export class LlmProbe {
 
       // halogen-flash-server (and some llama.cpp builds) return only
       // id/n_ctx from /slots; their counters live on /metrics.
+      const metricsQuery = routerModels?.[0] ? `?model=${encodeURIComponent(routerModels[0])}` : "";
       if (!sawCounters) {
-        const metricsQuery = routerModels?.[0] ? `?model=${encodeURIComponent(routerModels[0])}` : "";
         try {
           const metricsRes = await this._fetch(`${this.baseUrl}/metrics${metricsQuery}`);
           if (metricsRes.ok) {
@@ -5873,6 +5990,40 @@ export class LlmProbe {
           this.measurementValid = false;
           this.measurementError = `llama.cpp /metrics failed: ${err.message}`;
         }
+      } else {
+        // Standard llama-server resets /slots n_decoded to 0 when idle; best-effort enrich
+        // cumulative token totals, cache hit rate, deferred queue & speculative acceptance from /metrics.
+        try {
+          const metricsRes = await this._fetch(`${this.baseUrl}/metrics${metricsQuery}`);
+          if (metricsRes.ok) {
+            const txt = await metricsRes.text();
+            const predicted = this._getPromMetric(txt, "llamacpp:tokens_predicted_total");
+            const computedPrompt = this._getPromMetric(txt, "llamacpp:prompt_tokens_total");
+            const cachedPrompt =
+              this._getPromMetric(txt, "halogen:prompt_tokens_cached_total") ??
+              this._getPromMetric(txt, "llamacpp:prompt_tokens_cached_total");
+            const deferred = this._getPromMetric(txt, "llamacpp:requests_deferred");
+            const kvUsage = this._getPromMetric(txt, "llamacpp:kv_cache_usage_ratio");
+            const specDraftGen = this._getPromMetric(txt, "llamacpp:spec_decode_num_draft_tokens_total");
+            const specDraftAcc = this._getPromMetric(txt, "llamacpp:spec_decode_num_accepted_tokens_total");
+            if (predicted != null && predicted >= this.totalOutputTokens) this.totalOutputTokens = Math.round(predicted);
+            if (computedPrompt != null) {
+              const totalIn = Math.round(computedPrompt + (cachedPrompt ?? 0));
+              if (totalIn >= this.totalPromptTokens) this.totalPromptTokens = totalIn;
+            }
+            if (cachedPrompt != null) {
+              this.totalCachedTokens = Math.round(cachedPrompt);
+              if (computedPrompt != null && computedPrompt + cachedPrompt > 0) {
+                this.prefixCacheHitRate = Math.round((Math.min(cachedPrompt, computedPrompt + cachedPrompt) / (computedPrompt + cachedPrompt)) * 10000) / 10000;
+              }
+            }
+            if (deferred != null) this.requestsWaiting = Math.round(deferred);
+            if (kvUsage != null) this.kvCacheUsage = Math.round(Math.min(1, Math.max(0, kvUsage)) * 10000) / 10000;
+            if (specDraftGen != null && specDraftGen > 0 && specDraftAcc != null) {
+              this.mtpAcceptanceRate = Math.round(Math.min(1, specDraftAcc / specDraftGen) * 10000) / 10000;
+            }
+          }
+        } catch {}
       }
     }
 
@@ -5899,8 +6050,16 @@ export class LlmProbe {
           props.default_generation_settings?.n_ctx ||
           this.contextLength;
         if (typeof props.build_info === "string" && props.build_info) this.engineVersion = props.build_info;
+        if (typeof props.is_sleeping === "boolean") {
+          this.gpuMemoryUtilization = props.is_sleeping ? 0 : 1;
+        } else if (this.gpuMemoryUtilization == null) {
+          this.gpuMemoryUtilization = 1;
+        }
       }
     } catch {}
+    if (!routerModels && this.modelId && (!Array.isArray(this.models) || this.models.length === 0)) {
+      this.models = [this.modelId];
+    }
 
     this.backendType = "llama.cpp";
     return this._getSnapshot();
