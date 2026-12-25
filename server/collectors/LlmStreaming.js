@@ -184,6 +184,11 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
         /^infernix_generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
       if (infernix != null) return infernix;
+      // Gufo / llama.cpp Prometheus exposition — cumulative generated tokens.
+      const llamacpp = fromSeries(
+        /^llamacpp:tokens_predicted_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
+      );
+      if (llamacpp != null) return llamacpp;
     }
   } catch {
     /* try next */
