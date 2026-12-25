@@ -28,6 +28,7 @@ export const BACKEND_LABELS = Object.freeze({
   basalt: "Basalt",
   lemonade: "Lemonade",
   dgpp: "DGPP",
+  gufo: "Gufo",
   "llama-swap": "llama-swap",
 });
 

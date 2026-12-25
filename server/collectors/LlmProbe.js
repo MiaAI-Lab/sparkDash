@@ -73,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "gufo", "llama-swap", "strata", "lemonade"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -462,6 +462,9 @@ export class LlmProbe {
     this._ignisBase = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
+    /** gufo: the last scrape's decode and computed-prefill counters; null until one is read. */
+    this._gufoBase = null;
+    this._gufoPropsAt = 0;
 
     this._consecutiveFailures = 0;
     this._lastDetectAt = 0;
@@ -807,6 +810,8 @@ export class LlmProbe {
     this._ignisBase = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
+    this._gufoBase = null;
+    this._gufoPropsAt = 0;
     this.slotState.clear();
     this._mlxServeLive = null;
     this.lastTokenCounts = { input: 0, output: 0 };
@@ -966,6 +971,7 @@ export class LlmProbe {
       this.backendType !== "infernix" &&
       this.backendType !== "basalt" &&
       this.backendType !== "dgpp" &&
+      this.backendType !== "gufo" &&
       this.backendType !== "llama-swap" &&
       this.backendType !== "lemonade"
     ) {
@@ -976,6 +982,21 @@ export class LlmProbe {
         if (auth === "ok") {
           const slots = await slotRes.json();
           if (Array.isArray(slots)) {
+            if (slots.some((slot) => slot && typeof slot === "object" && (typeof slot.model === "string" || typeof slot.state === "string"))) {
+              try {
+                const mr = await this._fetch(`${this.baseUrl}/v1/models`);
+                if (mr.ok) {
+                  const md = await mr.json();
+                  const rec = Array.isArray(md?.data) ? md.data.find((m) => typeof m?.id === "string" && m.id.trim().length > 0) : null;
+                  if (typeof rec?.owned_by === "string" && /^gufo$/i.test(rec.owned_by)) {
+                    this.serverIsOpenAI = true;
+                    this.backendType = "gufo";
+                    this.slotsTotal = slots.length;
+                    return;
+                  }
+                }
+              } catch {}
+            }
             this.serverIsOpenAI = false;
             this.backendType = "llama.cpp";
             return;
@@ -1450,6 +1471,8 @@ export class LlmProbe {
         this.backendType = "lemonade";
       } else if (/^dgpp$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "dgpp";
+      } else if (/^gufo$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "gufo";
       } else if (/freetoken/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
@@ -1615,8 +1638,24 @@ export class LlmProbe {
       return this._getSnapshot();
     }
 
+    // gufo (AMD Strix Halo / llama.cpp-compatible engine): /slots resets per-slot
+    // counters on idle, while /metrics exposes monotonic llamacpp:* and gufo_* series.
+    if (this.backendType === "gufo") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        this._noteAuthStatus(res.status);
+        if (res.ok) this._applyGufoMetrics(await res.text(), dtSec);
+        else this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+      } catch (err) {
+        this._markUnmeasured(`metrics scrape failed: ${err.message}`);
+      }
+      await this._enrichGufoProps();
+      return this._getSnapshot();
+    }
+
     // DGPP (HawkBearPig/dgpp): /metrics returns JSON; Prometheus exposition is at /metrics/prometheus.
-    if (this.backendType === "dgpp") {
+    if (this.backendType === "dgpp" ||
+          this.backendType === "gufo") {
       try {
         const res = await this._fetch(`${this.baseUrl}/metrics/prometheus`);
         if (res.ok) this._applyDgppMetrics(await res.text(), dtSec);
@@ -2606,6 +2645,146 @@ export class LlmProbe {
     const e2eHist = this._parseHistogram(txt, "ignis_request_duration_seconds", "ignis_request_duration_seconds_count");
     const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+  }
+
+  // ─── Gufo (AMD Strix Halo / llama.cpp-compatible engine) ────
+  _applyGufoMetrics(txt, dtSec) {
+    const counter = (name) => {
+      const v = this._getPromMetric(txt, name);
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+    const decoded = counter("llamacpp:tokens_predicted_total");
+    const computed = counter("llamacpp:prompt_tokens_total");
+    if (decoded == null) {
+      this._markUnmeasured("metrics had no gufo token counters");
+      return;
+    }
+    const before = this._gufoBase;
+    let why = null;
+    if (this._seedNext) why = "re-seeding counters after an interruption";
+    else if (!before) why = "no earlier sample to measure against";
+    else if (!(dtSec > 0 && dtSec < 10)) why = "no earlier sample within 10 s to measure against";
+    else if (decoded < before.out || (computed != null && before.in != null && computed < before.in)) {
+      why = "engine counters restarted";
+    }
+    this._seedNext = false;
+    this._gufoBase = { out: decoded, in: computed };
+    if (why) {
+      this._markUnmeasured(why, { reseed: false });
+    } else {
+      this.measurementValid = true;
+      this.measurementError = null;
+      this.generationTps = Math.round(((decoded - before.out) / dtSec) * 100) / 100;
+      if (computed != null && before.in != null) {
+        this.prefillTps = Math.round(((computed - before.in) / dtSec) * 100) / 100;
+      }
+    }
+    this.totalOutputTokens = decoded;
+
+    const logicalPrompt = counter("gufo_prompt_tokens_total");
+    const cacheHits = counter("gufo_prefix_cache_hits_total");
+    const cachedDone = counter("llamacpp:prompt_tokens_cached_total");
+    const rawCached =
+      cacheHits != null && cachedDone != null
+        ? Math.max(cacheHits, cachedDone)
+        : (cacheHits ?? cachedDone);
+    const promptTotal =
+      logicalPrompt ?? (computed != null ? computed + (rawCached ?? 0) : null);
+    if (promptTotal != null) this.totalPromptTokens = promptTotal;
+    if (rawCached != null) {
+      this.totalCachedTokens =
+        promptTotal != null ? Math.min(rawCached, promptTotal) : rawCached;
+    }
+    this._setPrefillSplitRates(rawCached, computed, dtSec);
+    if (this.prefixCacheHitRate == null) {
+      const queries = counter("gufo_prefix_cache_queries_total");
+      if (queries != null && queries > 0 && cacheHits != null) {
+        this.prefixCacheHitRate = Math.round((Math.min(cacheHits, queries) / queries) * 10000) / 10000;
+      }
+    }
+
+    const running = counter("llamacpp:requests_processing");
+    const waiting = counter("llamacpp:requests_deferred");
+    this.requestsRunning = running == null ? null : Math.round(running);
+    this.requestsWaiting = waiting == null ? null : Math.round(waiting);
+    if (this.requestsRunning != null) this.slotsActive = this.requestsRunning;
+    this.prefillActive = (this.requestsRunning ?? 0) > 0 && this.generationTps <= 0;
+
+    const kv = counter("llamacpp:kv_cache_usage_ratio");
+    this.kvCacheUsage = kv == null ? null : Math.round(Math.min(1, kv) * 10000) / 10000;
+
+    const preempts = counter("gufo_request_preemptions_total");
+    this.preemptionsTotal = preempts == null ? null : Math.round(preempts);
+
+    const ttftHist = this._parseHistogram(
+      txt,
+      "gufo_time_to_first_token_seconds",
+      "gufo_time_to_first_token_seconds_count"
+    );
+    const ttftP95 = this._histogramQuantile(ttftHist.buckets, ttftHist.total, 0.95);
+    this.ttftP95Seconds = ttftP95 == null ? null : Math.round(ttftP95 * 1000) / 1000;
+
+    const e2eHist = this._parseHistogram(
+      txt,
+      "gufo_e2e_request_latency_seconds",
+      "gufo_e2e_request_latency_seconds_count"
+    );
+    const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
+    this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+
+    const itlHist = this._parseHistogram(
+      txt,
+      "gufo_inter_token_latency_seconds",
+      "gufo_inter_token_latency_seconds_count"
+    );
+    const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
+    this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
+
+    const draftTok = counter("llamacpp:spec_decode_num_draft_tokens_total");
+    const acceptTok = counter("llamacpp:spec_decode_num_accepted_tokens_total");
+    const lookupTok = counter("gufo_spec_lookup_tokens_total") ?? 0;
+    const lookupAcc = counter("gufo_spec_lookup_accepted_tokens_total") ?? 0;
+    const totalDraft = (draftTok ?? 0) + lookupTok;
+    const totalAccept = (acceptTok ?? 0) + lookupAcc;
+    this.mtpAcceptanceRate =
+      (draftTok != null || lookupTok > 0) && totalDraft > 0
+        ? Math.round((Math.min(totalAccept, totalDraft) / totalDraft) * 10000) / 10000
+        : null;
+
+    if (this.gpuMemoryUtilization == null) this.gpuMemoryUtilization = 1;
+  }
+
+  /** Read Gufo's `/props` periodically for slot capacity and resident model path. */
+  async _enrichGufoProps() {
+    if (
+      this._gufoPropsAt !== 0 &&
+      this.slotsTotal > 0 &&
+      Date.now() - this._gufoPropsAt < ENGINE_VERSION_TTL_MS
+    ) {
+      return;
+    }
+    try {
+      const res = await this._fetch(`${this.baseUrl}/props`);
+      this._gufoPropsAt = Date.now();
+      if (!res.ok) return;
+      const props = await res.json().catch(() => null);
+      if (!props || typeof props !== "object") return;
+      const slots = Number(props.total_slots);
+      if (Number.isFinite(slots) && slots > 0) this.slotsTotal = Math.round(slots);
+      if (typeof props.model_path === "string" && props.model_path && !isHfHubCachePath(props.model_path)) {
+        this.modelPath = props.model_path;
+      }
+      if (!this.contextLength) {
+        const ctx = Number(
+          props.total_context_length ??
+            props.context_length ??
+            props.default_generation_settings?.n_ctx
+        );
+        if (Number.isFinite(ctx) && ctx > 0) this.contextLength = Math.round(ctx);
+      }
+    } catch {
+      this._gufoPropsAt = Date.now();
+    }
   }
 
   // ─── infernix (the infernix engine) ────────────────────────────
