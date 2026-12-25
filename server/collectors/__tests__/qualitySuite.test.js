@@ -777,6 +777,22 @@ test("scoring v3: a reply cut off by max_tokens before its answer is truncated, 
   assert.ok(SCORING_VERSION >= 3);
 });
 
+test("scoring v3: failed reply hitting maxTokens with misreported finishReason='stop' is still truncated", () => {
+  const silentCut = { category: "long", ok: false, finishReason: "stop", completionTokens: 512, maxTokens: 512 };
+  const normalWrong = { category: "long", ok: false, finishReason: "stop", completionTokens: 120, maxTokens: 512 };
+  const exactPass = { category: "long", ok: true, finishReason: "stop", completionTokens: 512, maxTokens: 512 };
+  assert.equal(qualityRowUnscored(silentCut), "truncated");
+  assert.equal(qualityRowUnscored(normalWrong), null);
+  assert.equal(qualityRowUnscored(exactPass), null);
+  const { categories } = summarize([silentCut, normalWrong, exactPass]);
+  assert.equal(categories.long.truncated, 1);
+  assert.equal(categories.long.hitMaxTokens, 1);
+  assert.equal(categories.long.budgetLimited, true);
+  assert.equal(categories.long.scored, 2);
+  assert.equal(categories.long.passed, 1);
+  assert.equal(categories.long.pct, 50);
+});
+
 test("scoring v3: disputed GSM8K items run but never move the score, and compare leaves them out", () => {
   // Suite v2 reads the GSM8K-Platinum labels: the disputed list is resolved (removed or revised),
   // so no generated item is disputed; the map stays for runs saved from the original file.

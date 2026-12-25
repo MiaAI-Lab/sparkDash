@@ -11,7 +11,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { QUALITY_CATEGORIES, qualityRowUnscored, wilsonInterval } from "../../src/shared/qualityBench.js";
+import { QUALITY_CATEGORIES, qualityRowHitMaxTokens, qualityRowUnscored, wilsonInterval } from "../../src/shared/qualityBench.js";
 import { divergenceRates } from "../../src/shared/qualityDivergence.js";
 // Circular on purpose: the divergence prompts reuse this module's generators, called lazily.
 import { divergenceItems } from "./qualityDivergence.js";
@@ -1504,7 +1504,7 @@ export function summarize(rows) {
       if (r.ok) c.passed += 1;
     }
     c.completionTokens += Number(r.completionTokens) || 0;
-    if (r.finishReason === "length") c.hitMaxTokens += 1;
+    if (qualityRowHitMaxTokens(r)) c.hitMaxTokens += 1;
     if (r.category === "long") {
       c.keysFound = (c.keysFound || 0) + (Number(r.longCorrect) || 0);
       c.keysTotal = (c.keysTotal || 0) + (Number(r.longTotal) || 0);

@@ -13,9 +13,21 @@ export const QUALITY_LABEL_MAX: number;
 
 export function mcnemarExactP(b: number, c: number): number;
 
+/** True when a row exhausted its `max_tokens` budget (including servers that report `"stop"` at the cap). */
+export declare function qualityRowHitMaxTokens(
+  row: { ok?: boolean; error?: string | null; finishReason?: string | null; completionTokens?: number; maxTokens?: number } | null | undefined
+): boolean;
+
 /** Why a row is left out of a category's score (scoring v3), or null when it counts. */
 export declare function qualityRowUnscored(
-  row: { ok?: boolean; error?: string | null; finishReason?: string | null; disputed?: boolean | string | null } | null | undefined
+  row: {
+    ok?: boolean;
+    error?: string | null;
+    finishReason?: string | null;
+    completionTokens?: number;
+    maxTokens?: number;
+    disputed?: boolean | string | null;
+  } | null | undefined
 ): "error" | "truncated" | "disputed" | null;
 
 export interface QualityCompareRow {
