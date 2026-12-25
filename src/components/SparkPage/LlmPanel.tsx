@@ -523,7 +523,8 @@ export function LlmPanel({
   // Basalt's openmetrics carries TTFT/e2e/TPOT histograms, cache-hit and MTP counters
   // and the request gauges; KV occupancy and preemptions stay null-gated.
   const isBasalt = llm?.backend === "basalt";
-  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters || isBasalt;
+  const isLlamaCpp = llm?.backend === "llama.cpp";
+  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters || isBasalt || isLlamaCpp;
   const kvTone =
     llm?.kvCacheUsage == null
       ? ""
