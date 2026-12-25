@@ -36,6 +36,38 @@ const better = (a, b) =>
  * @param {(item: T) => { mount: string, device?: string | null, totalBytes: number }} view
  * @returns {T | null}
  */
+/** Return all non-system deduplicated local filesystems, root ("/" or "C:") first. */
+export function listVisibleFilesystems(items, view) {
+  if (!Array.isArray(items)) return [];
+  const byDevice = new Map();
+  const rows = [];
+  for (const item of items) {
+    const v = view(item);
+    const mount = v?.mount;
+    const totalBytes = Number(v?.totalBytes);
+    const isWinDrive = typeof mount === "string" && /^[A-Za-z]:(?:$|[\\/\s])/.test(mount);
+    if (typeof mount !== "string" || (!mount.startsWith("/") && !isWinDrive) || isSystemMount(mount)) continue;
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0) continue;
+    const row = { item, mount, totalBytes };
+    const device = v.device ? String(v.device) : null;
+    if (device == null) {
+      rows.push(row);
+      continue;
+    }
+    const have = byDevice.get(device);
+    if (!have || mount.length < have.mount.length || (mount.length === have.mount.length && mount < have.mount)) byDevice.set(device, row);
+  }
+  rows.push(...byDevice.values());
+  const isRoot = (m) => m === "/" || /^[Cc]:(?:$|[\\/\s])/.test(m);
+  rows.sort((a, b) => {
+    const ar = isRoot(a.mount) ? 0 : 1;
+    const br = isRoot(b.mount) ? 0 : 1;
+    if (ar !== br) return ar - br;
+    return a.mount.localeCompare(b.mount);
+  });
+  return rows.map((r) => r.item);
+}
+
 export function mainFilesystem(items, view) {
   if (!Array.isArray(items)) return null;
   /** One candidate per device: its shortest mount. */
@@ -45,7 +77,8 @@ export function mainFilesystem(items, view) {
     const v = view(item);
     const mount = v?.mount;
     const totalBytes = Number(v?.totalBytes);
-    if (typeof mount !== "string" || !mount.startsWith("/") || isSystemMount(mount)) continue;
+    const isWinDrive = typeof mount === "string" && /^[A-Za-z]:(?:$|[\\/\s])/.test(mount);
+    if (typeof mount !== "string" || (!mount.startsWith("/") && !isWinDrive) || isSystemMount(mount)) continue;
     if (!Number.isFinite(totalBytes) || totalBytes <= 0) continue;
     const row = { item, mount, totalBytes };
     const device = v.device ? String(v.device) : null;
@@ -58,7 +91,9 @@ export function mainFilesystem(items, view) {
   }
   rows.push(...byDevice.values());
   const pick = (list) => list.reduce((best, r) => (best == null || better(r, best) ? r : best), null);
-  const root = pick(rows.filter((r) => r.mount === "/"));
+  const root =
+    pick(rows.filter((r) => r.mount === "/")) ??
+    pick(rows.filter((r) => /^[Cc]:(?:$|[\\/\s])/.test(r.mount)));
   return (root ?? pick(rows))?.item ?? null;
 }
 
