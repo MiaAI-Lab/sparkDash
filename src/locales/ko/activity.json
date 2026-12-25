@@ -212,7 +212,12 @@
     "benchFailed": "{{name}} 실패",
     "benchCancelled": "{{name}} 취소됨",
     "llmAction": "{{action}} {{stage}}",
-    "event": "이벤트"
+    "event": "이벤트",
+    "sparkbreezeEcLatch": "EC 메일박스 래치",
+    "sparkbreezeError": "SparkBreeze 팬 오류",
+    "sparkbreezeInstall": "SparkBreeze 설치됨",
+    "sparkbreezeService": "SparkBreeze 서비스",
+    "sparkbreezeClockCaps": "효율 클럭 제한"
   },
   "stage": {
     "requested": "요청됨",

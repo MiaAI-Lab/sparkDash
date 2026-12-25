@@ -1,26 +1,33 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchGpuClock, fetchGpuPower, fetchSparks, updateSpark, installSparkAttic, fetchAtticInstallStatus } from "../api/client";
+import { ApiError, fetchGpuClock, fetchGpuPower, fetchSparks, updateSpark, installSparkAttic, fetchAtticInstallStatus, installSparkBreeze } from "../api/client";
 import type { SparkConfig } from "../api/types";
 import { EditSparkDialog } from "./EditSparkDialog";
 import { flush, render } from "../testing/render";
 
-vi.mock("../api/client", () => ({
-  deleteSpark: vi.fn(),
-  fetchSparks: vi.fn(),
-  installSparkAttic: vi.fn(),
-  fetchAtticInstallFlags: vi.fn(() => Promise.resolve({ passwordAllowed: true, plainPasswordAllowed: false })),
-  fetchAtticInstallStatus: vi.fn(() => Promise.resolve({ installed: true })),
-  setSparkPassword: vi.fn(),
-  testSpark: vi.fn(),
-  testSparkConfig: vi.fn(),
-  updateSpark: vi.fn(),
-  fetchGpuClock: vi.fn(() => Promise.resolve({ supported: false, reason: "test" })),
-  setGpuClock: vi.fn(),
-  resetGpuClock: vi.fn(),
-  fetchGpuPower: vi.fn(() => Promise.resolve({ supported: false, reason: "test" })),
-  setGpuPower: vi.fn(),
-}));
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+  return {
+    ApiError: actual.ApiError,
+    deleteSpark: vi.fn(),
+    fetchSparks: vi.fn(),
+    installSparkAttic: vi.fn(),
+    fetchAtticInstallFlags: vi.fn(() => Promise.resolve({ passwordAllowed: true, plainPasswordAllowed: false })),
+    fetchAtticInstallStatus: vi.fn(() => Promise.resolve({ installed: true })),
+    installSparkBreeze: vi.fn(),
+    fetchSparkBreezeInstallFlags: vi.fn(() => Promise.resolve({ passwordAllowed: true, plainPasswordAllowed: false })),
+    fetchSparkBreezeStatus: vi.fn(() => Promise.resolve({ supported: true, installed: null, status: null, passwordAllowed: true, plainPasswordAllowed: false })),
+    setSparkPassword: vi.fn(),
+    testSpark: vi.fn(),
+    testSparkConfig: vi.fn(),
+    updateSpark: vi.fn(),
+    fetchGpuClock: vi.fn(() => Promise.resolve({ supported: false, reason: "test" })),
+    setGpuClock: vi.fn(),
+    resetGpuClock: vi.fn(),
+    fetchGpuPower: vi.fn(() => Promise.resolve({ supported: false, reason: "test" })),
+    setGpuPower: vi.fn(),
+  };
+});
 
 const spark: SparkConfig = {
   id: "lab",
@@ -182,5 +189,41 @@ describe("EditSparkDialog SSH port", () => {
       "lab",
       expect.objectContaining({ lanIp: "192.168.1.60", ssh: expect.objectContaining({ host: "192.168.1.60" }) })
     );
+  });
+
+  it("enables SparkBreeze monitoring and installs pinned release with MOK staging feedback", async () => {
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(installSparkBreeze).mockReset();
+    vi.mocked(updateSpark).mockClear();
+    vi.mocked(updateSpark).mockResolvedValue({ success: true, spark: { ...spark, sparkbreezeMonitoring: true } });
+    vi.mocked(installSparkBreeze).mockRejectedValueOnce(new ApiError("MOK password required", 409, "mok-password-required"));
+
+    render(<EditSparkDialog open sparkId="lab" onClose={() => {}} onSaved={() => {}} />);
+    await flush();
+
+    const checkbox = Array.from(document.querySelectorAll("label"))
+      .find((label) => label.textContent?.includes("SparkBreeze fan control"))!
+      .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const installBtn = Array.from(document.querySelectorAll("button"))
+      .find((button) => button.textContent === "Install or update SparkBreeze")!;
+    expect(installBtn.disabled).toBe(true);
+    await act(async () => checkbox.click());
+    expect(installBtn.disabled).toBe(false);
+
+    await act(async () => installBtn.click());
+    expect(updateSpark).toHaveBeenCalledWith("lab", { sparkbreezeMonitoring: true });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("MOK password required");
+
+    vi.mocked(installSparkBreeze).mockResolvedValueOnce({
+      success: true,
+      mode: "mok-staged",
+      mokFingerprint: "AA:BB:CC",
+    });
+    await act(async () => installBtn.click());
+    const okMsg = Array.from(document.querySelectorAll('[role="status"]')).find((el) =>
+      el.textContent?.includes("AA:BB:CC")
+    );
+    expect(okMsg?.className).toContain("modal-sheet__success");
+    confirmation.mockRestore();
   });
 });

@@ -84,6 +84,13 @@ export function renderServerMessage(t: (key: string, options?: Record<string, un
     case "health.nas-ups.hint": return t("health.nasUps.hint");
     case "health.nas-ups-battery.title.warn": return t("health.nasUpsBattery.titleWarn");
     case "health.nas-ups-battery.hint": return t("health.nasUpsBattery.hint");
+    case "health.sparkbreeze-ec-latch.title.critical": return t("health.sparkbreezeEcLatch.title");
+    case "health.sparkbreeze-ec-latch.detail": return t("health.sparkbreezeEcLatch.detail");
+    case "health.sparkbreeze-ec-latch.hint": return t("health.sparkbreezeEcLatch.hint");
+    case "health.sparkbreeze-error.title.warn": return t("health.sparkbreezeError.titleWarn");
+    case "health.sparkbreeze-error.title.critical": return t("health.sparkbreezeError.titleCritical");
+    case "health.sparkbreeze-error.detail": return typeof meta.params?.reason === "string" ? t("health.sparkbreezeError.detail", { reason: meta.params.reason }) : fallback;
+    case "health.sparkbreeze-error.hint": return t("health.sparkbreezeError.hint");
     case "event.sparkOnline": return t("event.sparkOnline", { name: meta.params?.name });
     case "event.sparkOffline": return t("event.sparkOffline", { name: meta.params?.name });
     case "event.sparkAdded": return t("event.sparkAdded", { name: meta.params?.name });
@@ -102,6 +109,8 @@ const FINDINGS = new Map<string, { warn?: string; critical?: string }>([
   ["health.low-power", { warn: "GPU has high utilisation with low power draw" }],
   ["health.concurrency", { warn: "Several models are loaded on this node" }],
   ["health.link-speed", { warn: "Network link is slower than 1 Gb/s" }],
+  ["health.sparkbreeze-ec-latch", { critical: "EC mailbox latched after UEFI MOK reboot" }],
+  ["health.sparkbreeze-error", { warn: "SparkBreeze fan status is stale", critical: "SparkBreeze fan controller fault" }],
 ]);
 
 /** Persisted events and firing alerts may outlive the snapshot that produced them.

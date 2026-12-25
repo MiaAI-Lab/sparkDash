@@ -111,6 +111,7 @@ function placeholderSnapshot(
     comfyPort?: number;
     tailscaleMonitoring?: boolean;
     atticMonitoring?: boolean;
+    sparkbreezeMonitoring?: boolean;
     kind?: "spark" | "host" | "mac" | "nas";
   }
 ): SparkSnapshot {
@@ -147,6 +148,7 @@ function placeholderSnapshot(
     comfyPort: roleFields?.comfyPort ?? 8188,
     tailscaleMonitoring: Boolean(roleFields?.tailscaleMonitoring),
     atticMonitoring: Boolean(roleFields?.atticMonitoring),
+    sparkbreezeMonitoring: Boolean(roleFields?.sparkbreezeMonitoring),
     hermes: {
       monitoring: false,
       installed: null,
@@ -179,6 +181,7 @@ function placeholderSnapshot(
       comfy: null,
       tailscale: null,
       attic: null,
+      sparkbreeze: null,
     },
   };
 }
@@ -447,6 +450,7 @@ function DashboardApp() {
               comfyPort: c.comfyPort ?? existing.comfyPort,
               tailscaleMonitoring: c.tailscaleMonitoring ?? existing.tailscaleMonitoring,
               atticMonitoring: c.atticMonitoring ?? existing.atticMonitoring,
+              sparkbreezeMonitoring: c.sparkbreezeMonitoring ?? existing.sparkbreezeMonitoring,
               disabledDevices: c.disabledDevices || existing.disabledDevices,
               disabledInterfaces: c.disabledInterfaces || existing.disabledInterfaces,
               llmPorts: c.llmPorts ?? existing.llmPorts,
@@ -470,6 +474,7 @@ function DashboardApp() {
               comfyPort: c.comfyPort,
               tailscaleMonitoring: c.tailscaleMonitoring,
               atticMonitoring: c.atticMonitoring,
+              sparkbreezeMonitoring: c.sparkbreezeMonitoring,
               kind: c.kind,
             }
           );

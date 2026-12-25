@@ -11,6 +11,7 @@ import { ComfyProbe } from "../collectors/ComfyProbe.js";
 import { HermesProbe } from "../collectors/HermesProbe.js";
 import { TailscaleProbe } from "../collectors/TailscaleProbe.js";
 import { AtticProbe } from "../collectors/AtticProbe.js";
+import { SparkBreezeProbe } from "../collectors/SparkBreezeProbe.js";
 import { NasProbe } from "../collectors/NasProbe.js";
 import { llmDaily } from "../collectors/LlmDaily.js";
 import { HealthEvaluator } from "../health/HealthEvaluator.js";
@@ -26,6 +27,7 @@ import {
   POLL_INTERVAL_HERMES,
   POLL_INTERVAL_TAILSCALE,
   POLL_INTERVAL_ATTIC,
+  POLL_INTERVAL_SPARKBREEZE,
   POLL_INTERVAL_DRIVES,
   LLM_PORT,
   COMFY_PORT,
@@ -138,6 +140,8 @@ const HEALTH_LABELS = {
   "nas-ssd-life": "SSD wear",
   "nas-ups": "UPS power",
   "nas-ups-battery": "UPS battery",
+  "sparkbreeze-ec-latch": "EC fan mailbox",
+  "sparkbreeze-error": "SparkBreeze fan controller",
 };
 
 export class SparkMonitor {
@@ -204,6 +208,11 @@ export class SparkMonitor {
     /** @type {AtticProbe | null} */
     this.atticProbe = this._atticMonitoringEnabled(spark) ? new AtticProbe(spark) : null;
 
+    /** @type {SparkBreezeProbe | null} */
+    this.sparkbreezeProbe = this._sparkbreezeMonitoringEnabled(spark)
+      ? new SparkBreezeProbe(spark)
+      : null;
+
     /** @type {NasProbe | null} — drives, RAID, volumes and UPS; NAS units only. */
     this.nasProbe = spark?.kind === "nas" ? new NasProbe(spark) : null;
 
@@ -264,6 +273,7 @@ export class SparkMonitor {
       runtimes: null,
       unavailable: nasUnavailable(spark),
       attic: null,
+      sparkbreeze: null,
     };
     this._lastUpdate = {};
     /** domain → epoch ms of the last poll that returned real data (see _domainSucceeded). Not in snapshot(): it would defeat the broadcast cache. */
@@ -301,6 +311,7 @@ export class SparkMonitor {
     /** @type {ReturnType<typeof setInterval> | null} */
     this._runtimesIntervalId = null;
     this._atticIntervalId = null;
+    this._sparkbreezeIntervalId = null;
     this._nasIntervalId = null;
     this._running = false;
     this._runGeneration = 0;
@@ -322,6 +333,7 @@ export class SparkMonitor {
     const wasHermes = this._hermesMonitoringEnabled(this.spark);
     const wasTailscale = this._tailscaleMonitoringEnabled(this.spark);
     const wasAttic = this._atticMonitoringEnabled(this.spark);
+    const wasSparkbreeze = this._sparkbreezeMonitoringEnabled(this.spark);
     const prevNasPollMs = this._nasPollMs(this.spark);
     this.collector.invalidatePendingCollections();
     this._runGeneration += 1;
@@ -417,6 +429,21 @@ export class SparkMonitor {
       this._metrics.attic = null;
     }
 
+    // SparkBreeze fan controller probe — create / update / clear
+    if (this._sparkbreezeMonitoringEnabled()) {
+      if (this.sparkbreezeProbe) {
+        this.sparkbreezeProbe.setTarget(spark);
+      } else {
+        this.sparkbreezeProbe = new SparkBreezeProbe(spark);
+      }
+    } else {
+      this.sparkbreezeProbe = null;
+      this._metrics.sparkbreeze = null;
+      this._healthSeen?.delete("sparkbreeze-ec-latch");
+      this._healthSeen?.delete("sparkbreeze-error");
+      this._updateHealth();
+    }
+
     // NAS probe — create / update / clear (kind "nas" only)
     if (spark.kind === "nas") {
       if (this.nasProbe) {
@@ -460,6 +487,9 @@ export class SparkMonitor {
     }
     if (this._running && wasAttic !== this._atticMonitoringEnabled()) {
       this._restartAtticPollInterval();
+    }
+    if (this._running && wasSparkbreeze !== this._sparkbreezeMonitoringEnabled()) {
+      this._restartSparkbreezePollInterval();
     }
     if (this._running && (kindChanged || prevNasPollMs !== this._nasPollMs(spark))) {
       this._restartNasPollInterval();
@@ -637,6 +667,31 @@ export class SparkMonitor {
   }
 
   /**
+   * Opt-in SparkBreeze fan controller monitoring (DGX Sparks; default off).
+   * @param {object} [spark]
+   */
+  _sparkbreezeMonitoringEnabled(spark = this.spark) {
+    return Boolean(spark?.sparkbreezeMonitoring);
+  }
+
+  /** Start or clear the SparkBreeze poll timer based on monitoring flag. */
+  _restartSparkbreezePollInterval() {
+    if (this._sparkbreezeIntervalId != null) {
+      clearInterval(this._sparkbreezeIntervalId);
+      this._intervals = this._intervals.filter((id) => id !== this._sparkbreezeIntervalId);
+      this._sparkbreezeIntervalId = null;
+    }
+    if (this._sparkbreezeMonitoringEnabled() && this._running) {
+      this._sparkbreezeIntervalId = setInterval(
+        () => this._pollDomain("sparkbreeze"),
+        POLL_INTERVAL_SPARKBREEZE
+      );
+      this._intervals.push(this._sparkbreezeIntervalId);
+      void this._pollDomain("sparkbreeze");
+    }
+  }
+
+  /**
    * NAS survey cadence: the unit's `nas.drivePollSeconds` when set, else
    * POLL_INTERVAL_DRIVES. Slow on purpose so idle drives keep spinning down.
    * @param {object} [spark]
@@ -790,6 +845,7 @@ export class SparkMonitor {
     this._restartTailscalePollInterval();
     this._restartRuntimesPollInterval();
     this._restartAtticPollInterval();
+    this._restartSparkbreezePollInterval();
     this._restartNasPollInterval();
     // Liveness on a slightly slower cadence
     this._intervals.push(setInterval(() => this._checkOnline(), POLL_INTERVAL_LIVENESS));
@@ -813,6 +869,7 @@ export class SparkMonitor {
     this._tailscaleIntervalId = null;
     this._runtimesIntervalId = null;
     this._atticIntervalId = null;
+    this._sparkbreezeIntervalId = null;
     this._nasIntervalId = null;
     this._inflight = {};
     for (const probe of this.llmProbes.values()) {
@@ -838,6 +895,7 @@ export class SparkMonitor {
     const comfyOn = this._comfyMonitoringEnabled();
     const tailscaleOn = this._tailscaleMonitoringEnabled();
     const atticOn = this._atticMonitoringEnabled();
+    const sparkbreezeOn = this._sparkbreezeMonitoringEnabled();
     return {
       id: this.spark.id,
       name: this.spark.name,
@@ -873,6 +931,7 @@ export class SparkMonitor {
       comfyPort: this._comfyPort(),
       tailscaleMonitoring: tailscaleOn,
       atticMonitoring: atticOn,
+      sparkbreezeMonitoring: sparkbreezeOn,
       hermes: this._hermes,
       health: this._health,
       hardware: this._hardwareSummary,
@@ -897,6 +956,7 @@ export class SparkMonitor {
         comfy: comfyOn ? this._metrics.comfy : null,
         tailscale: tailscaleOn ? this._metrics.tailscale : null,
         attic: atticOn ? this._metrics.attic : null,
+        sparkbreeze: sparkbreezeOn ? this._metrics.sparkbreeze : null,
         nas: this.spark.kind === "nas" ? this._metrics.nas : null,
       },
     };
@@ -982,9 +1042,10 @@ export class SparkMonitor {
           nasThresholds: this.spark?.kind === "nas" ? this.spark.nas ?? null : null,
           llm: this._metrics.llm,
           headLlmProgressAt: this._headLlmProgressAt(),
-        runtimes: this._metrics.runtimes,
-        unavailable: this._metrics.unavailable,
-        agentOnline: this._metrics.agentOnline ?? null,
+          runtimes: this._metrics.runtimes,
+          unavailable: this._metrics.unavailable,
+          agentOnline: this._metrics.agentOnline ?? null,
+          sparkbreeze: this._sparkbreezeMonitoringEnabled() ? this._metrics.sparkbreeze : null,
         },
         domain
       );
@@ -1204,6 +1265,7 @@ export class SparkMonitor {
     this._metrics.storage = [];
     this._metrics.network = c._defaultNetwork();
     this._metrics.roce = null;
+    this._metrics.sparkbreeze = null;
     this._metrics.unifiedMemory = c._defaultUnifiedMemory();
     this._metricCollectionSuccessful = { gpu: false, cpu: false };
   }
@@ -1242,6 +1304,7 @@ export class SparkMonitor {
       this._pollDomain("hermes"),
       this._pollDomain("tailscale"),
       this._pollDomain("attic"),
+      this._pollDomain("sparkbreeze"),
       this._pollDomain("residentModels"),
     ]);
   }
@@ -1285,6 +1348,7 @@ export class SparkMonitor {
     // Only agent-backed units can report runtimes / declared gaps.
     if (domain === "runtimes" && typeof this.collector.collectRuntimes !== "function") return;
     if (domain === "attic" && !this._atticMonitoringEnabled()) return;
+    if (domain === "sparkbreeze" && !this._sparkbreezeMonitoringEnabled()) return;
     if (domain === "nas" && !this.nasProbe) return;
     const runGeneration = this._runGeneration;
     const sshInvalidations = this._sshInvalidations;
@@ -1339,6 +1403,9 @@ export class SparkMonitor {
           break;
         case "attic":
           result = this.atticProbe ? await this.atticProbe.probe() : null;
+          break;
+        case "sparkbreeze":
+          result = this.sparkbreezeProbe ? await this.sparkbreezeProbe.probe() : null;
           break;
         case "nas":
           result = await this.nasProbe.probe();
@@ -1422,6 +1489,10 @@ export class SparkMonitor {
           break;
         case "attic":
           this._metrics.attic = result;
+          break;
+        case "sparkbreeze":
+          this._metrics.sparkbreeze = result;
+          this._updateHealth();
           break;
         case "nas":
           // null = the whole read failed (SSH gone, unparsable output): keep the

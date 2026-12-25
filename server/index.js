@@ -2,6 +2,7 @@
 // and the bench modules read process.env while they load.
 import "dotenv/config";
 import { registerAtticInstallRoute } from "./attic/install.js";
+import { registerSparkBreezeRoutes } from "./sparkbreeze/manage.js";
 import express from "express";
 import { createServer } from "http";
 import { WebSocketServer } from "ws";
@@ -2658,6 +2659,25 @@ registerGpuClockRoutes(app, {
 
 registerAtticInstallRoute(app, {
   registry,
+  allowRead: (req) => allowTest(principalKey(req)),
+  allowPlainPassword: () => getSettings().allowPlainSudoPassword === true,
+  allowChange: (req) => allowDestructive(principalKey(req)) && allowGlobalDestructive(clientKey(req)),
+  rejectLimited,
+});
+
+registerSparkBreezeRoutes(app, {
+  registry,
+  recordEvent,
+  onChanged: async (sparkId) => {
+    const monitor = monitors.get(sparkId);
+    if (!monitor) return;
+    await Promise.all([
+      monitor.refreshDomain("sparkbreeze"),
+      monitor.refreshDomain("gpu"),
+      monitor.refreshDomain("cpu"),
+    ]);
+    forceBroadcast();
+  },
   allowRead: (req) => allowTest(principalKey(req)),
   allowPlainPassword: () => getSettings().allowPlainSudoPassword === true,
   allowChange: (req) => allowDestructive(principalKey(req)) && allowGlobalDestructive(clientKey(req)),

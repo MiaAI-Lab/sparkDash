@@ -212,7 +212,12 @@
     "benchCancelled": "{{name}} 已取消",
     "llmAction": "{{action}} {{stage}}",
     "event": "事件",
-    "rocePressure": "RoCE 接收端壓力"
+    "rocePressure": "RoCE 接收端壓力",
+    "sparkbreezeEcLatch": "EC 信箱鎖死",
+    "sparkbreezeError": "SparkBreeze 風扇故障",
+    "sparkbreezeInstall": "SparkBreeze 已安裝",
+    "sparkbreezeService": "SparkBreeze 服務",
+    "sparkbreezeClockCaps": "能效時脈上限"
   },
   "stage": {
     "requested": "已請求",

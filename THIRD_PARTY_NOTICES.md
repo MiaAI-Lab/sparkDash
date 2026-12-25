@@ -140,5 +140,6 @@ The lightning-bolt shape used in the sparkDash logo and favicon follows the "zap
 
 - [tool-eval-bench](https://github.com/SeraphimSerapis/tool-eval-bench) by SeraphimSerapis (MIT) is installed and run on your own Spark when you use Tool Eval Bench. Its scenario methodology is adapted from ToolCall-15 by stevibe (MIT), and it credits the Typed Decisions dataset from the LocalLLaMA organization (Apache 2.0).
 - [Hermes Agent](https://github.com/nousresearch/hermes-agent) by Nous Research is monitored and updated over SSH when you enable it.
+- [SparkBreeze](https://github.com/arthurbkeller/sparkbreeze) by Arthur B. Keller (GPL-2.0-only) is not bundled in sparkDash; when you explicitly install or monitor it on a Linux DGX Spark, sparkDash downloads the SHA-256-pinned upstream release archive directly onto that Spark or reads its keyless `/run/spark-fan/status.json` and sysfs telemetry over SSH.
 - The Instruction following category is inspired by IFEval (Zhou et al., Google). No IFEval code or data is included.
 - The health findings (thermal, low power, Xid, memory, link speed) were inspired by [spark-doctor](https://github.com/joeynyc/spark-doctor) by joeynyc (MIT). No code from it is included.

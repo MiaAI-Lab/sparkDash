@@ -216,7 +216,14 @@
     "cacheChip": "{{active}}% active · {{kept}}% kept",
     "cacheChipTitle": "Shared pool {{capacity}} positions, {{context}} per request, {{streams}} streams; snapshot store {{store}}",
     "cacheStoreBytes": "{{held}} of {{budget}} bytes",
-    "cacheStoreUnreported": "not reported"
+    "cacheStoreUnreported": "not reported",
+    "sparkbreezeEcLatch": "EC latched · 0 RPM",
+    "sparkbreezeEcLatchTitle": "EC mailbox latched after UEFI warm reboot — power off and unplug AC for 60 s",
+    "sparkbreezeFault": "Fan fault",
+    "sparkbreezeRpmDutyLevel": "Fans {{rpm}} RPM · {{duty}}% · L{{level}}",
+    "sparkbreezeRpmDuty": "Fans {{rpm}} RPM · {{duty}}%",
+    "sparkbreezeRpmOnly": "Fans {{rpm}} RPM",
+    "sparkbreezeOff": "SparkBreeze · paused"
   },
   "launcher": {
     "modelsUnavailable": "Models unavailable",

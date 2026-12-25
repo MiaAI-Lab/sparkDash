@@ -2,11 +2,15 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
+  ApiError,
   deleteSpark,
   fetchSparks,
   installSparkAttic,
   fetchAtticInstallFlags,
   fetchAtticInstallStatus,
+  fetchSparkBreezeInstallFlags,
+  fetchSparkBreezeStatus,
+  installSparkBreeze,
   setSparkPassword,
   testSpark,
   testSparkConfig,
@@ -60,10 +64,23 @@ export function EditSparkDialog({
   const [atticInstallResult, setAtticInstallResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [atticPasswordAllowed, setAtticPasswordAllowed] = useState(false);
   const [atticInstalled, setAtticInstalled] = useState<boolean | null>(null);
+  const [sbHelpOpen, setSbHelpOpen] = useState(false);
+  const [sbSudoPassword, setSbSudoPassword] = useState("");
+  const [sbMokPassword, setSbMokPassword] = useState("");
+  const [sbNeedsMokPw, setSbNeedsMokPw] = useState(false);
+  const [sbInstallResult, setSbInstallResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [sbPasswordAllowed, setSbPasswordAllowed] = useState(false);
+  const [sbInstalled, setSbInstalled] = useState<boolean | null>(null);
   useEffect(() => {
     setAtticInstallResult(null);
     setAtticInstalled(null);
     setAtticPasswordAllowed(false);
+    setSbInstallResult(null);
+    setSbInstalled(null);
+    setSbPasswordAllowed(false);
+    setSbNeedsMokPw(false);
+    setSbSudoPassword("");
+    setSbMokPassword("");
     if (!open || !sparkId) return;
     let cancelled = false;
     fetchAtticInstallStatus(sparkId).then((status) => {
@@ -71,6 +88,12 @@ export function EditSparkDialog({
     }).catch(() => {});
     fetchAtticInstallFlags(sparkId).then((flags) => {
       if (!cancelled) setAtticPasswordAllowed(flags.passwordAllowed && (window.isSecureContext !== false || flags.plainPasswordAllowed));
+    }).catch(() => {});
+    fetchSparkBreezeStatus(sparkId).then((res) => {
+      if (!cancelled) setSbInstalled((current) => current === true ? true : res.installed);
+    }).catch(() => {});
+    fetchSparkBreezeInstallFlags(sparkId).then((flags) => {
+      if (!cancelled) setSbPasswordAllowed(flags.passwordAllowed && (window.isSecureContext !== false || flags.plainPasswordAllowed));
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [open, sparkId]);
@@ -243,6 +266,7 @@ export function EditSparkDialog({
         Boolean(config.hermesMonitoring) !== Boolean(savedConfig.hermesMonitoring) ||
         Boolean(config.tailscaleMonitoring) !== Boolean(savedConfig.tailscaleMonitoring) ||
         Boolean(config.atticMonitoring) !== Boolean(savedConfig.atticMonitoring) ||
+        Boolean(config.sparkbreezeMonitoring) !== Boolean(savedConfig.sparkbreezeMonitoring) ||
         (config.comfyPort ?? 8188) !== (savedConfig.comfyPort ?? 8188);
 
       const result = formDirty
@@ -306,6 +330,7 @@ export function EditSparkDialog({
         hermesMonitoring: Boolean(config.hermesMonitoring),
         tailscaleMonitoring: Boolean(config.tailscaleMonitoring),
         atticMonitoring: Boolean(config.atticMonitoring),
+        sparkbreezeMonitoring: Boolean(config.sparkbreezeMonitoring),
         ssh: {
           host: config.ssh.host || config.lanIp,
           user: config.ssh.user,
@@ -347,6 +372,43 @@ export function EditSparkDialog({
       setAtticInstallResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
       setAtticSudoPassword("");
+      setSaving(false);
+    }
+  };
+
+  const handleSparkBreezeInstall = async () => {
+    if (!config || !confirm(t("edit.sparkbreezeInstallConfirm", { name: savedConfig?.name ?? config.name }))) return;
+    setSaving(true);
+    setError(null);
+    try {
+      setSbInstallResult(null);
+      if (!savedConfig?.sparkbreezeMonitoring) {
+        const updated = await updateSpark(config.id, { sparkbreezeMonitoring: true });
+        setSavedConfig(updated.spark);
+        onSaved();
+      }
+      const res = await installSparkBreeze(config.id, {
+        sudoPassword: sbSudoPassword || undefined,
+        mokPassword: sbMokPassword || undefined,
+      });
+      setSbInstalled(true);
+      setSbNeedsMokPw(false);
+      setSbInstallResult({
+        ok: true,
+        message:
+          res.mode === "mok-staged"
+            ? t("edit.sparkbreezeInstallMokStaged", { fp: res.mokFingerprint ?? "MOK" })
+            : t("edit.sparkbreezeInstallSuccess"),
+      });
+      onSaved();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "mok-password-required") {
+        setSbNeedsMokPw(true);
+      }
+      setSbInstallResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSbSudoPassword("");
+      setSbMokPassword("");
       setSaving(false);
     }
   };
@@ -678,6 +740,93 @@ export function EditSparkDialog({
                     )}
                     <button type="button" className="btn" disabled={saving || !config.atticMonitoring} onClick={() => void handleAtticInstall()}>{saving ? t("edit.atticInstalling") : t("edit.atticInstall")}</button>
                     {atticInstallResult && <div className={`w-full ${atticInstallResult.ok ? "modal-sheet__success" : "modal-sheet__error"}`} role={atticInstallResult.ok ? "status" : "alert"}>{atticInstallResult.message}</div>}
+                  </div>
+                )}
+
+                {config.kind !== "host" && config.kind !== "mac" && config.kind !== "nas" && config.platform !== "darwin" && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                    <label className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.sparkbreezeMonitoring)}
+                        onChange={(e) => {
+                          setSbInstallResult(null);
+                          update({ sparkbreezeMonitoring: e.target.checked });
+                        }}
+                      />
+                      <span>{t("edit.sparkbreeze")}</span>
+                    </label>
+                    {sbInstalled === true && <Tag tone="good">{t("edit.sparkbreezeInstalled")}</Tag>}
+                    <button
+                      type="button"
+                      className="inline-flex shrink-0 text-muted hover:text-text"
+                      aria-label={t("edit.sparkbreezeHelp")}
+                      aria-expanded={sbHelpOpen}
+                      aria-controls="sparkbreeze-monitoring-help"
+                      onClick={() => setSbHelpOpen((prev) => !prev)}
+                    >
+                      <InfoIcon className="h-3.5 w-3.5" />
+                    </button>
+                    {sbHelpOpen && (
+                      <p id="sparkbreeze-monitoring-help" className="field-hint w-full">
+                        {t("edit.sparkbreezeHelp")}
+                      </p>
+                    )}
+                    {config.sparkbreezeMonitoring && (
+                      <div className="w-full space-y-2">
+                        <p className="field-hint">{t("edit.sparkbreezeInstallHint")}</p>
+                        {sbPasswordAllowed ? (
+                          <>
+                            <label className="field-label" htmlFor="sparkbreeze-sudo-password">
+                              {t("edit.sparkbreezeSudoPassword")}
+                            </label>
+                            <input
+                              id="sparkbreeze-sudo-password"
+                              className="field-input"
+                              type="password"
+                              autoComplete="off"
+                              value={sbSudoPassword}
+                              onChange={(e) => setSbSudoPassword(e.target.value)}
+                              disabled={saving}
+                            />
+                            <label className="field-label" htmlFor="sparkbreeze-mok-password">
+                              {t("edit.sparkbreezeMokPassword")}
+                            </label>
+                            <input
+                              id="sparkbreeze-mok-password"
+                              className="field-input"
+                              type="password"
+                              autoComplete="off"
+                              value={sbMokPassword}
+                              onChange={(e) => setSbMokPassword(e.target.value)}
+                              disabled={saving}
+                              placeholder={t("edit.sparkbreezeMokPlaceholder")}
+                            />
+                            <p className={`field-hint${sbNeedsMokPw ? " is-warn" : ""}`}>
+                              {t("edit.sparkbreezeMokHint")}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="field-hint">{t("edit.sparkbreezePasswordUnavailable")}</p>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={saving || !config.sparkbreezeMonitoring}
+                      onClick={() => void handleSparkBreezeInstall()}
+                    >
+                      {saving ? t("edit.sparkbreezeInstalling") : t("edit.sparkbreezeInstall")}
+                    </button>
+                    {sbInstallResult && (
+                      <div
+                        className={`w-full ${sbInstallResult.ok ? "modal-sheet__success" : "modal-sheet__error"}`}
+                        role={sbInstallResult.ok ? "status" : "alert"}
+                      >
+                        {sbInstallResult.message}
+                      </div>
+                    )}
                   </div>
                 )}
                 </>

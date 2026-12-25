@@ -58,7 +58,7 @@ export function isFilterActive(f: ActivityFilter): boolean {
 export function categorize(type: string): CategoryId {
   if (type === "spark.online" || type === "spark.offline") return "status";
   if (type === "spark.added" || type === "spark.removed") return "fleet";
-  if (type.startsWith("gpu.throttle")) return "thermal";
+  if (type.startsWith("gpu.throttle") || type.startsWith("sparkbreeze.")) return "thermal";
   if (type.startsWith("health.")) return "health";
   if (type.startsWith("alert.")) return "alerts";
   if (type.startsWith("hermes.")) return "hermes";
@@ -88,6 +88,11 @@ const KNOWN_LABELS: Record<string, string> = {
   "health.roce-link": "RoCE link down",
   "health.roce-loss": "RoCE packet loss",
   "health.roce-pressure": "RoCE receiver pressure",
+  "health.sparkbreeze-ec-latch": "EC mailbox latch",
+  "health.sparkbreeze-error": "SparkBreeze fan fault",
+  "sparkbreeze.install": "SparkBreeze installed",
+  "sparkbreeze.service": "SparkBreeze service",
+  "sparkbreeze.clock-caps": "Efficiency clock caps",
   "health.cleared": "Health OK",
   "alert.notify.sent": "Notification sent",
   "alert.notify.failed": "Notification failed",

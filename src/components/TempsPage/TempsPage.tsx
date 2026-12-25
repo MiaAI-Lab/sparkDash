@@ -184,6 +184,33 @@ function TempCard({
 
   const [axA, axB] = tempsAxisLabels(rangeMs);
   const now = spark.online ? spark.metrics?.gpu?.temperature : null;
+  const sb = spark.online && spark.sparkbreezeMonitoring ? spark.metrics?.sparkbreeze : null;
+  const sbSummary = (() => {
+    if (!sb || !sb.available) return null;
+    const parts: string[] = [];
+    if (sb.rpm) {
+      const avgRpm = Math.round((sb.rpm[0] + sb.rpm[1]) / 2);
+      const avgDuty = sb.dutyPercent
+        ? Math.round((sb.dutyPercent[0] + sb.dutyPercent[1]) / 2)
+        : null;
+      parts.push(
+        avgDuty != null && sb.level != null
+          ? t("temps.fanRpmDutyLevel", {
+              rpm: avgRpm.toLocaleString("en-US"),
+              duty: avgDuty,
+              level: sb.level,
+            })
+          : t("temps.fanRpmOnly", { rpm: avgRpm.toLocaleString("en-US") })
+      );
+    }
+    if (sb.nvmeC != null) {
+      parts.push(t("temps.nvmeNow", { temperature: Math.round(sb.nvmeC) }));
+    }
+    if (sb.mlx5C != null) {
+      parts.push(t("temps.mlx5Now", { temperature: Math.round(sb.mlx5C) }));
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  })();
 
   return (
     <section className="panel tp-card">
@@ -195,6 +222,7 @@ function TempCard({
           {now != null && Number.isFinite(now) ? t("temps.now", { temperature: Math.round(now) }) : spark.online ? "" : t("temps.offline")}
         </span>
       </div>
+      {sbSummary && <p className="mono text-xs text-muted">{sbSummary}</p>}
       {lines.some((l) => l.segs.some((seg) => seg.length > 1)) ? (
         <TempSvg lines={lines} endAt={endAt} rangeMs={rangeMs} axis={[axA, axB]} />
       ) : (

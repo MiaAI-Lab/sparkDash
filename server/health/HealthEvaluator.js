@@ -178,6 +178,7 @@ export class HealthEvaluator {
       this._link(net, out);
       this._roce(metrics?.roce ?? null, out);
       this._nas(metrics?.nas ?? null, metrics?.nasThresholds ?? null, out);
+      this._sparkbreeze(metrics?.sparkbreeze ?? null, out);
     } catch {
       /* a rule bug must never break the poll loop */
     }
@@ -640,6 +641,40 @@ function nasUpsRule(nas, _arrays, _drives, _t, out) {
         .filter(Boolean)
         .join(", ")}${suffix}.`,
       hint: "Turn the UPS output back on or take it off bypass, replace a worn battery, or reduce the load, so it can carry the NAS through an outage.",
+    });
+  }
+}
+
+HealthEvaluator.prototype._sparkbreeze = function _sparkbreeze(sb, out) {
+  if (!sb || sb.available !== true) return;
+  if (sb.ecLatch === true) {
+    out.push({
+      id: "sparkbreeze-ec-latch",
+      severity: "critical",
+      title: "EC mailbox latched after UEFI MOK reboot",
+      detail: "RTC and fan tachometer reads failed with 0 RPM after a warm reboot.",
+      hint: "Run sudo poweroff, unplug the AC power cable for 60 seconds to discharge EC standby rails, then boot again.",
+    });
+    return;
+  }
+  if (sb.state === "degraded") {
+    const staleOnly =
+      sb.stale === true &&
+      sb.daemonUnit?.state !== "failed" &&
+      sb.moduleUnit?.state !== "failed" &&
+      !(
+        sb.errors &&
+        [sb.errors.ownerError, sb.errors.tachError, sb.errors.restoreError, sb.errors.lastError].some(
+          (v) => typeof v === "number" && v !== 0
+        )
+      );
+    const reason = typeof sb.why === "string" && sb.why.trim() ? sb.why.trim() : "unexpected driver or service state";
+    out.push({
+      id: "sparkbreeze-error",
+      severity: staleOnly ? "warn" : "critical",
+      title: staleOnly ? "SparkBreeze fan status is stale" : "SparkBreeze fan controller fault",
+      detail: `SparkBreeze reported a degraded state: ${reason}.`,
+      hint: "Check spark-fan.service and /sys/devices/faux/dgx_spark_fan/status on the Spark. The 10 s kernel lease and SoC fail-safe revert fans to stock cooling automatically.",
     });
   }
 };

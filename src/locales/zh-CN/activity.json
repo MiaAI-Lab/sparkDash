@@ -212,7 +212,12 @@
     "benchFailed": "{{name}} 失败",
     "benchCancelled": "{{name}} 已取消",
     "llmAction": "{{action}} {{stage}}",
-    "event": "事件"
+    "event": "事件",
+    "sparkbreezeEcLatch": "EC 邮箱锁死",
+    "sparkbreezeError": "SparkBreeze 风扇故障",
+    "sparkbreezeInstall": "SparkBreeze 已安装",
+    "sparkbreezeService": "SparkBreeze 服务",
+    "sparkbreezeClockCaps": "能效频率上限"
   },
   "stage": {
     "requested": "已请求",

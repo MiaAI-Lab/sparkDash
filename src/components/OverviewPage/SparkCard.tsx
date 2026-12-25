@@ -233,6 +233,59 @@ function SparkCardImpl({
 
   const comfy = spark.comfyMonitoring ? spark.metrics?.comfy : undefined;
   const hermes = spark.hermes;
+  const sb = spark.sparkbreezeMonitoring ? spark.metrics?.sparkbreeze : null;
+  const sbChip = (() => {
+    if (!sb || !sb.available) return null;
+    if (sb.state === "ec-latch") {
+      return {
+        text: t("card.sparkbreezeEcLatch"),
+        tone: "bad" as const,
+        title: t("card.sparkbreezeEcLatchTitle"),
+      };
+    }
+    if (sb.state === "degraded") {
+      return {
+        text: t("card.sparkbreezeFault"),
+        tone: "bad" as const,
+        title: sb.why ?? t("card.sparkbreezeFault"),
+      };
+    }
+    if (sb.rpm) {
+      const avgRpm = Math.round((sb.rpm[0] + sb.rpm[1]) / 2);
+      const avgDuty = sb.dutyPercent
+        ? Math.round((sb.dutyPercent[0] + sb.dutyPercent[1]) / 2)
+        : null;
+      const text =
+        avgDuty != null && sb.level != null
+          ? t("card.sparkbreezeRpmDutyLevel", {
+              rpm: avgRpm.toLocaleString(i18n.resolvedLanguage),
+              duty: avgDuty,
+              level: sb.level,
+            })
+          : avgDuty != null
+            ? t("card.sparkbreezeRpmDuty", {
+                rpm: avgRpm.toLocaleString(i18n.resolvedLanguage),
+                duty: avgDuty,
+              })
+            : t("card.sparkbreezeRpmOnly", {
+                rpm: avgRpm.toLocaleString(i18n.resolvedLanguage),
+              });
+      const detailParts = [
+        `${sb.rpm[0].toLocaleString(i18n.resolvedLanguage)} / ${sb.rpm[1].toLocaleString(i18n.resolvedLanguage)} RPM`,
+        sb.nvmeC != null ? `NVMe ${fmtTemp(sb.nvmeC)}` : null,
+        sb.mlx5C != null ? `ConnectX ${fmtTemp(sb.mlx5C)}` : null,
+      ].filter(Boolean);
+      return {
+        text,
+        tone: sb.state === "active" || sb.state === "stock" ? ("good" as const) : ("neutral" as const),
+        title: detailParts.join(" · "),
+      };
+    }
+    if (sb.state === "off") {
+      return { text: t("card.sparkbreezeOff"), tone: "neutral" as const, title: undefined };
+    }
+    return null;
+  })();
 
   const roleText = role === "head" ? t("card.roleHead") : role === "worker" ? t("card.roleWorker") : t("card.roleStandalone");
   const roleTitle =
@@ -456,6 +509,11 @@ function SparkCardImpl({
       {online && throttle?.clockCapMHz != null ? (
         <Tag title={t("card.gpuClockLocked")}>
           {t("card.clockCap", { value: (throttle.clockCapMHz / 1000).toFixed(1) })}
+        </Tag>
+      ) : null}
+      {online && sbChip ? (
+        <Tag tone={sbChip.tone} title={sbChip.title}>
+          {sbChip.text}
         </Tag>
       ) : null}
       {online && llmChip ? <Tag tone={(llm?.requestsRunning ?? llm?.slotsActive ?? 0) > 0 ? "good" : "neutral"} title={llmChipTitle}>{llmChip}</Tag> : null}

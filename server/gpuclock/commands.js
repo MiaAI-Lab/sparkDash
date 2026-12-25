@@ -348,6 +348,11 @@ export function header(paths) {
     '    $SUDO rm -f "$UNIT" || return 1',
     "    $SUDO $SYSTEMCTL daemon-reload >/dev/null 2>&1 || true",
     "  fi",
+    `  if [ -f "${paths.unitDir}/spark-clock-caps.service" ]; then`,
+    "    $SUDO $SYSTEMCTL disable --now spark-clock-caps.service >/dev/null 2>&1 || true",
+    `    $SUDO rm -f "${paths.unitDir}/spark-clock-caps.service" || return 1`,
+    "    $SUDO $SYSTEMCTL daemon-reload >/dev/null 2>&1 || true",
+    "  fi",
     "}",
   ];
 }
@@ -388,6 +393,11 @@ export function buildStatusProgram(overrides = {}) {
     '  CLK=$(sed -n \'s/^ExecStart=.* -lgc \\([0-9][0-9]*,[0-9][0-9]*\\).*/\\1/p\' "$UNIT" | head -n 1 | tr -dc "0-9,")',
     `  EN=$($SYSTEMCTL is-enabled ${UNIT_NAME} 2>/dev/null | head -n 1 | tr -dc "a-z-")`,
     `  ACT=$($SYSTEMCTL is-active ${UNIT_NAME} 2>/dev/null | head -n 1 | tr -dc "a-z-")`,
+    `elif [ -f "${paths.unitDir}/spark-clock-caps.service" ]; then`,
+    "  INST=1",
+    '  CLK="300,2300"',
+    '  EN=$($SYSTEMCTL is-enabled spark-clock-caps.service 2>/dev/null | head -n 1 | tr -dc "a-z-")',
+    '  ACT=$($SYSTEMCTL is-active spark-clock-caps.service 2>/dev/null | head -n 1 | tr -dc "a-z-")',
     "fi",
     "printf 'RESULT=ok\\nHWMAX=%s\\nSUDO=%s\\nPERSIST_KIND=%s\\nCAP=%s\\nSVC_INSTALLED=%s\\nSVC_CLOCKS=%s\\nSVC_ENABLED=%s\\nSVC_ACTIVE=%s\\nCRON_INSTALLED=%s\\nCRON_CLOCKS=%s\\nCRON_FAILED=%s\\n' \"$HW\" \"$S\" \"$PK\" \"$CAP\" \"$INST\" \"$CLK\" \"$EN\" \"$ACT\" \"$CI\" \"$CCLK\" \"$CF\"",
     "exit 0",
