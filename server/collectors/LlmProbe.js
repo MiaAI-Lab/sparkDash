@@ -278,6 +278,7 @@ export class LlmProbe {
     this._rexl3PrevComputed = null;
     /** Per-model Lemonade Prometheus baselines and monotonic session accumulators (#444). */
     this._lemonadePrev = new Map();
+    this._lemonadePrevReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -841,6 +842,7 @@ export class LlmProbe {
     this._rexl3PrevCached = null;
     this._rexl3PrevComputed = null;
     this._lemonadePrev = new Map();
+    this._lemonadePrevReq = null;
     this._lemonadeTotals = { output: 0, prompt: 0, computed: 0, cached: 0 };
     this._lemonadeSeeded = false;
     this._sglangModelInfoCache = null;
@@ -3896,6 +3898,22 @@ export class LlmProbe {
     const tpsMap = readByModel("lemonade_model_tokens_per_second");
     let liveGauge = 0;
     for (const v of tpsMap.values()) liveGauge = Math.max(liveGauge, v);
+    // Per-request "latest request" gauges. Lemonade credits cumulative counters
+    // only at request completion, and the live tok/s gauge goes stale (keeps the
+    // last request's value) once the request ends — the gauge alone is NOT a
+    // liveness signal. A moving latest-request gauge is the honest in-flight
+    // signal: input/output count rises for the duration of a request and freezes
+    // once it completes.
+    const reqOut = readByModel("lemonade_model_output_tokens");
+    const reqIn = readByModel("lemonade_model_input_tokens");
+    let reqOutSum = 0;
+    let reqInSum = 0;
+    for (const v of reqOut.values()) reqOutSum += v;
+    for (const v of reqIn.values()) reqInSum += v;
+    const reqActivity =
+      this._lemonadePrevReq != null &&
+      (reqOutSum !== this._lemonadePrevReq.output || reqInSum !== this._lemonadePrevReq.input);
+    this._lemonadePrevReq = { output: reqOutSum, input: reqInSum };
 
     const modelKeys = new Set([...outMap.keys(), ...promptMap.keys(), ...inputMap.keys(), ...cacheMap.keys()]);
     if (modelKeys.size === 0) return false;
@@ -3960,34 +3978,33 @@ export class LlmProbe {
 
       if (dtSec > 0 && dtSec < 10) {
         const perSec = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
-        // Live generation rate from the engine's own gauge. The cumulative
-        // counters credit only at request completion, so the window delta is
-        // 0 during a long request and a huge one-shot spike on completion;
-        // neither reflects active use. The gauge is absent when no request is
-        // in flight, which maps to idle (0) rather than a burst.
-        if (liveGauge > 0) {
+        // Live generation rate from the engine's own gauge, gated on actual
+        // in-flight activity (a moving per-request gauge). Cumulative counters
+        // credit only at request completion, so the window delta is 0 during
+        // a long request and a one-shot spike on completion — never a live rate.
+        // The gauge goes stale once the request ends, so it is trusted only
+        // while a request is demonstrably in flight.
+        if (reqActivity && liveGauge > 0) {
           this.generationTps = Math.round(liveGauge * 100) / 100;
           this.generationTpsSource = "gauge";
-          this.decodeActive = true;
         } else {
           this.generationTps = 0;
           this.generationTpsSource = null;
-          this.decodeActive = false;
         }
+        this.decodeActive = reqActivity;
         this.prefillTps = perSec(inputMap.size > 0 ? dComputed : dPrompt);
         this.uncachedPrefillTps = inputMap.size > 0 ? perSec(dComputed) : null;
         this.cachedPrefillTps = sawCached ? perSec(dCached) : null;
         this.prefillActive = this.prefillTps > 0;
       } else {
-        if (liveGauge > 0) {
+        if (reqActivity && liveGauge > 0) {
           this.generationTps = Math.round(liveGauge * 100) / 100;
           this.generationTpsSource = "gauge";
-          this.decodeActive = true;
         } else {
           this.generationTps = 0;
           this.generationTpsSource = null;
-          this.decodeActive = false;
         }
+        this.decodeActive = reqActivity;
         this.prefillTps = 0;
         this.uncachedPrefillTps = inputMap.size > 0 ? 0 : null;
         this.cachedPrefillTps = sawCached ? 0 : null;

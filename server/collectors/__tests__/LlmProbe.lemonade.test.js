@@ -11,6 +11,7 @@ lemonade_model_input_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-
 lemonade_model_output_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 10
 lemonade_model_prompt_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 26
 lemonade_model_cache_tokens_total{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 9
+lemonade_model_output_tokens{checkpoint="b",device="gpu",model_name="Qwen4-35B-A3B-Gufo",recipe="gufo",type="llm"} 10
 `;
 
 function lemonadeFetch({ metricsFn, models = ["Catalog-A", "Qwen4-35B-A3B-Gufo"], requested = [] }) {
@@ -65,6 +66,7 @@ lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 90
 lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 226
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 109
 lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 40
+lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 32
 `;
   const second = await probe.probe();
   assert.equal(second.totalOutputTokens, 90);
@@ -84,6 +86,7 @@ lemonade_model_input_tokens_total{model_name="Catalog-A"} 20
 lemonade_model_output_tokens_total{model_name="Catalog-A"} 10
 lemonade_model_prompt_tokens_total{model_name="Catalog-A"} 20
 lemonade_model_cache_tokens_total{model_name="Catalog-A"} 0
+lemonade_model_output_tokens{model_name="Catalog-A"} 7
 `;
   const afterUnload = await probe.probe();
   assert.equal(afterUnload.modelId, "Catalog-A");
@@ -101,6 +104,8 @@ lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 100
 lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 50
 lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 150
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
+lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 50
+lemonade_model_input_tokens{model_name="Qwen4-35B-A3B-Gufo"} 100
 lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
 `;
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 13305);
@@ -109,15 +114,27 @@ lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
   const first = await probe.probe();
   assert.equal(first.generationTps, 0, "first poll seeds baseline");
 
-  // 20 s of active generation: counters flat, gauge present → live rate.
+  // 20 s of active generation: counters flat but per-request gauges move
+  // and the engine's own gauge reports the live rate.
   probe.lastProbeTime -= 20_000;
+  metrics = `
+lemonade_model_loaded{model_name="Qwen4-35B-A3B-Gufo"} 1
+lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 100
+lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 50
+lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 150
+lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
+lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 150
+lemonade_model_input_tokens{model_name="Qwen4-35B-A3B-Gufo"} 130
+lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
+`;
   const active = await probe.probe();
   assert.equal(active.generationTps, 72.5, "engine gauge reflects active use");
   assert.equal(active.generationTpsSource, "gauge");
   assert.equal(active.decodeActive, true);
 
-  // Request completes between polls: the counter credits the batch at once and
-  // the gauge disappears. The panel must not show a one-shot burst — idle is 0.
+  // Request completes between polls: the counter credits the batch at once,
+  // the per-request gauges freeze, and the engine's live gauge goes stale.
+  // The panel must not show a one-shot burst nor the stale rate — idle is 0.
   probe.lastProbeTime -= 1000;
   metrics = `
 lemonade_model_loaded{model_name="Qwen4-35B-A3B-Gufo"} 1
@@ -125,12 +142,36 @@ lemonade_model_input_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 100
 lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 1050
 lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 1050
 lemonade_model_cache_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 10
+lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 150
+lemonade_model_input_tokens{model_name="Qwen4-35B-A3B-Gufo"} 130
+lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 72.5
 `;
   const done = await probe.probe();
-  assert.equal(done.generationTps, 0, "no completion-burst, even though the counter credited a batch");
+  assert.equal(done.generationTps, 0, "stale gauge must not read as live: idle is 0");
   assert.equal(done.generationTpsSource, null);
   assert.equal(done.decodeActive, false);
   assert.equal(done.totalOutputTokens, 1050, "lifetime totals still credit the completion");
+});
+
+test("Lemonade treats a stale live-gauge with nothing moving between polls as idle", async () => {
+  // A completed request leaves the live gauge stale; with nothing moving between polls, the panel must read idle.
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 13305);
+  let metrics = `
+lemonade_model_loaded{model_name="Qwen4-35B-A3B-Gufo"} 1
+lemonade_model_output_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 50
+lemonade_model_prompt_tokens_total{model_name="Qwen4-35B-A3B-Gufo"} 150
+lemonade_model_output_tokens{model_name="Qwen4-35B-A3B-Gufo"} 90
+lemonade_model_tokens_per_second{model_name="Qwen4-35B-A3B-Gufo"} 61
+`;
+  probe._fetch = lemonadeFetch({ metricsFn: () => metrics });
+
+  await probe.probe();
+  probe.lastProbeTime -= 1000;
+  // Idle forever after: nothing changes between polls.
+  const snap = await probe.probe();
+  assert.equal(snap.generationTps, 0, "stale gauge with no moving request is idle");
+  assert.equal(snap.generationTpsSource, null);
+  assert.equal(snap.decodeActive, false);
 });
 
 test("Lemonade marks poll unmeasured and leaves totalOutputTokens null when /metrics fails (#444)", async () => {
