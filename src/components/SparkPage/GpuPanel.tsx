@@ -574,7 +574,7 @@ export function GpuProcessTable({
         {processes.map((proc) => (
           <tr key={proc.pid}>
             <td className="mono">{proc.pid}</td>
-            <td title={`${proc.name} (PID ${proc.pid})`}>
+            <td title={`${proc.cmd || proc.name} (PID ${proc.pid})`}>
               <span className="sp-table__name">{shortProcessName(proc.name)}</span>
             </td>
             <td className="r mono">{formatMb(proc.vramMB)}</td>

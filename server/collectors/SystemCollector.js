@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import childProcess from "child_process";
 import {
@@ -580,6 +581,175 @@ const NVIDIA_GPU_INDEX_FIELD = 10;
 const NVIDIA_COMPUTE_APPS_QUERY =
   "--query-compute-apps=pid,process_name,used_gpu_memory,gpu_uuid --format=csv,noheader,nounits";
 /**
+ * nvidia-smi reports the process's argv[0] (or the proctitle when the process
+ * sets one, e.g. "sglang::scheduler"). A bare interpreter basename says nothing
+ * about the actual workload, so those names are enriched from /proc/<pid>/cmdline
+ * (script/module + model argument) on local Linux hosts, where sparkDash's
+ * `pid: host` shares the host PID namespace.
+ */
+const BARE_INTERPRETER_NAME =
+  /^(?:python(?:\d+(?:\.\d+)*)?|pypy\d*|node(?:\.\d+)*|deno|bun|java(?:\.\d+)*|ruby|perl)$/;
+/** Command-line flags whose value names the served model — first hit wins. */
+const MODEL_NAME_FLAGS = [
+  "--served-model-name",
+  "--model-id",
+  "--model_name_or_path",
+  "--model-path",
+  "--model",
+];
+/** Keep the tooltip cmdline bounded: it goes out in the metrics payload. */
+const PROCESS_CMD_MAX_LENGTH = 240;
+
+/**
+ * What an interpreter command line actually runs: the `-m module`, or the
+ * script basename. Options before the target are skipped (`python3 -u -X utf8
+ * -m mod` → "sglang.launch_server"), including the known value-taking ones of
+ * each interpreter (`python -X/-W`, `node -r/--require`, `java -cp/-classpath`).
+ * The target itself: `-m` returns the module, `java -jar` the jar basename,
+ * `-c`/`-e`/`--eval` (inline code) and empty command lines return null:
+ * nothing meaningful to show. Exported for tests.
+ */
+export function cmdlineLabel(argv) {
+  const valueFlags = new Set([
+    "-X",
+    "-W",
+    "--check-hash-based-pycs", // python
+    "-r",
+    "--require", // node preloads
+    "-cp",
+    "-classpath",
+    "--class-path", // java
+  ]);
+  let i = 1;
+  while (i < argv.length) {
+    const arg = argv[i];
+    if (arg === "-m") return argv[i + 1] || null;
+    if (arg === "-jar") return argv[i + 1] ? path.basename(argv[i + 1]) : null;
+    if (arg === "-c" || arg === "-e" || arg === "--eval") return null;
+    if (valueFlags.has(arg)) {
+      i += 2;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  if (i >= argv.length) return null;
+  return path.basename(argv[i]) || null;
+}
+
+/**
+ * Model-name hint from an interpreter command line: the value of the most
+ * specific known model flag (`--flag value` or `--flag=value`), shortened to
+ * its basename ("/models/target" → "target", "BAAI/bge-…" → "bge-…"). Flag
+ * priority wins over position, so the launcher's --served-model-name beats an
+ * earlier --model-path. Exported for tests.
+ */
+export function cmdlineModelHint(argv) {
+  for (const flag of MODEL_NAME_FLAGS) {
+    for (let i = 1; i < argv.length; i += 1) {
+      const arg = argv[i];
+      if (arg === flag && argv[i + 1]) return path.basename(argv[i + 1]) || null;
+      if (arg.startsWith(`${flag}=`)) return path.basename(arg.slice(flag.length + 1)) || null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether /proc/<pid>/cmdline's argv[0] is the interpreter nvidia-smi named.
+ * The GPU driver reports host-namespace PIDs, so when sparkDash runs in a
+ * container with `network_mode: host` but no `pid: host`, or the PID was
+ * reused between the nvidia-smi poll and the /proc read, the cmdline read
+ * could belong to an unrelated process. Version suffixes count as the same
+ * family ("python3" matches "python3.11"); anything else does not.
+ * Exported for tests.
+ */
+export function argv0MatchesInterpreter(argv0, expectedName) {
+  const family = (s) =>
+    String(s ?? "").trim().split(/[\\/]/).pop()?.replace(/(\.\d+)+$/, "").replace(/\d+$/, "") ?? "";
+  const got = family(argv0);
+  const want = family(expectedName);
+  return got.length > 0 && got === want;
+}
+
+/**
+ * Credential flags whose value must never leave the host through the `cmd`
+ * field (the API payload and the tooltips). Matched by name segments, so
+ * `--api-key`, `--hf-token`, `--token`, `--password`, `--auth-token`, … all
+ * count, in both `--flag value` and `--flag=value` shapes; `ENV=value`
+ * assignments (e.g. a Hugging Face token in a docker `--env` argument) too.
+ * Values are replaced with a placeholder, never dropped, so the command line
+ * keeps its shape. Exported for tests.
+ */
+const SECRET_NAME_WORDS = new Set([
+  "key",
+  "apikey",
+  "token",
+  "tokens",
+  "secret",
+  "secrets",
+  "password",
+  "passwd",
+  "credential",
+  "credentials",
+  "auth",
+  "authorization",
+  "jwt",
+  "bearer",
+]);
+const REDACTED_VALUE = "[redacted]";
+
+function isSecretName(name) {
+  return String(name)
+    .toLowerCase()
+    .split(/[-_.]/)
+    .some((seg) => SECRET_NAME_WORDS.has(seg));
+}
+
+export function redactCmdline(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] ?? "");
+    const eq = /^(-{1,2}[^=\s]+)=(.*)$/s.exec(arg);
+    if (eq && isSecretName(eq[1])) {
+      out.push(`${eq[1]}=${REDACTED_VALUE}`);
+      continue;
+    }
+    if (/^-{1,2}[^=\s]+$/.test(arg) && isSecretName(arg)) {
+      out.push(arg);
+      if (i + 1 < argv.length) {
+        out.push(REDACTED_VALUE);
+        i += 1;
+      }
+      continue;
+    }
+    const env = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(arg);
+    if (env && isSecretName(env[1])) {
+      out.push(`${env[1]}=${REDACTED_VALUE}`);
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
+/**
+ * Human qualifier from a /proc/<pid>/cgroup body: the systemd unit, or the
+ * docker/containerd container as a short id (the container name needs the
+ * docker socket, which sparkDash does not mount). Exported for tests.
+ */
+export function cgroupQualifier(cgroupText) {
+  const last = String(cgroupText ?? "").trim().split("\n").pop()?.trim() ?? "";
+  if (!last) return null;
+  const docker = last.match(/(?:docker|containerd)[/-]([0-9a-f]{12,64})/i);
+  if (docker) return `container ${docker[1].slice(0, 12)}`;
+  const unit = last.match(/([A-Za-z0-9@._-]+\.service)$/);
+  return unit ? unit[1] : null;
+}
+/**
  * `dmon -s B` does not exist on every driver (GB10 / 580.159.03 rejects it), so
  * a dmon reader that fails this many times in a row right after starting is
  * given up on: bandwidth is then unavailable until the readers are restarted.
@@ -1155,6 +1325,9 @@ export class SystemCollector {
       computeAppsQueried = true;
       // Prefer live compute-apps for used (including 0 = cleared).
       if (used == null || used === 0) used = computeSum;
+      // nvidia-smi only reports argv[0]: give bare interpreter names a readable
+      // identity from /proc (guarded, never throws into the accounting above).
+      await this._enrichProcessIdentities();
     } catch {
       /* Docker without host PID ns often fails/empties here — file fallback below */
     }
@@ -1384,6 +1557,7 @@ export class SystemCollector {
       name: info.name,
       vramMB: info.vramMB || 0,
       gpuUuid: info.gpuUuid ?? null,
+      cmd: info.cmd ?? null,
     }));
   }
 
@@ -1393,11 +1567,105 @@ export class SystemCollector {
     for (const app of apps) {
       const cur = byPid.get(app.pid);
       if (cur) cur.vramMB += app.vramMB;
-      else byPid.set(app.pid, { pid: app.pid, name: app.name, vramMB: app.vramMB });
+      else byPid.set(app.pid, { pid: app.pid, name: app.name, vramMB: app.vramMB, cmd: app.cmd ?? null });
     }
     return Array.from(byPid.values())
       .sort((a, b) => b.vramMB - a.vramMB)
       .slice(0, limit);
+  }
+
+  /**
+   * Whether /proc-derived process names are meaningful here: the spark's /proc
+   * must be this machine's proc. True for local sparks, and also for a spark
+   * that is "remote" on paper but actually the same machine — sparkDash
+   * containerised on the monitored host (`pid: host` + host networking) with
+   * the spark registered by an IP of its own NICs (Tailscale included). For a
+   * genuinely remote spark its PIDs mean nothing to our /proc, so names stay
+   * as nvidia-smi reports them.
+   */
+  _canEnrichProcessNames() {
+    return process.platform === "linux" && (this.spark.isLocal || this._sparkIpIsOurs());
+  }
+
+  /** True when the spark's lanIp is one of this machine's own addresses (cached 5 min). */
+  _sparkIpIsOurs() {
+    if (this._sparkIpOursAt == null || Date.now() - this._sparkIpOursAt > 300000) {
+      const lanIp = String(this.spark.lanIp ?? "").trim();
+      const ours =
+        lanIp &&
+        Object.values(os.networkInterfaces())
+          .flat()
+          .some((addr) => addr?.address === lanIp);
+      this._sparkIpOurs = ours === true;
+      this._sparkIpOursAt = Date.now();
+    }
+    return this._sparkIpOurs;
+  }
+
+  /**
+   * Replace bare interpreter names ("python3", …) in the compute-apps cache
+   * with identities resolved from /proc. Entries that cannot be resolved keep
+   * the raw nvidia-smi name; enrichment never breaks the VRAM accounting.
+   */
+  async _enrichProcessIdentities() {
+    if (!this._canEnrichProcessNames()) return;
+    for (const entry of this.nvidiaComputeAppsCache.values()) {
+      try {
+        const identity = await this._resolveProcessIdentity(entry.pid, entry.name);
+        if (!identity) continue;
+        entry.name = identity.name;
+        entry.cmd = identity.cmd;
+      } catch {
+        /* keep the raw nvidia-smi name for this entry */
+      }
+    }
+  }
+
+  /**
+   * Identity of a compute-app whose nvidia-smi name is a bare interpreter:
+   * { name, cmd } built from /proc/<pid>/cmdline, or null when nothing better
+   * can be derived. Names that already carry meaning (a setproctitle like
+   * "sglang::scheduler", a binary path like "…/bin/whisper-server") stay as they
+   * are. The label comes from the script/module in argv; a model flag value is
+   * the second part ("sglang.launch_server · qwen4-35b-a3b-nvfp4"), falling back
+   * to the cgroup's systemd unit / container id. Guards: the pid must be a
+   * positive integer, and the cmdline's argv[0] must still be the interpreter
+   * nvidia-smi named (PID reuse, container PID namespaces). The `cmd` field is
+   * credential-redacted before it leaves the host.
+   */
+  async _resolveProcessIdentity(pid, rawName) {
+    if (!this._canEnrichProcessNames()) return null;
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    const base = String(rawName ?? "").trim().split(/[\\/]/).pop() ?? "";
+    if (!base || !BARE_INTERPRETER_NAME.test(base)) return null;
+    let argv;
+    try {
+      argv = (await this._readHostFile(`/proc/${pid}/cmdline`)).split("\0").filter(Boolean);
+    } catch {
+      return null;
+    }
+    if (!argv0MatchesInterpreter(argv[0], base)) return null;
+    const label = cmdlineLabel(argv);
+    if (!label) return null;
+    const cmd = redactCmdline(argv).join(" ");
+    const qualifier = cmdlineModelHint(argv) ?? (await this._cgroupQualifier(pid));
+    const name = [label, qualifier].filter(Boolean).join(" · ");
+    return {
+      name: name || base,
+      cmd:
+        cmd.length > PROCESS_CMD_MAX_LENGTH
+          ? `${cmd.slice(0, PROCESS_CMD_MAX_LENGTH - 1)}…`
+          : cmd,
+    };
+  }
+
+  /** systemd unit / container id from /proc/<pid>/cgroup, null when unreadable. */
+  async _cgroupQualifier(pid) {
+    try {
+      return cgroupQualifier(await this._readHostFile(`/proc/${pid}/cgroup`));
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -2232,6 +2500,9 @@ export class SystemCollector {
         computeSum += app.vramMB;
       }
       if ((cliUsed == null || cliUsed === 0) && computeSum > 0) cliUsed = computeSum;
+      // Same as the local path: bare interpreter names get a readable identity
+      // when the spark's /proc is this machine's proc (guarded, best effort).
+      await this._enrichProcessIdentities();
 
       const otherVram = this._sumDeviceVram(otherDevices);
       const cliVram = { used: cliUsed || 0, total: cliTotal || 0, available: Math.max(0, (cliTotal || 0) - (cliUsed || 0)) };

@@ -9,6 +9,12 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **Bare interpreter GPU processes get a readable identity from /proc.** nvidia-smi reports a compute app's `argv[0]` (or its `setproctitle`), so a Python service showed up in the GPU/unified-memory process table as "python3" while engines that set a proctitle ("sglang::scheduler") showed their real role. On local Linux hosts — where the container shares the host PID namespace (`pid: host`) — the collector now reads `/proc/<pid>/cmdline` for names that are a bare interpreter and derives the workload: the `-m` module or script basename plus, when present, the most specific model flag value (`--served-model-name` beats an earlier `--model-path`; `--model-id` and friends also count), falling back to the cgroup's systemd unit or container id. "python3" becomes "sglang.launch_server · qwen4-35b-a3b-nvfp4" or "infinity_emb · bge-reranker-v2-m3". The full command line (bounded to 240 chars, credential flags redacted) rides along as `cmd` and replaces the raw name in the table tooltip; names that already carry meaning (proctitles, binary paths) are left untouched, and unresolvable entries keep the raw name. Enrichment is guarded to local Linux and never breaks the VRAM accounting.
+
+### Fixed
+- **The /proc process-name enrichment from this release got its review fixes.** The UI keeps an enriched "engine · model" name whole instead of stripping the qualifier (`shortProcessName` splits on whitespace, so "infinity_emb · bge-reranker-v2-m3" rendered as "infinity_emb" in the GPU panel and the Spark-card holders hint). The tooltip `cmd` is credential-redacted before it leaves the host: values of secret flags (`--api-key`, `--hf-token`, `--token`, `--password`, a `--env HUGGING_FACE_HUB_TOKEN=…` assignment, … — `--flag value` and `--flag=value` shapes alike) become `[redacted]` placeholders while the rest of the command line stays readable. And an identity is only resolved when the read is safe: the pid must be a positive integer, and `/proc/<pid>/cmdline`'s `argv[0]` must still be the interpreter nvidia-smi named (version suffixes count as the same family), which guards PID reuse and a sparkDash container with `network_mode: host` but no `pid: host`, whose PIDs are host-namespace figures. The label parser also handles the non-Python interpreter flags (`node -e`/`--eval` inline, `node -r`/`--require` preloads, `java -cp`/`-classpath` and `java -jar`).
+
 ## [2.95.0] — 2026-12-22
 
 ### Added
