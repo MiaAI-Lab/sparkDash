@@ -89,4 +89,20 @@ describe("GpuPanel card details", () => {
     expect(container.querySelector('[data-testid="gpu-pcie"]')).toBeNull();
     expect(text(container, "gpu-throttle-reasons")).toBe("Throttle reasonsNone");
   });
+
+  it("renders single-GPU metadata in a compact grid including allocation errors once when present", () => {
+    const gpu: GpuMetrics = {
+      ...host([card({ name: "NVIDIA GB10", fanPct: null, pcie: null })]),
+      nvErrNoMemory: 2,
+    };
+    const { container } = render(<GpuPanel gpu={gpu} sparkId="spark" temperatureUnit="celsius" hideMemory />);
+    const meta = container.querySelector('[data-testid="gpu-card"]');
+    expect(meta?.className).toContain("sp-gpu-meta");
+    const errRows = container.querySelectorAll('[data-testid="gpu-allocation-errors"]');
+    expect(errRows).toHaveLength(1);
+    expect(meta?.contains(errRows[0])).toBe(true);
+    expect(errRows[0].className).toContain("sp-gpu-meta__item--wide");
+    expect(errRows[0].textContent).toContain("GPU memory allocation errors since boot");
+    expect(errRows[0].querySelector(".text-danger")?.textContent).toBe("2");
+  });
 });

@@ -1,5 +1,4 @@
-/* /kiosk — the wall display. No chrome; the header and every card size their type from the space
-   they get (container query units), so `shrink` fits any fleet on one screen. */
+/* /kiosk uses container-sized type on wall displays and fixed, readable type on compact screens. */
 
 .kiosk {
   display: flex;
@@ -12,11 +11,16 @@
   overflow: hidden;
   background: var(--color-base);
   color: var(--color-text);
+}
+.kiosk,
+.kiosk-panel {
   --kiosk-mono: "Geist Mono Variable", "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
 }
-.kiosk--scroll {
+.kiosk--scroll,
+.kiosk--compact {
   height: auto;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow: visible;
 }
 .kiosk.is-idle,
@@ -25,6 +29,12 @@
 }
 
 /* ── Header band ── */
+.kiosk-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: inherit;
+}
 .kiosk-head {
   display: flex;
   align-items: stretch;
@@ -32,6 +42,23 @@
   flex: 0 0 auto;
   height: clamp(64px, 11vh, 260px);
   container-type: size;
+}
+.kiosk-head__metrics {
+  display: contents;
+}
+.kiosk-head__online {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.kiosk-llm-status {
+  min-width: 0;
+  color: var(--color-warning);
+  font-size: clamp(15px, 2.8vmin, 24px);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .kiosk-brand {
   display: flex;
@@ -65,17 +92,16 @@
   border-radius: 12px;
   background: var(--color-surface);
   overflow: hidden;
+  text-align: start;
 }
-.kiosk-kpi.has-trace {
-  flex-grow: 1.8;
+button.kiosk-kpi {
+  cursor: pointer;
+  touch-action: manipulation;
 }
 .kiosk-kpi .kiosk-kpi__trace {
   position: absolute;
   inset: 8% 0 34% 0;
   opacity: 0.55;
-}
-.kiosk-kpi__trace .kiosk-trace__legend {
-  display: none;
 }
 .kiosk-kpi__value {
   position: relative;
@@ -86,6 +112,9 @@
   color: var(--color-text-strong);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.kiosk-head__online .kiosk-kpi__value {
+  font-size: clamp(22px, min(52cqh, 3.1cqw), 140px);
 }
 .kiosk-kpi__value small {
   margin-left: 0.2em;
@@ -103,6 +132,47 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.kiosk-kpi__link {
+  display: inline;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+  margin-left: 0.2em;
+}
+.kiosk-kpi__update {
+  margin-top: 0.15em;
+  color: var(--color-muted);
+  font-size: clamp(10px, 10cqh, 28px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.kiosk-kpi__update.is-stale {
+  color: var(--color-warning);
+}
+.kiosk-inference {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr));
+  flex: 3.8 1 0;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+.kiosk-inference .kiosk-kpi {
+  border: 0;
+  background: transparent;
+}
+.kiosk-inference .kiosk-kpi + .kiosk-kpi {
+  border-inline-start: 1px solid var(--color-border);
+  border-radius: 0;
+}
+.kiosk-inference.is-saturated {
+  border-color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-surface));
+}
+.kiosk-inference.is-saturated .kiosk-kpi:last-child :is(.kiosk-kpi__label, .kiosk-kpi__value) {
+  color: var(--color-warning);
 }
 .kiosk-clock {
   display: flex;
@@ -127,10 +197,82 @@
   text-transform: uppercase;
   color: var(--color-muted);
 }
-.kiosk-clock__stale {
-  margin-top: 0.2em;
-  font-size: clamp(10px, 11cqh, 28px);
+.kiosk-fleet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px clamp(12px, 2vmin, 32px);
+  padding: clamp(8px, 0.8vmin, 16px) clamp(12px, 1.2vmin, 24px);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-size: clamp(13px, 1.45vmin, 28px);
+}
+.kiosk-fleet__models {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 12em;
+}
+.kiosk-fleet__memory {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.kiosk-fleet__memory-fill {
+  background: var(--color-info);
+}
+.kiosk-fleet__label {
+  color: var(--color-muted);
+  font-size: 0.92em;
+}
+.kiosk-fleet__memory-value {
+  font-family: var(--kiosk-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-strong);
+}
+.kiosk-fleet__model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 7em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.kiosk-fleet__model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.kiosk-fleet__activity {
+  padding: 0.1em 0.55em;
+  border-radius: 999px;
+  background: var(--color-surface-hover);
+  color: var(--color-muted-strong);
+  font-size: 0.9em;
+}
+.kiosk-fleet__activity:is(.is-prefilling, .is-decoding, .is-serving) {
+  color: var(--color-success);
+}
+.kiosk-fleet__activity.is-queued {
   color: var(--color-warning);
+}
+.kiosk-fleet .kiosk-daily {
+  min-height: 44px;
+  font-size: inherit;
+  touch-action: manipulation;
+}
+.kiosk-daily:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.kiosk-daily svg {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
 }
 
 /* ── Unit grid: one cell per unit, at least two rows. Each card sizes its type from its own cell
@@ -165,10 +307,7 @@
 .kiosk-frame.is-scrolling .kiosk-card {
   scroll-snap-align: start;
 }
-.kiosk-frame:not(.is-fit) .kiosk-grid {
-  grid-auto-rows: auto;
-}
-.kiosk-frame:not(.is-fit) .kiosk-card {
+.kiosk--scroll .kiosk-card {
   aspect-ratio: 3 / 2;
 }
 
@@ -268,6 +407,13 @@
   font-family: var(--kiosk-mono);
   font-size: 1.25em;
   font-weight: 650;
+  color: var(--color-text);
+}
+.kiosk-mem__free[data-headroom="low"] {
+  color: var(--color-warning);
+}
+.kiosk-mem__free[data-headroom="critical"] {
+  color: var(--color-danger);
 }
 .kiosk-mem__bar {
   display: flex;
@@ -332,6 +478,10 @@
 .kiosk-stat__value.is-live {
   color: var(--color-success);
 }
+.kiosk-stat.is-stale .kiosk-stat__value,
+.kiosk-mem.is-stale .kiosk-mem__free {
+  color: var(--color-warning);
+}
 .kiosk-stat__value small {
   margin-left: 0.25em;
   font-size: 0.5em;
@@ -339,18 +489,18 @@
   color: var(--color-muted);
 }
 .kiosk-card__trace {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 0;
-  /* Fills what the figures leave and never sizes the card: an SVG's own 3:1 ratio would. */
+  gap: 0.35em;
+  /* The trace fills the remaining room in a wall card. */
   contain: size;
-  min-height: 1.5em;
-  padding-top: 1.1em;
-  box-sizing: border-box;
-  font-size: 0.7em;
+  min-height: 0;
+  font-size: 0.82em;
 }
 
-/* The served model, as a pill on the name line: it takes the room between the role and the IP and
-   truncates, so the trace keeps the card's height. */
-.kiosk-card__model {
+/* Model badges share a style across the header and any node-specific details. */
+.kiosk-model {
   display: flex;
   align-items: baseline;
   gap: 0.6em;
@@ -363,7 +513,7 @@
   background: color-mix(in srgb, var(--color-accent) 9%, transparent);
   font-size: 0.85em;
 }
-.kiosk-card__model code {
+.kiosk-model code {
   min-width: 0;
   font-family: var(--kiosk-mono);
   font-weight: 600;
@@ -372,23 +522,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kiosk-card__model span {
+.kiosk-model span {
   flex: 0 0 auto;
   font-family: var(--kiosk-mono);
   font-size: 0.85em;
   color: var(--color-muted);
 }
-.kiosk-card__model.is-muted {
+.kiosk-model.is-muted {
   border-color: var(--color-border);
   background: none;
 }
-.kiosk-card__model.is-muted code {
+.kiosk-model.is-muted code {
   font-weight: 400;
   color: var(--color-muted);
 }
 /* With a model pill, the IP sits right after it; without one, the IP takes the right edge itself. */
-.kiosk-card__model + .kiosk-card__ip {
+.kiosk-model + .kiosk-card__ip {
   margin-left: 0.4em;
+}
+.kiosk-fleet__model-list .kiosk-model,
+.kiosk-panel .kiosk-model {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  font-size: 1em;
+}
+.kiosk-fleet__model-list .kiosk-model code,
+.kiosk-panel .kiosk-model code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .kiosk-card__offline {
@@ -410,6 +572,22 @@
 .kiosk-card__offline small {
   max-width: 90%;
   color: var(--color-muted);
+}
+.kiosk-card__notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.kiosk-card__notice {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-surface));
+  color: var(--color-warning);
+  font-size: 0.85em;
+}
+.kiosk-card__notice.is-critical {
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
+  color: var(--color-danger);
 }
 
 /* ── Traces ── */
@@ -452,19 +630,15 @@
   color: var(--color-accent);
 }
 .kiosk-trace__legend {
-  position: absolute;
-  top: 0;
-  right: 0;
   display: flex;
-  gap: 0.9em;
+  flex-wrap: wrap;
+  gap: 0.2em 0.9em;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 0.72em;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.3;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .kiosk-trace__legend b.kiosk-trace__value {
   margin-left: 0.35em;
@@ -472,35 +646,116 @@
   font-variant-numeric: tabular-nums;
   opacity: 0.9;
 }
-/* Names the auto peak each tok/s line is drawn against; the % lines share a fixed 0–100. */
-.kiosk-trace__scale {
+.kiosk-trace__graph {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-height: min-content;
+}
+.kiosk-trace__layout {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(12px, 1fr) auto;
+  row-gap: 0.35em;
+}
+.kiosk-trace__layout.has-y-axis {
+  column-gap: 8px;
+}
+.kiosk-trace__plot {
+  position: relative;
+  grid-area: 1 / 2;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--color-base);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.kiosk-trace__plot svg {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  font-size: 0.58em;
-  letter-spacing: 0.04em;
+  inset: 0;
+}
+.has-y-axis .kiosk-trace__plot svg {
+  /* Align the gridlines with the centers of the first and last tick labels. */
+  top: 0.5em;
+  height: calc(100% - 1em);
+}
+.kiosk-trace__gridline {
+  stroke: var(--color-border-strong);
+}
+.kiosk-trace__y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--color-muted-strong);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kiosk-trace__y-axis--left {
+  grid-area: 1 / 1;
+  text-align: end;
+}
+.kiosk-trace__y-axis--right {
+  grid-area: 1 / 3;
+}
+.kiosk-trace__cursor {
+  stroke: var(--color-text-strong);
+  opacity: 0.75;
+}
+.kiosk-trace__axis,
+.kiosk-trace__meta {
+  display: flex;
+  justify-content: space-between;
   color: var(--color-muted);
-  opacity: 0.85;
-  pointer-events: none;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+.kiosk-trace__axis {
+  grid-area: 2 / 2;
+  gap: 4px;
+  white-space: nowrap;
+}
+.kiosk-trace__meta {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.kiosk-trace__sample {
+  color: var(--color-text-strong);
 }
 /* ── Alerts band ── */
 .kiosk-alerts {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 0.6vmin 1.6vmin;
-  padding: 0.8vmin 1.2vmin;
+  gap: 0 1.6vmin;
+  max-height: 22dvh;
+  overflow-y: auto;
+  padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
   border-radius: 12px;
   background: color-mix(in srgb, var(--color-warning) 8%, var(--color-surface));
   font-size: clamp(13px, 1.6vmin, 40px);
+}
+.kiosk-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
 }
 .kiosk-alert::before {
   content: "";
   display: inline-block;
   width: 0.55em;
   height: 0.55em;
-  margin-right: 0.5em;
+  flex: none;
   border-radius: 50%;
   background: var(--color-warning);
   vertical-align: 0.05em;
@@ -512,43 +767,359 @@
   font-weight: 650;
   color: var(--color-text-strong);
 }
+.kiosk-alert small {
+  margin-inline-start: 0.25em;
+  color: var(--color-muted-strong);
+  font-size: 0.9em;
+}
+.kiosk-alert svg {
+  flex: none;
+  color: var(--color-muted-strong);
+}
 
-@media (max-width: 760px) {
-  .kiosk {
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
+/* Compact screens keep live readings in view while details open in a panel. */
+.kiosk--compact {
+  gap: 10px;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.kiosk--compact .kiosk-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "brand llm-status online clock" "metrics metrics metrics metrics";
+  align-items: center;
+  gap: 8px 12px;
+  height: auto;
+  container-type: normal;
+}
+.kiosk--compact .kiosk-llm-status {
+  grid-area: llm-status;
+}
+.kiosk--compact .kiosk-brand {
+  grid-area: brand;
+  justify-self: start;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 20px;
+  touch-action: manipulation;
+}
+.kiosk--compact .kiosk-head__online {
+  display: block;
+  grid-area: online;
+}
+.kiosk--compact .kiosk-head__metrics {
+  display: grid;
+  grid-area: metrics;
+  grid-template-columns: minmax(0, 3.7fr) repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.kiosk--compact .kiosk-kpi {
+  justify-content: flex-start;
+  padding: 8px 10px;
+}
+.kiosk--compact .kiosk-kpi.has-trace {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 6px;
+  align-items: start;
+}
+.kiosk--compact .kiosk-kpi__trace {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 2;
+  align-self: center;
+  height: 20px;
+}
+.kiosk--compact .kiosk-kpi.has-trace .kiosk-kpi__label {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.kiosk--compact .kiosk-kpi__value {
+  font-size: clamp(18px, 2.6vw, 26px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-kpi__label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-kpi__label,
+.kiosk--compact .kiosk-clock__date {
+  font-size: 12px;
+  letter-spacing: 0.03em;
+}
+.kiosk--compact .kiosk-head__online .kiosk-kpi__value {
+  font-size: clamp(22px, 3vw, 30px);
+}
+.kiosk--compact .kiosk-kpi__update {
+  font-size: 11px;
+}
+.kiosk--compact .kiosk-clock {
+  grid-area: clock;
+  padding: 0;
+  text-align: right;
+}
+.kiosk--compact .kiosk-clock__time {
+  font-size: clamp(18px, 2.4vw, 25px);
+  color: var(--color-accent-text);
+}
+.kiosk--compact .kiosk-clock__date {
+  margin-top: 0.15em;
+}
+.kiosk--compact .kiosk-grid {
+  gap: 10px;
+}
+.kiosk--compact .kiosk-card {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.kiosk-card__summary {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 144px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  text-align: start;
+  touch-action: manipulation;
+}
+.kiosk-card__summary .kiosk-mem,
+.kiosk-card__summary .kiosk-mem__legend {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.kiosk-card__summary .kiosk-mem__free {
+  font-size: 14px;
+}
+.kiosk-card__summary .kiosk-mem.is-stale .kiosk-mem__bar {
+  opacity: 0.55;
+}
+.kiosk-card__summary .kiosk-card__notices {
+  margin-top: auto;
+}
+.kiosk--compact .kiosk-brand:focus-visible,
+.kiosk-card__summary:focus-visible,
+.kiosk-alert:focus-visible,
+.kiosk-kpi:focus-visible,
+.kiosk-trace__plot:focus-visible,
+.kiosk-panel__close:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+.kiosk-card__summary:active,
+button.kiosk-alert:active,
+button.kiosk-kpi:active {
+  background: var(--color-surface-hover);
+}
+.kiosk-card__chevron {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  color: var(--color-accent-text);
+}
+.kiosk--compact .kiosk-card__name {
+  flex: 0 1 auto;
+  max-width: none;
+  font-size: 19px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kiosk--compact .kiosk-card__role {
+  max-width: 42%;
+  font-size: 11px;
+}
+.kiosk-panel .kiosk-card__ip {
+  flex: 0 1 auto;
+  margin: 0;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.kiosk--compact, .kiosk-panel) .kiosk-card__offline small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.kiosk-fleet__memory .kiosk-mem__row,
+.kiosk-card__summary .kiosk-mem__row {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.kiosk-card__glance {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.kiosk-card__glance.has-decode {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.5fr);
+}
+:is(.kiosk--compact, .kiosk-panel) .kiosk-stat__label {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.kiosk--compact, .kiosk-panel) .kiosk-stat__value {
+  font-size: 22px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.kiosk--compact, .kiosk-panel) .kiosk-stat__value small {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 370px) {
+  .kiosk-card__glance {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .kiosk-grid {
-    grid-template-columns: 1fr;
+}
+
+@media (max-width: 680px) {
+  .kiosk--compact .kiosk-head__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .kiosk-head {
-    flex-wrap: wrap;
-    height: auto;
-    container-type: normal;
+  .kiosk-inference {
+    grid-column: 1 / -1;
   }
-  .kiosk-kpi {
-    flex: 1 1 40%;
-    min-height: 64px;
+}
+
+@media (max-width: 520px) {
+  .kiosk--compact .kiosk-head.has-llm-status {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "brand llm-status online" "clock clock clock" "metrics metrics metrics";
   }
-  .kiosk-brand {
-    font-size: 20px;
+}
+
+/* Touch panels keep the grid in place and scroll their own content. */
+.modal-overlay.kiosk-panel-overlay {
+  align-items: center;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.kiosk-panel-overlay .kiosk-panel {
+  max-width: 80rem;
+  max-height: 100%;
+  border-bottom: 1px solid var(--color-border-strong);
+  border-radius: 18px;
+}
+.kiosk-panel .kiosk-panel__header {
+  flex-wrap: nowrap;
+  padding: 8px clamp(14px, 2.5vmin, 28px);
+  gap: 8px;
+}
+.kiosk-panel .kiosk-panel__header h2 {
+  min-width: 0;
+  font-size: clamp(18px, 3vmin, 26px);
+  overflow-wrap: anywhere;
+}
+.kiosk-panel .kiosk-panel__close {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-hover);
+  touch-action: manipulation;
+}
+.kiosk-panel__close svg {
+  width: 22px;
+  height: 22px;
+}
+.kiosk-panel .kiosk-panel__body,
+.kiosk-node-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 14px;
+}
+.kiosk-panel .kiosk-panel__body {
+  padding: clamp(12px, 2.5vmin, 28px) clamp(14px, 2.5vmin, 28px);
+}
+.kiosk-node-panel {
+  min-height: 0;
+}
+.kiosk-node-panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.kiosk-panel .kiosk-card__stats,
+.kiosk-daily__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: none;
+  grid-auto-flow: row;
+  gap: 10px;
+}
+.kiosk-daily__stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.kiosk-daily__stats .kiosk-stat {
+  gap: 4px;
+  padding: clamp(12px, 4vmin, 36px);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-base);
+}
+.kiosk-daily__stats .kiosk-stat__value {
+  font-size: clamp(26px, 6vmin, 52px);
+}
+.kiosk-panel .kiosk-card__trace {
+  contain: none;
+  flex: 0 1 auto;
+  gap: 6px;
+  font-size: clamp(12px, 2.2vmin, 16px);
+}
+.kiosk-panel .kiosk-trace__graph {
+  min-height: 116px;
+  flex-basis: min(34vh, 330px);
+}
+.kiosk-panel .kiosk-trace__layout {
+  /* Use the final flex height for grid tracks on older Qt WebEngine builds. */
+  position: absolute;
+  inset: 0;
+}
+.kiosk-panel .kiosk-decode-trace .kiosk-trace__graph {
+  min-height: 140px;
+  flex-basis: min(56vh, 520px);
+}
+.kiosk-panel .kiosk-trace__meta {
+  min-height: 1.5em;
+}
+.kiosk-panel__alert {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.kiosk-panel__alert.is-critical {
+  border-color: var(--color-danger);
+}
+.kiosk-panel__alert span {
+  color: var(--color-muted);
+}
+
+@media (max-width: 420px) {
+  .kiosk-panel .kiosk-card__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .kiosk-kpi__value {
-    font-size: 28px;
-  }
-  .kiosk-kpi__label,
-  .kiosk-clock__date,
-  .kiosk-clock__stale {
-    font-size: 11px;
-  }
-  .kiosk-clock {
-    flex: 1 1 100%;
-    flex-direction: row;
-    align-items: baseline;
-    justify-content: space-between;
-  }
-  .kiosk-clock__time {
-    font-size: 32px;
+  .kiosk-panel .kiosk-trace__axis span:nth-child(2):not(:last-child) {
+    display: none;
   }
 }

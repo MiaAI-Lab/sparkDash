@@ -26,10 +26,12 @@ export interface BenchmarkHistoryLabels {
   bestAt: string;
   category: string;
   categories: string;
+  versions: (suite: number, scoring: number) => string;
 }
 
 const DEFAULT_LABELS: BenchmarkHistoryLabels = {
   peakAt: "peak at", streamAtOne: "/stream at ×1", startContext: "start ctx", bestAt: "best at", category: "category", categories: "categories",
+  versions: (suite, scoring) => `suite v${suite} · scoring v${scoring}`,
 };
 
 function aggregate(r: DecodeBenchJob["results"][number]): number {
@@ -37,7 +39,11 @@ function aggregate(r: DecodeBenchJob["results"][number]): number {
 }
 
 /** Peak aggregate decode tok/s over the levels that produced tokens. */
-export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLabels = DEFAULT_LABELS): HistoryRow {
+export function decodeHistoryRow(
+  job: DecodeBenchJob,
+  labels: BenchmarkHistoryLabels = DEFAULT_LABELS,
+  formatSampling?: (temp: number, thinking: boolean) => string
+): HistoryRow {
   const ok = job.results.filter((r) => r.totalDecodeTokens > 0 || r.totalCompletionTokens > 0);
   const best = ok.reduce<DecodeBenchJob["results"][number] | null>(
     (b, r) => (b == null || aggregate(r) > aggregate(b) ? r : b),
@@ -54,7 +60,7 @@ export function decodeHistoryRow(job: DecodeBenchJob, labels: BenchmarkHistoryLa
     detail: [
       best ? `${labels.peakAt} ×${best.concurrency}` : null,
       single ? `${single.meanDecodeTps.toFixed(1)}${labels.streamAtOne}` : null,
-      decodeBenchSamplingLabel(job.config),
+      decodeBenchSamplingLabel(job.config, formatSampling),
       job.config.contextTokens ? `${formatContextSize(job.config.contextTokens)} ${labels.startContext}` : null,
     ]
       .filter(Boolean)
@@ -98,7 +104,7 @@ export function qualityHistoryRow(job: QualityBenchJob, labels: BenchmarkHistory
     port: Number.isInteger(job.config.port) ? job.config.port : null,
     headline: overall == null ? "—" : `${overall.toFixed(1)}%`,
     // WP7: suite and scoring versions on the row, so runs that cannot pair are visible before a compare is refused.
-    detail: [catsText, ci ? `${ci[0].toFixed(1)}–${ci[1].toFixed(1)}` : null, `suite v${job.config.suiteVersion ?? 1} · scoring v${job.config.scoringVersion ?? 1}`]
+    detail: [catsText, ci ? `${ci[0].toFixed(1)}–${ci[1].toFixed(1)}` : null, labels.versions(job.config.suiteVersion ?? 1, job.config.scoringVersion ?? 1)]
       .filter(Boolean)
       .join(" · "),
   };

@@ -6,6 +6,7 @@ import type { AlertChannel, AlertChannelType, AlertEvent, AlertInstance, AlertRu
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useModalPresence } from "../hooks/useModalPresence";
 import { formatSince } from "../shared/formatSince";
+import { formatDateTime } from "../shared/timeFormat";
 import { PlusIcon, XIcon } from "./ui/icons";
 import { SettingRow, ToggleRow } from "./SettingRows";
 import "../styles/dialogs.css";
@@ -17,8 +18,8 @@ interface AlertsDialogProps {
   onSettingsSaved: (settings: Settings) => void;
 }
 
-const CHANNEL_TYPES: Array<{ value: AlertChannelType; label: string; placeholder: string }> = [
-  { value: "ntfy", label: "ntfy", placeholder: "https://ntfy.sh/your-topic or http://192.168.1.10/topic" },
+const CHANNEL_TYPES: Array<{ value: AlertChannelType; label: string; placeholder?: string }> = [
+  { value: "ntfy", label: "ntfy" },
   { value: "discord", label: "Discord", placeholder: "https://discord.com/api/webhooks/…" },
   { value: "slack", label: "Slack", placeholder: "https://hooks.slack.com/services/…" },
   { value: "gotify", label: "Gotify", placeholder: "https://gotify.example.com/message?token=APP_TOKEN" },
@@ -360,7 +361,7 @@ export function AlertsDialog({ open, onClose, onSettingsSaved }: AlertsDialogPro
                         <input
                           type="text"
                           aria-label={t("alerts.channelUrl")}
-                          placeholder={meta.placeholder}
+                          placeholder={meta.value === "ntfy" ? t("alerts.ntfyPlaceholder") : meta.placeholder}
                           value={ch.url}
                           spellCheck={false}
                           autoComplete="off"
@@ -382,7 +383,7 @@ export function AlertsDialog({ open, onClose, onSettingsSaved }: AlertsDialogPro
                             </span>
                           )}
                           {!test?.message && ch.status?.lastError && (
-                            <span className="field-hint is-warn" title={ch.status.lastErrorAt ? new Date(ch.status.lastErrorAt).toLocaleString() : undefined}>
+                            <span className="field-hint is-warn" title={ch.status.lastErrorAt ? formatDateTime(ch.status.lastErrorAt) : undefined}>
                               {t("alerts.lastSendFailed")}: {ch.status.lastError}
                             </span>
                           )}

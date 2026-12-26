@@ -565,3 +565,63 @@ test("Tool Eval Manager default spawn is toolEvalSpawn, and status encodes Windo
   assert.ok(!seenCmd.includes("EncodedCommand"));
   assert.equal(linux.uv, "/c/Users/sparkdash/.local/bin/uv");
 });
+
+test("status reads PEP 610 direct_url.json commit and checkUpdate compares against GitHub HEAD (#513)", async () => {
+  const home = tmp("te-commit-");
+  const store = new ToolEvalStore({ file: path.join(home, "runs.json"), resultsDir: path.join(home, "results") });
+  const sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+  const newerSha = "fedcba9876543210fedcba9876543210fedcba98";
+
+  const binDir = path.join(home, ".local", "bin");
+  const venvBin = path.join(home, "venv", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(venvBin, { recursive: true });
+  const realBin = path.join(venvBin, "tool-eval-bench");
+  fs.writeFileSync(realBin, "#!/usr/bin/env bash\necho 'tool-eval-bench 3.3.0'\n", { mode: 0o755 });
+  fs.symlinkSync(realBin, path.join(binDir, "tool-eval-bench"));
+  const distInfo = path.join(home, "site", "tool_eval_bench-3.3.0.dist-info");
+  fs.mkdirSync(distInfo, { recursive: true });
+  fs.writeFileSync(path.join(distInfo, "METADATA"), "Metadata-Version: 2.1\nName: tool-eval-bench\nVersion: 3.3.0\n");
+  fs.writeFileSync(path.join(distInfo, "direct_url.json"), JSON.stringify({
+    url: "https://github.com/SeraphimSerapis/tool-eval-bench.git",
+    vcs_info: { vcs: "git", commit_id: sha },
+  }));
+  fs.writeFileSync(
+    path.join(venvBin, "python3"),
+    `#!/usr/bin/env bash\nPYTHONPATH="${path.join(home, "site")}" exec /usr/bin/env python3 "$@"\n`,
+    { mode: 0o755 }
+  );
+  const script = decodeLinuxWrap(buildStatusProgram());
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn("bash", ["-c", script], { env: { ...process.env, HOME: home, PATH: `${binDir}:/usr/bin:/bin` } });
+    let buf = "";
+    child.stdout.on("data", (d) => { buf += d; });
+    child.on("error", reject);
+    child.on("close", () => resolve(buf));
+  });
+  assert.match(out, /VERSION=tool-eval-bench 3\.3\.0/);
+  assert.match(out, new RegExp(`COMMIT=${sha}`));
+
+  let latest = sha;
+  let call = 0;
+  const mgr = new ToolEvalManager({
+    store,
+    spawnProcess: (_spark, _cmd, opts = {}) => {
+      call += 1;
+      const body = call % 2 === 1
+        ? `BIN=/u/tool-eval-bench\\nVERSION=tool-eval-bench 3.3.0\\nCOMMIT=${sha}\\nUV=/u/uv\\n`
+        : `LATEST=${latest}\\nLATEST_DATE=2026-12-14T00:00:00Z\\n`;
+      return spawn("bash", ["-c", `printf '${body}'`], { stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+    },
+  });
+  const same = await mgr.checkUpdate({ id: "s1", name: "Spark 1" });
+  assert.equal(same.installed, true);
+  assert.equal(same.installedCommit, sha.slice(0, 9));
+  assert.equal(same.upToDate, true);
+
+  latest = newerSha;
+  const outdated = await mgr.checkUpdate({ id: "s1", name: "Spark 1" });
+  assert.equal(outdated.installedCommit, sha.slice(0, 9));
+  assert.equal(outdated.latestCommit, newerSha);
+  assert.equal(outdated.upToDate, false);
+});

@@ -1,4 +1,5 @@
 import type { EnergyHistoryRow } from "../../api/types";
+import { formatHourMinute } from "../../shared/timeFormat";
 import { tzOffsetMinutes } from "../../shared/timeZone";
 import { tariffPriceAt, type EnergyTariff } from "../../shared/energyTariff";
 
@@ -70,15 +71,21 @@ export function floorHour(ms: number): number {
   return Math.floor(ms / HOUR_MS) * HOUR_MS;
 }
 
-/** "Tue 14:00" */
-export function formatLocalHour(ms: number, tz: TzOffsetFn): string {
+function weekday(d: Date, locale?: string): string {
+  if (!locale || locale === "en") return WEEKDAYS[d.getUTCDay()];
+  return d.toLocaleDateString(locale, { weekday: "short", timeZone: "UTC" });
+}
+
+/** "Tue 14:00", or "Tue 2:00 PM" when 12-hour time is on. */
+export function formatLocalHour(ms: number, tz: TzOffsetFn, locale?: string): string {
   const d = wall(ms, tz);
-  return `${WEEKDAYS[d.getUTCDay()]} ${pad(d.getUTCHours())}:00`;
+  return `${weekday(d, locale)} ${formatHourMinute(d.getUTCHours(), 0, locale)}`;
 }
 
 /** "Tue 7 Oct" */
-export function formatLocalDay(ms: number, tz: TzOffsetFn): string {
+export function formatLocalDay(ms: number, tz: TzOffsetFn, locale?: string): string {
   const d = wall(ms, tz);
+  if (locale && locale !== "en") return `${formatShortDay(ms, tz, locale)} ${weekday(d, locale)}`;
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
@@ -179,7 +186,8 @@ export function buildBuckets(
   win: RangeWindow,
   mode: "hour" | "day",
   tz: TzOffsetFn,
-  price: HourPrice | null = null
+  price: HourPrice | null = null,
+  locale?: string
 ): EnergyBucket[] {
   const from = mode === "hour" ? win.startMs : win.windowStartMs;
   const byKey = new Map<string, EnergyBucket>();
@@ -192,8 +200,8 @@ export function buildBuckets(
       b = {
         key,
         startMs: t,
-        label: mode === "hour" ? `${pad(localHour(t, tz))}:00` : formatShortDay(t, tz),
-        title: mode === "hour" ? formatLocalHour(t, tz) : formatLocalDay(t, tz),
+        label: mode === "hour" ? formatHourMinute(localHour(t, tz), 0, locale) : formatShortDay(t, tz, locale),
+        title: mode === "hour" ? formatLocalHour(t, tz, locale) : formatLocalDay(t, tz, locale),
         nodeKwh: {},
         kwh: 0,
         fleetWh: 0,
@@ -263,8 +271,9 @@ export function buildBuckets(
   return order;
 }
 
-export function formatShortDay(ms: number, tz: TzOffsetFn): string {
+export function formatShortDay(ms: number, tz: TzOffsetFn, locale?: string): string {
   const d = wall(ms, tz);
+  if (locale && locale !== "en") return d.toLocaleDateString(locale, { month: "long", day: "numeric", timeZone: "UTC" });
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
@@ -454,6 +463,7 @@ export interface InsightContext {
   price: number | null | undefined;
   currency: string;
   nodeName: (id: string) => string;
+  locale?: string;
   /** UI translation callback; omitted for the pure-logic English test surface. */
   t?: (key: string, options?: Record<string, unknown>) => string;
 }
@@ -485,7 +495,7 @@ const NIGHT_START = 22;
 const NIGHT_END = 6;
 const isNight = (h: number) => h >= NIGHT_START || h < NIGHT_END;
 
-/** Plain-English observations; each is only produced when the data supports it. */
+/** Localized observations; each is only produced when the data supports it. */
 export function buildInsights(ctx: InsightContext): string[] {
   const { summary, buckets, rows, tz, price, currency, nodeName, t } = ctx;
   const text = (key: string, options: Record<string, unknown>, fallback: string) => t ? t(key, options) : fallback;
@@ -496,13 +506,31 @@ export function buildInsights(ctx: InsightContext): string[] {
   if (summary.nodes.filter((n) => n.kwh > 0).length >= 2 && top && top.kwh > 0) {
     const second = summary.nodes[1];
     const spread = second && second.kwh > 0 ? top.kwh / second.kwh : null;
-    out.push(text("energy.insightTop", { node: nodeName(top.id), kwh: formatKwh(top.kwh), share: Math.round(top.share * 100), wattsSuffix: top.avgWatts != null ? `, averaging ${formatWatts(top.avgWatts)} while reporting.` : ".", spreadSuffix: spread != null && spread >= 1.5 ? ` That is ${fmtNum(spread, 1)}x the next node.` : "" }, `${nodeName(top.id)} uses the most energy: ${formatKwh(top.kwh)} kWh, ${Math.round(top.share * 100)}% of the fleet total${top.avgWatts != null ? `, averaging ${formatWatts(top.avgWatts)} while reporting.` : "."}${spread != null && spread >= 1.5 ? ` That is ${fmtNum(spread, 1)}x the next node.` : ""}`));
+    const kwh = formatKwh(top.kwh);
+    const share = Math.round(top.share * 100);
+    const node = nodeName(top.id);
+    const wattsSuffix = top.avgWatts == null
+      ? text("energy.insightEnd", {}, ".")
+      : text("energy.insightAverage", { watts: formatWatts(top.avgWatts) }, `, averaging ${formatWatts(top.avgWatts)} while reporting.`);
+    const spreadSuffix = spread != null && spread >= 1.5
+      ? text("energy.insightSpread", { ratio: fmtNum(spread, 1) }, ` That is ${fmtNum(spread, 1)}x the next node.`)
+      : "";
+    out.push(text("energy.insightTop", { node, kwh, share, wattsSuffix, spreadSuffix },
+      `${node} uses the most energy: ${kwh} kWh, ${share}% of the fleet total${wattsSuffix}${spreadSuffix}`));
   }
 
   if (summary.peak) {
-    const where = formatLocalHour(summary.peak.atMs, tz);
+    const where = formatLocalHour(summary.peak.atMs, tz, ctx.locale);
     const low = lowestHour(rows, summary, summary.peak.atMs);
-    out.push(text("energy.insightPeak", { highAt: where, highWatts: formatWatts(summary.peak.watts), lowSuffix: low ? `; the lowest was ${formatLocalHour(low.atMs, tz)} at ${formatWatts(low.watts)}.` : "." }, `The highest-draw hour was ${where} (local) at ${formatWatts(summary.peak.watts)}${low ? `; the lowest was ${formatLocalHour(low.atMs, tz)} at ${formatWatts(low.watts)}.` : "."}`));
+    const highWatts = formatWatts(summary.peak.watts);
+    let lowSuffix = text("energy.insightEnd", {}, ".");
+    if (low) {
+      const time = formatLocalHour(low.atMs, tz, ctx.locale);
+      const watts = formatWatts(low.watts);
+      lowSuffix = text("energy.insightLow", { time, watts }, `; the lowest was ${time} at ${watts}.`);
+    }
+    out.push(text("energy.insightPeak", { highAt: where, highWatts, lowSuffix },
+      `The highest-draw hour was ${where} (local) at ${highWatts}${lowSuffix}`));
   }
 
   if (ctx.mode === "day") {

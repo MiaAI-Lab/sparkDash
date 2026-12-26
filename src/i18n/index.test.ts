@@ -8,10 +8,24 @@ afterEach(async () => {
 });
 
 describe("language preference", () => {
-  it("recognizes supported Simplified Chinese tags and the previous browser preference", () => {
+  it("recognizes supported Simplified and Traditional Chinese tags and the previous browser preference", () => {
     for (const tag of ["zh", "zh-CN", "zh-SG", "zh_MY", "zh-Hans", "zh-Hans-CN"]) expect(normalizeLocale(tag)).toBe("zh-CN");
-    for (const tag of ["zh-TW", "zh-Hant", "zh-HK", "de", ""]) expect(normalizeLocale(tag)).toBeNull();
+    for (const tag of ["zh-TW", "zh-Hant", "zh-HK", "zh-MO", "zh_Hant_TW"]) expect(normalizeLocale(tag)).toBe("zh-TW");
+    for (const tag of ["de", ""]) expect(normalizeLocale(tag)).toBeNull();
     expect(normalizeLocale("en-GB")).toBe("en");
+  });
+
+  it("detects Korean and persists a Korean language change", async () => {
+    expect(normalizeLocale("ko-KR")).toBe("ko");
+    vi.spyOn(navigator, "language", "get").mockReturnValue("ko-KR");
+    expect(detectLocale()).toBe("ko");
+    await setLocale("ko");
+    expect(i18n.resolvedLanguage).toBe("ko");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("ko");
+    expect(i18n.t("language:title")).toBe("언어");
+    expect(detectLocale()).toBe("ko");
+    expect(i18n.t("training:title")).toBe("학습 진행 상황");
   });
 
   it("prefers saved language over browser language and ignores unsupported saved values", () => {
@@ -30,6 +44,40 @@ describe("language preference", () => {
     expect(detectLocale()).toBe("zh-CN");
     await setLocale("en");
     expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("switches to Traditional Chinese, updates HTML, and survives preference reads", async () => {
+    await setLocale("zh-TW");
+    expect(i18n.resolvedLanguage).toBe("zh-TW");
+    expect(document.documentElement.lang).toBe("zh-TW");
+    expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-TW");
+    expect(detectLocale()).toBe("zh-TW");
+    expect(i18n.t("language:traditionalChinese")).toBe("繁體中文");
+    await setLocale("en");
+    expect(i18n.resolvedLanguage).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("selects the localized install manifest without overriding a page-specific title", async () => {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "/manifest.webmanifest";
+    const original = document.title;
+    document.title = "Kiosk";
+    document.head.append(link);
+    try {
+      await setLocale("zh-CN");
+      expect(link.getAttribute("href")).toBe("/manifest.zh-CN.webmanifest");
+      for (const locale of ["zh-TW", "ko", "en"] as const) {
+        await setLocale(locale);
+        expect(link.getAttribute("href")).toBe("/manifest.webmanifest");
+        expect(document.documentElement.lang).toBe(locale);
+        expect(document.title).toBe("Kiosk");
+      }
+    } finally {
+      link.remove();
+      document.title = original;
+    }
   });
 
   it("keeps switching when storage access throws", async () => {

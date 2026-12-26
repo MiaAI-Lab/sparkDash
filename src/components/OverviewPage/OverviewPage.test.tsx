@@ -74,9 +74,10 @@ describe("Overview card", () => {
 describe("Overview panels can be hidden", () => {
   const tileLabels = (c: HTMLElement) => [...c.querySelectorAll(".ov-kpi .eyebrow")].map((e) => e.textContent);
 
-  it("shows the four tiles, the cards and Recent activity by default", () => {
+  it("shows the five tiles, the cards and Recent activity by default", () => {
     const { container } = render(<OverviewPage sparks={[host()]} />);
-    expect(tileLabels(container)).toEqual(["Fleet decode", "Fleet power", "Memory in use", "Online"]);
+    expect(tileLabels(container)).toEqual(["Fleet decode", "Fleet power", "Memory in use", "Fleet temp", "Online"]);
+    expect(container.querySelector(".ov-kpis")?.getAttribute("data-count")).toBe("5");
     expect(container.querySelector('[aria-label="Recent activity"]')).not.toBeNull();
     expect(container.textContent).not.toContain("Inference activity");
   });
@@ -91,13 +92,13 @@ describe("Overview panels can be hidden", () => {
 
   it("hides single tiles and sizes the row to the rest", () => {
     const { container } = render(<OverviewPage sparks={[host()]} kpis={{ decode: false, memory: false }} />);
-    expect(tileLabels(container)).toEqual(["Fleet power", "Online"]);
-    expect(container.querySelector(".ov-kpis")?.getAttribute("data-count")).toBe("2");
+    expect(tileLabels(container)).toEqual(["Fleet power", "Fleet temp", "Online"]);
+    expect(container.querySelector(".ov-kpis")?.getAttribute("data-count")).toBe("3");
   });
 
   it("drops the whole tile row when every tile is hidden", () => {
     const { container } = render(
-      <OverviewPage sparks={[host()]} kpis={{ decode: false, power: false, memory: false, tokens: false }} />
+      <OverviewPage sparks={[host()]} kpis={{ decode: false, power: false, memory: false, tokens: false, temp: false }} />
     );
     expect(container.querySelector(".ov-kpis")).toBeNull();
   });

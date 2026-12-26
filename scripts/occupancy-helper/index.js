@@ -1,6 +1,6 @@
 /**
  * One occupancy helper per host. It keeps one ACP bridge per enabled ACP
- * harness and one private adapter each for Hermes, DSH and Pi. HTTP handlers
+ * harness and one private adapter each for Hermes, DSH, Pi and oh-my-pi. HTTP handlers
  * only read the cache: concurrent dashboard polls cannot spawn another bridge.
  *
  *   OCCUPANCY_BIND=127.0.0.1 OCCUPANCY_TOKEN="$(openssl rand -hex 32)" \
@@ -16,7 +16,10 @@ import { HARNESSES } from "../../server/occupancy/catalog.js";
 import { argvFromEnv, createAcpBridge, defaultOpenProcess } from "./acpBridge.js";
 import { loadDsh } from "./dshAdapter.js";
 import { loadHermes } from "./hermesAdapter.js";
+import { loadOmp } from "./ompAdapter.js";
 import { loadPi } from "./piAdapter.js";
+import { loadOpenCode, OPENCODE_POLL_MS } from "./opencodeAdapter.js";
+import { loadPrime, PRIME_POLL_MS } from "./primeAdapter.js";
 
 const SCHEMA_VERSION = 1;
 const REFRESH_MS = 10_000;
@@ -30,11 +33,14 @@ export function createOccupancyHelper(opts = {}) {
   const refreshMs = Number(opts.refreshMs ?? env.OCCUPANCY_REFRESH_MS ?? REFRESH_MS);
   const slots = new Map();
   const piSeen = new Map();
+  const ompSeen = new Map();
+  const openCodeState = {};
+  const primeState = {};
   let timer = null;
   let server = null;
 
   for (const id of adapters) {
-    slots.set(id, createSlot(id, opts, env, piSeen));
+    slots.set(id, createSlot(id, opts, env, piSeen, ompSeen, openCodeState, primeState));
   }
 
   function payload(now = Date.now()) {
@@ -125,7 +131,7 @@ export function createOccupancyHelper(opts = {}) {
   };
 }
 
-function createSlot(id, opts, env, piSeen) {
+function createSlot(id, opts, env, piSeen, ompSeen, openCodeState, primeState) {
   const spec = HARNESSES.find((item) => item.id === id);
   if (spec?.transport === "acp") {
     const command = opts.commands?.[id] ?? env[spec.commandEnv] ?? spec.defaultCommand;
@@ -150,10 +156,21 @@ function createSlot(id, opts, env, piSeen) {
   let generation = 0;
   let inflight = null;
   let controller = null;
+  // Opening a store or spawning a CLI process is not free, so OpenCode and Prime
+  // keep their own slower cadences even when the helper refreshes faster.
+  const minIntervalMs = id === "opencode"
+    ? Number(opts.openCodePollMs ?? OPENCODE_POLL_MS) || 0
+    : id === "prime"
+    ? Number(opts.primePollMs ?? PRIME_POLL_MS) || 0
+    : 0;
+  let lastStart = 0;
   return {
     current: () => cache,
     refresh() {
       if (inflight) return inflight;
+      const now = Date.now();
+      if (minIntervalMs > 0 && lastStart > 0 && now - lastStart < minIntervalMs) return Promise.resolve(cache);
+      lastStart = now;
       controller = new AbortController();
       inflight = run(controller.signal).finally(() => { inflight = null; });
       return inflight;
@@ -174,6 +191,36 @@ function createSlot(id, opts, env, piSeen) {
           filesystem: opts.filesystem,
           seen: piSeen,
         })
+      : id === "omp"
+      ? await loadOmp({
+          stateDir: opts.ompStateDir ?? env.OCCUPANCY_OMP_STATE_DIR,
+          now: opts.now,
+          filesystem: opts.filesystem,
+          seen: ompSeen,
+        })
+      : id === "opencode"
+      ? await loadOpenCode({
+          store: opts.openCodeStore ?? env.OCCUPANCY_OPENCODE_STORE,
+          configPath: opts.openCodeConfig ?? env.OCCUPANCY_OPENCODE_CONFIG,
+          state: openCodeState,
+          stat: opts.openCodeStat,
+          statConfig: opts.openCodeStatConfig,
+          readConfig: opts.openCodeReadConfig,
+          read: opts.openCodeRead,
+          now: opts.now,
+        })
+      : id === "prime"
+      ? await loadPrime({
+          bin: opts.primeBin ?? env.OCCUPANCY_PRIME_BIN,
+          socket: opts.primeSocket ?? env.OCCUPANCY_PRIME_SOCKET,
+          modelsPath: opts.primeModelsPath ?? env.OCCUPANCY_PRIME_MODELS,
+          run: opts.primeRun,
+          stat: opts.primeStat,
+          statModels: opts.primeStatModels,
+          readModels: opts.primeReadModels,
+          state: primeState,
+          signal,
+        })
       : id === "hermes"
       ? await loadHermes({ signal, stateDir: opts.hermesStateDir ?? env.HERMES_STATE_DIR, readFile: opts.readFile, readDb: opts.readDb })
       : await loadDsh({
@@ -186,7 +233,7 @@ function createSlot(id, opts, env, piSeen) {
           timeoutMs: opts.dshTimeoutMs,
         });
     if (gen !== generation) return;
-    if (result.coverage === "unavailable" && cache.rows.length > 0) {
+    if (result.coverage === "unavailable" && cache.rows.length > 0 && result.idle !== true) {
       cache = { ...cache, stale: true, coverage: "partial", error: result.error };
       return;
     }

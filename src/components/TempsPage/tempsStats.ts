@@ -40,6 +40,33 @@ export function tempSeriesOf(resp: GpuHistoryResponse): TempSeries[] {
   return [{ key: "agg", label: "GPU temperature", c: resp.c }];
 }
 
+/**
+ * Fleet-average temperature from several units' histories. Each unit samples on its own clock,
+ * so readings are aligned to `stepMs` buckets (a unit's last valid reading in a bucket wins) and each
+ * bucket averages the units that had a reading there; a bucket where none did stays null.
+ */
+export function fleetAverageTemps(
+  resps: readonly GpuHistoryResponse[],
+  stepMs = 60_000
+): { t: number[]; c: Array<number | null> } {
+  const buckets = new Map<number, Array<number | null>>();
+  resps.forEach((r, unit) => {
+    r.t.forEach((at, i) => {
+      const key = Math.floor(at / stepMs) * stepMs;
+      let row = buckets.get(key);
+      if (!row) buckets.set(key, (row = resps.map(() => null)));
+      const v = r.c[i];
+      if (v != null && Number.isFinite(v)) row[unit] = v;
+    });
+  });
+  const t = [...buckets.keys()].sort((a, b) => a - b);
+  const c = t.map((key) => {
+    const vals = buckets.get(key)!.filter((v): v is number => v != null);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  });
+  return { t, c };
+}
+
 /** Pair timestamps with temperatures, dropping nulls so gaps become segment breaks. */
 export function toPoints(t: readonly number[], c: ReadonlyArray<number | null>): Pt[] {
   const out: Pt[] = [];

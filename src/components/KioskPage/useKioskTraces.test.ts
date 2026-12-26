@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { forEachLimited, mergeTraces } from "./useKioskTraces";
 import type { KioskTraces } from "./kioskModel";
 
-const traces = (n: number): KioskTraces => ({ gpu: [n], cpu: [n], gen: [n], prefill: [n] }) as unknown as KioskTraces;
+const traces = (n: number): KioskTraces => ({ timestamps: [60_000], gpu: [n], cpu: [n], gen: [n], prefill: [n] });
 
 describe("mergeTraces", () => {
   it("drops a unit that has left the fleet instead of holding it for the wall's lifetime", () => {

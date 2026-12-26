@@ -365,7 +365,7 @@ export function OverviewPage({
             );
           })}
         </div>
-        <FleetKpis sparks={sparks} snapshotKey={sparks} show={kpis} />
+        <FleetKpis sparks={sparks} snapshotKey={sparks} show={kpis} temperatureUnit={temperatureUnit} />
         {showFleetEnergy || showLlmTokenTotals || showActivityFeed || showInferenceActivity ? (
         <div className="ov-side">
           {showInferenceActivity ? <InferenceTrafficCard /> : null}

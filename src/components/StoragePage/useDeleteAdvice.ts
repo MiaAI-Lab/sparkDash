@@ -47,8 +47,9 @@ export function useDeleteAdvice(sparkId: string, paths: readonly string[] | null
         (err: unknown) => {
           // Closed, or the person chose not to wait: that is said elsewhere.
           if (ctrl.signal.aborted && !timedOut) return;
-          const message = timedOut ? "The Spark did not answer in time." : err instanceof Error && err.message ? err.message : "The check failed.";
-          setAnswer({ key, state: { status: "failed", message } });
+          const message = !timedOut && err instanceof Error ? err.message : "";
+          const fallback = timedOut ? "timeout" : message ? undefined : "failed";
+          setAnswer({ key, state: { status: "failed", message, fallback } });
         }
       )
       .finally(() => window.clearTimeout(timer));

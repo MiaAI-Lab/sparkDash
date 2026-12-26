@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useActivityLabels } from "./useActivityLabels";
+import { useActivityMessage } from "./useActivityMessage";
 import type { SparkSnapshot } from "../../api/types";
 import { StackedBarChart, type BarBucket, type BarSeries } from "../ui/StackedBarChart";
 import { RotateIcon, SearchIcon, XIcon } from "../ui/icons";
@@ -37,7 +38,10 @@ function legacyCopy(text: string): boolean {
 export function ActivityPage({ sparks, onSelectSpark }: { sparks: SparkSnapshot[]; onSelectSpark?: (id: string) => void }) {
   const { t, i18n } = useTranslation("activity");
   const { severityLabels, categoryLabels } = useActivityLabels();
-  const locale = i18n.resolvedLanguage === "zh-CN" ? "zh-CN" : "en-US";
+  const locale = i18n.resolvedLanguage === "zh-TW" ? "zh-TW"
+    : i18n.resolvedLanguage === "zh-CN" ? "zh-CN"
+    : i18n.resolvedLanguage === "ko" ? "ko-KR"
+      : "en-US";
 const ACTIVITY_CLEAR = [
   { id: "7d", label: t("clear.older7d"), ask: t("clear.older7dAsk"), arg: 7 * DAY_MS },
   { id: "24h", label: t("clear.older24h"), ask: t("clear.older24hAsk"), arg: DAY_MS },
@@ -71,7 +75,8 @@ function formatUpdated(ts: number | null, now: number): string {
 }
 
 
-  const [filter, setFilter] = useState<ActivityFilter>(EMPTY_FILTER);
+  const [selection, setFilter] = useState<ActivityFilter>(EMPTY_FILTER);
+  const activityMessage = useActivityMessage();
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [now, setNow] = useState(() => Date.now());
   const [away, setAway] = useState(false);
@@ -86,6 +91,12 @@ function formatUpdated(ts: number | null, now: number): string {
   }, []);
   const feed = useActivityFeed(onArrive);
   const { events } = feed;
+  // Search the same summaries as the feed without replacing raw messages used by copy/export.
+  const searching = locale !== "en-US" && Boolean(selection.query.trim());
+  const localizedMessages = useMemo(() => searching
+    ? new Map(events.map(e => [e.id, activityMessage(e)]))
+    : undefined, [searching, events, activityMessage]);
+  const filter = useMemo(() => ({ ...selection, localizedMessages }), [selection, localizedMessages]);
 
   // Clock for relative labels and the Today/Yesterday headings.
   useEffect(() => {

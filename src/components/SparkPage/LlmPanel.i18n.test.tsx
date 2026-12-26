@@ -211,7 +211,7 @@ it("preserves remote drafts, target serialization and local navigation while tra
     await act(() => setLocale("zh-CN"));
     act(() => button(container.querySelector<HTMLElement>(".sp-launchers > .sp-btns")!, "解码").click());
     expect(navigate.mock.calls[0][0].detail).toEqual({ id: "__bench__:decode", spark: "unit/raw" });
-    act(() => button(container, "演示").click());
+    act(() => button(container, "展示").click());
     expect(open).toHaveBeenCalledWith("/showcase/unit%2Fraw?port=8888&model=Raw%2Fmodel+%3Cv1%3E", "_blank", "noopener,noreferrer");
   } finally {
     window.removeEventListener("sparkdash:navigate", navigate);

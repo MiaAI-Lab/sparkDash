@@ -18,10 +18,11 @@ const HARNESSES = [
   { id: "hermes", label: "Hermes" },
   { id: "dsh", label: "DeepSeek Harness" },
   { id: "pi", label: "Pi" },
+  { id: "prime", label: "Prime" },
 ] as const;
 
-/** Pi is placed by its request destination, so it never gets a folder route. */
-const PI_HARNESS = "pi";
+/** Pi, oh-my-pi and Prime are placed by their request destination, so they never get a folder route. */
+const DESTINATION_ONLY_HARNESSES = new Set(["pi", "omp", "prime"]);
 
 export interface HarnessSparkOption {
   id: string;
@@ -91,9 +92,9 @@ function preferredSpark(sparks: HarnessSparkOption[], sparkId?: string) {
 
 function withRoutes(draft: Draft, sparks: HarnessSparkOption[], sparkId?: string): Draft {
   const spark = preferredSpark(sparks, sparkId);
-  const routes = draft.routes.filter((route) => draft.harnesses.includes(route.harness) && route.harness !== PI_HARNESS);
+  const routes = draft.routes.filter((route) => draft.harnesses.includes(route.harness) && !DESTINATION_ONLY_HARNESSES.has(route.harness));
   for (const harness of draft.harnesses) {
-    if (harness === PI_HARNESS) continue;
+    if (DESTINATION_ONLY_HARNESSES.has(harness)) continue;
     if (routes.some((route) => route.harness === harness)) continue;
     routes.push({
       harness,
@@ -125,6 +126,14 @@ function snippetFor(harnesses: string[]): string {
   ];
   if (harnesses.includes("hermes")) lines.push("HERMES_STATE_DIR=$HOME/.hermes");
   if (harnesses.includes("dsh")) lines.push("DSH_WEB_URL=http://127.0.0.1:3080");
+  if (harnesses.includes("pi")) lines.push("OCCUPANCY_PI_STATE_DIR=$XDG_RUNTIME_DIR/pi-sparkdash-occupancy");
+  // Prime is reached through its own CLI and daemon socket, whose paths are
+  // deployment-specific: the operator sets both, so only the binary has a
+  // per-user default here and no socket path is suggested.
+  if (harnesses.includes("prime")) {
+    lines.push("OCCUPANCY_PRIME_SOCKET=<prime daemon socket>");
+    lines.push("OCCUPANCY_PRIME_BIN=$HOME/.local/bin/prime-agent");
+  }
   lines.push("node scripts/occupancy-helper/index.js");
   return lines.join(" \\\n");
 }
@@ -142,7 +151,7 @@ function toInput(helper: OccupancyHelper): OccupancyHelperInput {
 
 function routesFromDraft(routes: RouteDraft[]): OccupancyRoute[] {
   return routes
-    .filter((route) => route.sparkId && route.port && route.harness !== PI_HARNESS)
+    .filter((route) => route.sparkId && route.port && !DESTINATION_ONLY_HARNESSES.has(route.harness))
     .map((route) => ({
       harness: route.harness,
       sparkId: route.sparkId,
@@ -385,8 +394,11 @@ export function HarnessWizard({ open, onClose, sparks, sparkId }: HarnessWizardP
               {step === 2 && (
                 <div className="harness-routes">
                   <p className="bench-sheet__hint">{t("harness.routesHelp")}</p>
-                  {draft.harnesses.includes(PI_HARNESS) && (
+                  {draft.harnesses.includes("pi") && (
                     <p className="bench-sheet__hint">{t("harness.piNoRoute")}</p>
+                  )}
+                  {draft.harnesses.includes("omp") && (
+                    <p className="bench-sheet__hint">{t("harness.ompNoRoute")}</p>
                   )}
                   {draft.routes.map((route, index) => (
                     <div key={`${route.harness}-${index}`}>

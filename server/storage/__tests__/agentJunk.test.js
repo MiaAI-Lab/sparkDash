@@ -28,7 +28,7 @@ test("rules: each kind of leftover is recognised, and ordinary files are not", (
     ["/var/tmp/codex-xyz", "d", "tmp-agent"],
     ["/tmp/playwright_chromiumdev_profile-x", "d", "tmp-browser"],
     ["/tmp/tmpab12cd", "d", "tmp-tool"],
-    ["/home/me/.claude/projects/-home-me-proj", "d", "claude-sessions"],
+    ["/home/me/.codex/log", "d", "codex-sessions"],
     ["/home/me/.claude/todos", "d", "claude-state"],
     ["/home/me/.cache/claude-cli-nodejs", "d", "claude-logs"],
     ["/home/me/.vscode-server/bin/0123abcd", "d", "editor-server"],
@@ -59,14 +59,32 @@ test("smart guess: old agent leftovers are junk; today's, dirty or memory-holdin
   const dirty = classifyCandidate(cand("/home/me/p/.claude/worktrees/w", { flags: "D" }), ctx);
   assert.equal(dirty.verdict, "review");
   assert.ok(dirty.signals.some((s) => s.code === "uncommitted"));
-  const memory = classifyCandidate(cand("/home/me/.claude/projects/-home-me-p", { flags: "M" }), ctx);
+  const memory = classifyCandidate(cand("/home/me/p/.claude/worktrees/w", { flags: "M" }), ctx);
   assert.equal(memory.verdict, "keep");
-  const gone = classifyCandidate(cand("/home/me/.claude/projects/-home-me-p--claude-worktrees-x"), ctx);
-  assert.equal(gone.verdict, "junk", "transcripts of a session in a removed worktree");
   // Unknown age is not taken as old.
   const unknown = classifyCandidate(cand("/tmp/tmpzz", { modifiedAt: null }), ctx);
   assert.notEqual(unknown.verdict, "junk");
   assert.equal(unknown.bytes, 1000);
+});
+
+test("old Claude Code projects and Codex sessions are never offered, even for a worktree", () => {
+  const old = { modifiedAt: NOW - 90 * DAY };
+  for (const record of [
+    cand("/home/me/.claude/projects/-home-me-p", old),
+    cand("/home/me/.claude/projects/-home-me-p--claude-worktrees-x", old),
+    cand("/home/me/.claude/projects/-home-me-p", { ...old, flags: "M" }),
+    cand("/home/me/.claude/projects/-home-me-p/memory/PROJECT_NOTES.md", { ...old, type: "f" }),
+    cand("/home/me/.codex/sessions", old),
+    cand("/home/me/.codex/archived_sessions", old),
+  ]) {
+    assert.equal(classifyCandidate(record, ctx), null, record.path);
+  }
+});
+
+test("old logs, caches and worktrees still qualify as junk", () => {
+  for (const p of ["/home/me/.codex/log", "/home/me/.cache/claude-cli-nodejs", "/home/me/.claude/worktrees/x"]) {
+    assert.equal(classifyCandidate(cand(p, { modifiedAt: NOW - 90 * DAY }), ctx).verdict, "junk", p);
+  }
 });
 
 test("smart guess: loose files lean on git, and tracked files are never offered", () => {
@@ -176,7 +194,7 @@ test("the unit program finds leftovers in a real home and temporary folder", { s
     assert.ok(res.walks.every((w) => w.complete));
 
     const items = classifyAll(res);
-    assert.equal(items.find((it) => it.path === rel(".claude/projects/-proj")).verdict, "keep");
+    assert.ok(!items.some((it) => it.path === rel(".claude/projects/-proj")));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

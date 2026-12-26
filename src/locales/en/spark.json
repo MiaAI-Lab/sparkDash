@@ -7,6 +7,8 @@
     "cpuSensorHelp": "Reading from {{source}} — the CPU package sensor",
     "boardSensorHelp": "Reading from {{source}} — an ACPI/board thermal zone, not a CPU package sensor",
     "power": "CPU power",
+    "peakHold": "Peak {{watts}} W (peak hold, not a limit)",
+    "powerPeakScale": "No CPU power limit is published for this platform, so the bar is scaled to the highest draw seen since the dashboard opened (a {{peak}} W peak hold).",
     "model": "Model",
     "cores": " · {{count}} cores",
     "unavailable": "unavailable",
@@ -63,7 +65,8 @@
       "power": "Power cap",
       "hw": "HW slowdown",
       "unknown": "Throttled",
-      "ok": "No throttle"
+      "ok": "No throttle",
+      "missing": "Throttle status unknown"
     },
     "heat": {
       "hot": "Hot",
@@ -110,7 +113,17 @@
     "pcieBest": "best {{link}}",
     "throttleReasons": "Throttle reasons",
     "throttleNone": "None",
-    "clockLocked": "Clock locked ≤ {{mhz}} MHz"
+    "clockLocked": "Clock locked ≤ {{mhz}} MHz",
+    "metricUnavailableSample": "{{metric}} is unavailable in this sample",
+    "metricUnavailablePlatform": "{{metric}} is not reported by this platform",
+    "powermetricsNeedsRoot": "powermetrics needs root on macOS",
+    "throttleDetail": {
+      "clocksNotLimited": "Clocks not limited",
+      "hardwareThermalSlowdown": "HW thermal slowdown",
+      "softwareThermalSlowdown": "SW thermal slowdown",
+      "softwarePowerCap": "SW power cap",
+      "hardwareSlowdown": "HW slowdown"
+    }
   },
   "gpuChart": {
     "combined": "Combined",
@@ -147,7 +160,10 @@
       "prefixCache": "Lifetime fraction of prefix-cache lookups that hit (hits ÷ queries). Higher means more prompt reuse and less prefill work; — when the series is missing or unused.",
       "e2eP95": "95th percentile end-to-end request latency from the engine’s request history: arrival until the request finishes. Includes queue wait, prefill, and decode—not just token generation speed.",
       "itlP95": "95th percentile inter-token latency (time between successive output tokens) from the engine’s request history. Spikes mean decode stalls or contention; lower is smoother streaming.",
-      "mtpAccept": "Lifetime speculative / MTP acceptance rate (accepted draft tokens ÷ drafted tokens). Higher means speculative decoding is paying off; — when speculation is off or unused."
+      "mtpAccept": "Lifetime speculative / MTP acceptance rate (accepted draft tokens ÷ drafted tokens). Higher means speculative decoding is paying off; — when speculation is off or unused.",
+      "reqPerSec": "Requests the engine finished per second over the last poll (ok and failed together), from its request counter on /metrics. Shown only for engines that publish one.",
+      "ok24h": "Requests that finished normally in the last 24 hours this dashboard watched. The count restarts with the dashboard server.",
+      "fail24h": "Requests that finished aborted or with an error in the last 24 hours this dashboard watched, with their share of all finished requests. Highlighted above 5%."
     },
     "showcase": "Showcase",
  "openServerView": "Server view",
@@ -233,7 +249,10 @@
       "prefixCache": "Prefix hit",
       "e2eP95": "E2E p95",
       "itlP95": "Inter-token p95",
-      "mtpAccept": "MTP accept"
+      "mtpAccept": "MTP accept",
+      "reqPerSec": "Req/s",
+      "ok24h": "24h OK",
+      "fail24h": "24h fail"
     },
     "metricInfo": "{{label}} info",
     "idleLastServed": "Idle · last served {{age}} ago",
@@ -344,7 +363,8 @@
       "hours_other": "{{count}}h",
       "days_one": "{{count}}d",
       "days_other": "{{count}}d"
-    }
+    },
+    "idle": "Idle"
   },
   "llmTrend": {
     "title": "tok/s history",
@@ -592,7 +612,22 @@
       "cachedTokens": "Cached prompt tokens",
       "computedTokens": "Computed prompt tokens",
       "prefillShare": "Prefill share",
-      "cacheHitRate": "Cache hit rate"
+      "cacheHitRate": "Cache hit rate",
+      "peak": "peak",
+      "stateAria": "{{queue}}, {{prefill}}, {{decode}}, {{overhead}} per bucket",
+      "tokenAria": "{{cached}}, {{computed}} prompt tokens per bucket",
+      "queueAria": "{{queue}}, {{running}} and {{decode}} per bucket"
+    },
+    "cacheEvents": {
+      "engineRestart": "engine restart",
+      "counterReset": "counter reset",
+      "observationBackwards": "observation backwards",
+      "telemetryLost": "telemetry lost",
+      "telemetryInvalid": "telemetry invalid",
+      "histogramEdgesChanged": "histogram edges changed",
+      "clockSkew": "clock skew",
+      "collectionGap": "collection gap",
+      "cachePressure": "cache pressure"
     }
   },
   "llmInsights": {

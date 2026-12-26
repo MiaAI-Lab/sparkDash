@@ -5,6 +5,7 @@ import { fetchLlmTokenTotals } from "../../api/llmTokenClient";
 import { fetchModelPrices } from "../../api/costClient";
 import type { ModelPrice } from "../../api/costTypes";
 import type { TokenHistory, TokenHistoryRow } from "../../api/types";
+import { formatDateTime } from "../../shared/timeFormat";
 import { formatTokensCompact } from "../../shared/tokenFormat";
 import { StackedBarChart, type BarBucket, type BarSeries } from "../ui/StackedBarChart";
 import {
@@ -41,7 +42,7 @@ interface Prices {
 }
 
 export function CostPage() {
-  const { t } = useTranslation("statistics");
+  const { t, i18n } = useTranslation("statistics");
   const [range, setRange] = useState<RangeKey>("7d");
   const [usage, setUsage] = useState<Usage | null>(null);
   const [prices, setPrices] = useState<Prices | null>(null);
@@ -151,8 +152,8 @@ export function CostPage() {
   ];
   const chartBuckets: BarBucket[] = (view?.buckets ?? []).map((b) => ({
     key: b.key,
-    label: bucketLabel(b.key, spec.unit),
-    title: bucketTitle(b.key, spec.unit),
+    label: bucketLabel(b.key, spec.unit, undefined, i18n.language),
+    title: bucketTitle(b.key, spec.unit, undefined, i18n.language),
     values: { input: b.input, output: b.output },
   }));
 
@@ -228,7 +229,7 @@ export function CostPage() {
               series={series}
               height={240}
               format={fmtMoney}
-              unit="spent"
+              formatTotal={(value) => t("cost.spent", { amount: fmtMoney(value) })}
               empty={t("cost.emptyChart")}
               totalLabel={t("cost.total")}
               ariaLabel={t("cost.chartAria", { unit: unitWord, model: price.id })}
@@ -265,7 +266,7 @@ export function CostPage() {
                 >
                   {t("cost.catalogLink")}
                 </a>
-                {t("cost.catalogSuffix", { fetched: prices?.at ? t("cost.catalogFetched", { date: new Date(prices.at).toLocaleString() }) : "", stale: prices?.stale ? t("cost.catalogStale") : "" })}
+                {t("cost.catalogSuffix", { fetched: prices?.at ? t("cost.catalogFetched", { date: formatDateTime(prices.at, { locale: i18n.language }) }) : "", stale: prices?.stale ? t("cost.catalogStale") : "" })}
               </li>
               <li>{t("cost.tokenCounters")}</li>
             </ul>

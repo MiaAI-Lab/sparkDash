@@ -76,6 +76,19 @@ describe("TempsPage", () => {
     expect(group?.querySelector("path[stroke]")).not.toBeNull();
   });
 
+  it("adds a fleet-average card only when two or more units have samples", async () => {
+    mockedGet.mockResolvedValueOnce(resp([60, 62], 600_000)).mockResolvedValueOnce(resp([40, 42], 600_000));
+    const { container } = render(<TempsPage sparks={[makeSpark("a"), makeSpark("b")]} />);
+    await flush();
+    const names = [...container.querySelectorAll(".tp-card__name")].map((n) => n.textContent);
+    expect(names).toEqual(["Fleet average", "Spark a", "Spark b"]);
+
+    mockedGet.mockReset().mockResolvedValue(resp([60, 62], 600_000));
+    const single = render(<TempsPage sparks={[makeSpark("a")]} />);
+    await flush();
+    expect(single.container.textContent).not.toContain("Fleet average");
+  });
+
   it("shows the warming-up state when no spark has samples in range", async () => {
     const { container } = render(<TempsPage sparks={[makeSpark("a")]} />);
     await flush();

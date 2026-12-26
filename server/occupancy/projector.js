@@ -7,7 +7,7 @@ import { canonicalDestinationUrl } from "./destinationUrl.js";
 
 const ACP = new Set(ACP_HARNESS_IDS);
 /** Harnesses placed by the declared destination alias table. */
-const DESTINATION_HARNESSES = new Set(["pi", "prime", "hermes", "opencode"]);
+const DESTINATION_HARNESSES = new Set(["pi", "omp", "prime", "hermes", "opencode"]);
 const LOG_REPEAT_MS = 60 * 60 * 1000;
 const LOG_CACHE_MAX = 500;
 
@@ -52,7 +52,7 @@ export function projectOccupancy({ helpers, caches, sparks, now, maxAgeMs, endpo
     if (!payload || !Array.isArray(payload.rows)) continue;
     for (const row of payload.rows) {
       if (!fresh(row, now, age)) continue;
-      if (row.harness === "pi" && !piLive(row, now)) continue;
+      if ((row.harness === "pi" || row.harness === "omp") && !piLive(row, now)) continue;
       const target = assignRow(row, helper, list, endpoints);
       if (!target) {
         unmapped += 1;
@@ -99,7 +99,7 @@ function assignRow(row, helper, sparks, endpoints) {
     // Prime has no other rule. Pi keeps its own endpoint match, and the store
     // and ACP-adjacent harnesses keep their configured routes.
     if (row.harness === "prime") return null;
-    if (row.harness === "pi") return assignPi(row, helper, sparks, endpoints);
+    if (row.harness === "pi" || row.harness === "omp") return assignPi(row, helper, sparks, endpoints);
   }
   const routes = (helper.routes || []).filter((route) => route && route.harness === row.harness);
   const cwd = row.cwd || "";
@@ -148,7 +148,7 @@ function endpointsFor(endpoints, sparkId) {
 
 /** The address a row actually uses, in one canonical form. */
 function rowDestination(row) {
-  if (row.harness === "pi") {
+  if (row.harness === "pi" || row.harness === "omp") {
     if (row.destinationEvidence !== "provider-matched" || !row.requestDestination) return null;
     const baseUrl = canonicalDestinationUrl(row.requestDestination.baseUrl);
     return baseUrl ? { baseUrl, model: String(row.requestDestination.model || "") } : null;
@@ -230,7 +230,7 @@ function assignPi(row, helper, sparks, endpoints) {
   if (!served) return null;
   const models = served.models.length > 0 ? served.models : served.modelId ? [served.modelId] : [];
   if (!models.includes(destination.model)) return null;
-  return { sparkId: spark.id, port: endpoint.port, provenance: "pi-destination" };
+  return { sparkId: spark.id, port: endpoint.port, provenance: row.harness === "omp" ? "omp-destination" : "pi-destination" };
 }
 
 /** Pi rows expire on their own clocks, independent of cache or poll freshness. */
@@ -308,15 +308,17 @@ function toConversation(helper, row, payload, target) {
   const adapter = payload.adapters?.[row.harness];
   const stale = Boolean(payload.stale || adapter?.stale);
   const lastUsedAt = timestamp(row);
-  const handle = row.title || row.sessionId.slice(0, 8);
+  // A harness that publishes no title (Prime, OpenCode) is named by its folder:
+  // the session id prefix says nothing an operator can act on.
+  const handle = row.title || row.cwd || row.sessionId.slice(0, 8);
   const projected = {
     id: `${helper.id}:${row.harness}:${row.sessionId}`,
     source: row.harness,
     handle,
-    badge: row.harness === "pi" ? piBadge(row, target.now, stale) : badgeFor(row),
+    badge: row.harness === "pi" || row.harness === "omp" ? piBadge(row, target.now, stale) : badgeFor(row),
     port: target.port,
     routingProvenance: target.provenance,
-    stale: row.harness === "pi" ? stale || piStale(row, target.now) : stale,
+    stale: row.harness === "pi" || row.harness === "omp" ? stale || piStale(row, target.now) : stale,
   };
   if (lastUsedAt != null) projected.lastUsedAt = lastUsedAt;
   if (row.agent) projected.agent = row.agent;
@@ -331,6 +333,9 @@ function badgeFor(row) {
   if (row.activityProvenance !== "native") return "unknown";
   if (row.activity === "generating") return "generating";
   if (row.activity === "stalled") return "stalled";
+  // A harness that reports a live session which is not generating says so
+  // itself (Prime's `isStreaming`): that is idle, not an unknown claim.
+  if (row.activity === "idle") return "idle";
   return "unknown";
 }
 

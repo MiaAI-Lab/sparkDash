@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import "../../../styles/benchpages.css";
-import type { HistoryRow } from "./historyRows";
+import { formatDateTime } from "../../../shared/timeFormat";
+import type { BenchmarkHistoryLabels, HistoryRow } from "./historyRows";
+import { useBenchStatus } from "../../SparkPage/useBenchStatus";
 import { useTranslation } from "react-i18next";
 
 /** Two-column page body: run configuration on the left, progress / results / history on the right. */
@@ -59,6 +61,19 @@ export function PageEmpty({ title, children }: { title: string; children: ReactN
   );
 }
 
+export function useHistoryLabels(): BenchmarkHistoryLabels {
+  const { t } = useTranslation("benchmarks");
+  return {
+    peakAt: t("history.peakAt"),
+    streamAtOne: t("history.streamAtOne"),
+    startContext: t("history.startContext"),
+    bestAt: t("history.bestAt"),
+    category: t("history.category"),
+    categories: t("history.categories"),
+    versions: (suite, scoring) => t("history.versions", { suite, scoring }),
+  };
+}
+
 const STATUS_TONE: Record<HistoryRow["status"], string> = {
   running: "tag--info",
   completed: "tag--good",
@@ -66,8 +81,9 @@ const STATUS_TONE: Record<HistoryRow["status"], string> = {
   cancelled: "tag--warn",
 };
 
-function formatWhen(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, {
+function formatWhen(ts: number, locale: string): string {
+  return formatDateTime(ts, {
+    locale,
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -98,7 +114,8 @@ export function HistoryTable({
   /** A run is in flight, so opening another would replace its live view. */
   busy: boolean;
 }) {
-  const { t } = useTranslation("benchmarks");
+  const { t, i18n } = useTranslation("benchmarks");
+  const statusLabel = useBenchStatus();
   return (
     <div className="bp-table-wrap">
       <table className="bp-table">
@@ -115,9 +132,9 @@ export function HistoryTable({
           {rows.map((r) => (
             <tr key={r.id} className={r.id === activeId ? "is-active" : undefined}>
               <td className="bp-nowrap">
-                {formatWhen(r.startedAt)}
+                {formatWhen(r.startedAt, i18n.language)}
                 {r.status !== "completed" ? (
-                  <span className={`tag ${STATUS_TONE[r.status]} bp-status`}>{r.status}</span>
+                  <span className={`tag ${STATUS_TONE[r.status]} bp-status`}>{statusLabel(r.status)}</span>
                 ) : null}
               </td>
               <td className="bp-clip">{r.label}</td>

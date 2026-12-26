@@ -106,3 +106,13 @@ test("a port that is removed and re-added starts over at null", async (t) => {
   await monitor._pollDomain("llm");
   assert.equal(monitor.snapshot().metrics.llm[0].lastActiveAt, null);
 });
+
+test("completed work updates last served without turning on live rates", (t) => {
+  t.mock.method(Date, "now", () => 12345);
+  const monitor = new SparkMonitor(spark([8000, 8001]));
+  const result = monitor._stampLlmLastActive([{ port: 8000 }, { port: 8001 }], [
+    { ...sample(0, 0), completedDecodeTps: 400 },
+    { ...sample(0, 0), completedPrefillTps: 40000 },
+  ]);
+  assert.deepEqual(result.map((entry) => entry.lastActiveAt), [12345, 12345]);
+});

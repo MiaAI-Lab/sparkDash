@@ -53,14 +53,16 @@ function model(v) {
   return { provider: v.provider, model: v.model, baseUrl };
 }
 
-function normalize(raw, { now, lastSeenAt, file }) {
+const NATIVE_HARNESSES = new Set(['pi', 'omp']);
+
+function normalize(raw, { now, lastSeenAt, file, harness = 'pi' }) {
   try {
-    if (!time(now) || !object(raw)) return null;
+    if (!NATIVE_HARNESSES.has(harness) || !time(now) || !object(raw)) return null;
     const allowed = new Set([...FIELDS, ...(file ? [] : ['harness', 'lastSeenAt', ...GENERIC])]);
     if (Object.keys(raw).some(k => !allowed.has(k)) || !FIELDS.every(k => Object.hasOwn(raw, k))) return null;
     if (raw.schemaVersion !== 1 || !text(raw.publisherId, 36) || !PI_UUID.test(raw.publisherId)) return null;
     if (!Number.isSafeInteger(raw.sequence) || raw.sequence < 1 || !text(raw.sessionId, file ? 100 : 200)) return null;
-    if (!file && (raw.harness !== 'pi' || !raw.sessionId.endsWith(`:${raw.publisherId}`))) return null;
+    if (!file && (raw.harness !== harness || !raw.sessionId.endsWith(`:${raw.publisherId}`))) return null;
     const nativeId = file ? raw.sessionId : raw.sessionId.slice(0, -(raw.publisherId.length + 1));
     if (!text(nativeId, 100) || !text(raw.title, 200, true) || !text(raw.cwd, 500, true)) return null;
     const selection = model(raw.selection), destination = model(raw.requestDestination);
@@ -74,7 +76,7 @@ function normalize(raw, { now, lastSeenAt, file }) {
     if (!time(lastSeenAt) || lastSeenAt > now + 5000) return null;
     if (raw.lastDeltaAt !== null && (!time(raw.lastDeltaAt) || raw.lastDeltaAt > now + 5000 || raw.lastDeltaAt > updated || !raw.requestOpen)) return null;
     return {
-      harness: 'pi', schemaVersion: 1, publisherId: raw.publisherId, sequence: raw.sequence,
+      harness, schemaVersion: 1, publisherId: raw.publisherId, sequence: raw.sequence,
       sessionId: `${nativeId}:${raw.publisherId}`, title: raw.title, cwd: raw.cwd,
       selection, requestDestination: destination, destinationEvidence: raw.destinationEvidence,
       phase: raw.phase, requestOpen: raw.requestOpen, updatedAt: raw.updatedAt,
@@ -84,9 +86,17 @@ function normalize(raw, { now, lastSeenAt, file }) {
 }
 
 export function normalizePiFile(raw, { now = Date.now(), lastSeenAt } = {}) {
-  return normalize(raw, { now, lastSeenAt, file: true });
+  return normalize(raw, { now, lastSeenAt, file: true, harness: 'pi' });
 }
 
 export function normalizePiRow(raw, now = Date.now()) {
-  return normalize(raw, { now, lastSeenAt: raw?.lastSeenAt, file: false });
+  return normalize(raw, { now, lastSeenAt: raw?.lastSeenAt, file: false, harness: 'pi' });
+}
+
+export function normalizeOmpFile(raw, { now = Date.now(), lastSeenAt } = {}) {
+  return normalize(raw, { now, lastSeenAt, file: true, harness: 'omp' });
+}
+
+export function normalizeOmpRow(raw, now = Date.now()) {
+  return normalize(raw, { now, lastSeenAt: raw?.lastSeenAt, file: false, harness: 'omp' });
 }

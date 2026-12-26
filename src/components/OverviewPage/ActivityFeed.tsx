@@ -1,7 +1,9 @@
 import { AppLink } from "../ui/AppLink";
 import { useTranslation } from "react-i18next";
+import { formatDateTime } from "../../shared/timeFormat";
 import { activeTimeZone } from "../../shared/timeZone";
 import { ACTIVITY_ID, idToPath } from "../../constants";
+import { useActivityMessage } from "../ActivityPage/useActivityMessage";
 import { useActivityEvents } from "../../hooks/useActivityEvents";
 import { formatRelativeTime, severityDotClass, splitMessage } from "./activityFormat";
 
@@ -17,6 +19,7 @@ interface ActivityFeedProps {
 export function ActivityFeed({ limit = 8, sparkId, onSelectSpark, onViewAll }: ActivityFeedProps) {
   const { t, i18n } = useTranslation("overview");
   const { events, loading, error } = useActivityEvents({ sparkId });
+  const activityMessage = useActivityMessage();
   const now = Date.now();
   const shown = events.slice(0, limit);
   const severityLabels = {
@@ -53,14 +56,14 @@ export function ActivityFeed({ limit = 8, sparkId, onSelectSpark, onViewAll }: A
       ) : (
         <ul className="divide-y divide-border">
           {shown.map((ev) => {
-            const { before, name, after } = splitMessage(ev.message, ev.sparkName);
+            const { before, name, after } = splitMessage(activityMessage(ev), ev.sparkName);
             const clickable = Boolean(name && ev.sparkId && onSelectSpark);
             return (
               <li key={ev.id} className="flex items-baseline gap-2 py-1.5 text-xs">
                 <time
                   className="w-10 shrink-0 text-right font-mono tabular-nums text-muted"
                   dateTime={new Date(ev.ts).toISOString()}
-                  title={new Date(ev.ts).toLocaleString(i18n.resolvedLanguage, { timeZone: activeTimeZone() })}
+                  title={formatDateTime(ev.ts, { locale: i18n.resolvedLanguage, timeZone: activeTimeZone() })}
                 >
                   {formatRelativeTime(ev.ts, now, timeLabels)}
                 </time>

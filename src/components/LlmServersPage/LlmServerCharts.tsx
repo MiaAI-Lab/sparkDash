@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useTranslation } from "react-i18next";
 import type { HistoryLlmPoint, LlmQueueBin, LlmQueueKnee } from "../../api/types";
 
 const VIEW_W = 600;
@@ -34,7 +35,9 @@ export function fmtSeconds(n: number | null | undefined): string {
   if (n >= 3600) return `${(n / 3600).toFixed(1)} h`;
   if (n >= 120) return `${Math.round(n / 60)} min`;
   if (n >= 10) return `${n.toFixed(0)} s`;
-  return `${n.toFixed(1)} s`;
+  if (n >= 1) return `${n.toFixed(1)} s`;
+  // Sub-second latencies read as milliseconds: "0.0 s" hides a 7 ms inter-token gap.
+  return `${Math.round(n * 1000)} ms`;
 }
 
 export function fmtPct(n: number | null | undefined, digits = 0): string {
@@ -64,6 +67,7 @@ export function LlmLineChart({
   height?: number;
   ariaLabel: string;
 }) {
+  const { t } = useTranslation("spark");
   const clipId = useId();
   const t0 = points[0]?.t ?? 0;
   const t1 = points[points.length - 1]?.t ?? t0 + 1;
@@ -129,7 +133,7 @@ export function LlmLineChart({
               <span aria-hidden className="ls-legend__dot" style={{ background: s.color }} />
               <span className="ls-legend__label">{s.label}</span>
               <b className="font-tabular">{format(latest)}</b>
-              <small>peak {format(s.peak)}</small>
+              <small>{t("llmServer.charts.peak")} {format(s.peak)}</small>
             </li>
           );
         })}
@@ -146,6 +150,7 @@ export function LlmStateChart({
   points: HistoryLlmPoint[];
   labels: { queue: string; prefill: string; decode: string; overhead: string; empty: string };
 }) {
+  const { t } = useTranslation("spark");
   const rows = points.map((point) => ({
     t: point.t,
     queue: total(point, "queueWait") ?? 0,
@@ -160,7 +165,7 @@ export function LlmStateChart({
 
   return (
     <div className="ls-state">
-      <div className="ls-state__plot" role="img" aria-label={`${labels.queue}, ${labels.prefill}, ${labels.decode}, ${labels.overhead} per bucket`}>
+      <div className="ls-state__plot" role="img" aria-label={t("llmServer.charts.stateAria", labels)}>
         {rows.map((row, i) => {
           const sum = row.queue + row.prefill + row.decode + row.overhead;
           const pct = (v: number) => (sum > 0 ? (v / sum) * 100 : 0);
@@ -223,6 +228,7 @@ export function LlmTokenFlowChart({
   points: HistoryLlmPoint[];
   labels: { cached: string; computed: string; empty: string };
 }) {
+  const { t } = useTranslation("spark");
   const rows = points.map((point) => {
     const prompt = total(point, "promptTokens");
     if (prompt == null) return { cached: 0, computed: 0 };
@@ -236,7 +242,7 @@ export function LlmTokenFlowChart({
 
   return (
     <div className="ls-state">
-      <div className="ls-state__plot" role="img" aria-label={`${labels.cached}, ${labels.computed} prompt tokens per bucket`}>
+      <div className="ls-state__plot" role="img" aria-label={t("llmServer.charts.tokenAria", labels)}>
         {rows.map((row, i) => {
           const sum = row.cached + row.computed;
           const pct = (v: number) => (sum > 0 ? (v / sum) * 100 : 0);
@@ -281,6 +287,7 @@ export function LlmQueueChart({
   points: HistoryLlmPoint[];
   labels: { queue: string; running: string; decode: string; empty: string };
 }) {
+  const { t } = useTranslation("spark");
   const waiting = points.map((p) => avg(p, "requestsWaiting"));
   const running = points.map((p) => avg(p, "requestsRunning"));
   const perStream = points.map((p) => avg(p, "perStreamTps"));
@@ -293,7 +300,7 @@ export function LlmQueueChart({
   const maxWaiting = Math.max(1, ...waiting.map((v) => v ?? 0));
   return (
     <div className="ls-queue">
-      <div className="ls-queue__plot" role="img" aria-label={`${labels.queue}, ${labels.running} and ${labels.decode} per bucket`}>
+      <div className="ls-queue__plot" role="img" aria-label={t("llmServer.charts.queueAria", labels)}>
         {points.map((point, i) => {
           const w = waiting[i];
           return (

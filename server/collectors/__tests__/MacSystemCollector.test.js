@@ -18,6 +18,7 @@ import {
   splitSections,
   unifiedMemoryFromVmStat,
   macGpuAvailability,
+  macThermalThrottling,
 } from "../MacSystemCollector.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -384,4 +385,87 @@ test("successful SSH readings carry collection provenance and a failed power rea
   const next = await collector.collectGpu();
   assert.equal(next.powermetricsAvailable, false);
   assert.equal(next.metricAvailability.powerDraw, false);
+});
+
+test("macThermalThrottling ignores Nominal and Moderate pressure and flags Heavy or worse", () => {
+  for (const ok of [null, undefined, "", "Nominal", "nominal", "Moderate", "moderate"]) {
+    assert.equal(macThermalThrottling(ok), false, `expected ${String(ok)} not to flag throttling`);
+  }
+  for (const hot of ["Heavy", "heavy", "Trapping", "Sleeping", "serious", "critical", "slow"]) {
+    assert.equal(macThermalThrottling(hot), true, `expected ${hot} to flag throttling`);
+  }
+});
+
+test("MacSystemCollector does not flag Moderate powermetrics thermal pressure as throttling", async () => {
+  const withPressure = (level) => fx("powermetrics-busy.txt").replace(/Current pressure level:\s*\w+/, `Current pressure level: ${level}`);
+  const run = async (level) => {
+    const collector = new MacSystemCollector(spark, {
+      exec: async (_spark, cmd) => (cmd.includes("powermetrics") ? withPressure(level) : snapshotOutput()),
+    });
+    return collector.collectGpu();
+  };
+
+  const moderate = await run("Moderate");
+  assert.equal(moderate.thermalPressure, "Moderate");
+  assert.equal(moderate.throttle.active, false);
+  assert.equal(moderate.throttle.thermal, false);
+
+  const heavy = await run("Heavy");
+  assert.equal(heavy.thermalPressure, "Heavy");
+  assert.equal(heavy.throttle.active, true);
+  assert.equal(heavy.throttle.reason, "thermal");
+});
+
+test("MacSystemCollector falls back to unprivileged macmon when sudo powermetrics is unavailable (#529)", async () => {
+  const macmonOut = JSON.stringify({
+    gpu_usage: [1398, 0.42],
+    gpu_power: 18.44,
+    cpu_power: 6.26,
+    sys_power: 31.82,
+    temp: { cpu_temp_avg: 51.3, gpu_temp_avg: 49.7 },
+    soc: { chip_name: "Apple M4 Max" },
+  });
+  const { collector, calls } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return "";
+    if (cmd.includes("macmon")) return macmonOut;
+    if (cmd.includes("python3")) return fx("mactemp.json");
+    return snapshotOutput();
+  });
+
+  const gpu = await collector.collectGpu();
+  const cpu = await collector.collectCpu();
+  assert.equal(gpu.powermetricsAvailable, true);
+  assert.equal(gpu.usage, 42);
+  assert.equal(gpu.power.draw, 18.4);
+  assert.equal(gpu.power.systemDraw, 31.8);
+  assert.equal(gpu.throttle.smClockMHz, 1398);
+  assert.equal(gpu.metricAvailability.usage, true);
+  assert.equal(gpu.metricAvailability.powerDraw, true);
+  assert.equal(gpu.temperature, 52.61, "prefers SMC temperature when available");
+  assert.equal(cpu.draw, 6.3);
+  assert.equal(cpu.temperatureSource, "smc");
+  assert.equal(calls.filter((c) => c.includes("macmon")).length, 1, "GPU and CPU share one macmon sample");
+});
+
+test("MacSystemCollector uses macmon temperatures when both powermetrics and SMC probe are unavailable (#529)", async () => {
+  const macmonOut = JSON.stringify({
+    gpu_usage: [338, 0.05],
+    gpu_power: 0.4,
+    cpu_power: 1.2,
+    sys_power: 9.5,
+    temp: { cpu_temp_avg: 44.2, gpu_temp_avg: 41.8 },
+  });
+  const { collector } = collectorWith((cmd) => {
+    if (cmd.includes("powermetrics")) return "";
+    if (cmd.includes("macmon")) return macmonOut;
+    if (cmd.includes("python3")) return "SPARKDASH_PYTHON3_UNAVAILABLE";
+    return snapshotOutput();
+  });
+
+  const gpu = await collector.collectGpu();
+  const cpu = await collector.collectCpu();
+  assert.equal(gpu.temperature, 41.8);
+  assert.equal(cpu.temperature, 44.2);
+  assert.equal(cpu.temperatureSource, "macmon");
+  assert.equal(cpu.draw, 1.2);
 });

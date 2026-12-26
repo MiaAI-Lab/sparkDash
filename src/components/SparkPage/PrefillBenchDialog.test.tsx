@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { listPrefillBench } from "../../api/client";
 import type { PrefillBenchJob, PrefillBenchSizeResult } from "../../api/types";
 import { flush, render } from "../../testing/render";
+import { setLocale } from "../../i18n";
 import { PrefillBenchDialog } from "./PrefillBenchDialog";
 
 vi.mock("../../api/client", () => ({
@@ -105,6 +106,13 @@ describe("PrefillBenchDialog", () => {
     expect(bar).not.toBeNull();
     expect(Number(bar.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
     expect(document.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
+    try {
+      await act(() => setLocale("zh-CN"));
+      expect(document.querySelector(".bench-progress")?.textContent).toContain("正在预填充 8k…");
+      expect(bar.getAttribute("aria-valuetext")).toContain("已完成 1 / 4");
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("accepts a k-suffixed custom size, with the model context as the ceiling", async () => {
@@ -160,5 +168,20 @@ describe("PrefillBenchDialog", () => {
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Add")!.click();
     });
     expect(document.body.textContent).toContain("Custom size must be an integer between 256 and 131,072 tokens");
+  });
+
+  it("localizes prefill status, confidence guidance, custom-size help, and progress semantics", async () => {
+    const j = job([row({ lowConfidence: true })]);
+    try {
+      await setLocale("zh-CN");
+      vi.mocked(listPrefillBench).mockResolvedValue({ active: null, last: j, history: [j], defaults });
+      render(<PrefillBenchDialog open variant="page" onClose={() => {}} sparkId="s1" llmPort={8888} modelId="m" contextLength={32768} />);
+      await flush();
+      expect(document.body.textContent).toContain("已完成");
+      expect(document.body.textContent).toContain("低置信度");
+      expect(document.querySelector("#prefill-custom-size")?.getAttribute("aria-label")).toBe("自定义上下文 token 数");
+    } finally {
+      await setLocale("en");
+    }
   });
 });

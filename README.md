@@ -1,7 +1,7 @@
 # sparkDash ⚡ — Multi-unit monitoring dashboard for NVIDIA DGX Spark
 
 <p align="center">
-  <a href="#latest-version-changelog"><img src="https://img.shields.io/badge/version-v2.91.0-2d9d78?style=flat-square" alt="Latest version: v2.91.0"></a>
+  <a href="#latest-version-changelog"><img src="https://img.shields.io/badge/version-v2.95.0-2d9d78?style=flat-square" alt="Latest version: v2.95.0"></a>
   <img src="https://img.shields.io/badge/platform-arm64-2d9d78?style=flat-square" alt="Platform: ARM64">
   <img src="https://img.shields.io/badge/React-19-58c4dc?style=flat-square&logo=react" alt="React 19">
   <img src="https://img.shields.io/badge/Express-5-000000?style=flat-square&logo=express" alt="Express 5">
@@ -14,7 +14,7 @@
 
 <p align="center"><sub>macOS (darwin) SSH collectors authored by <a href="https://github.com/MikeGibbsOnyx">C. Michael Gibbs</a> and <a href="https://x.com/nyxvoss_ai">Nyx Voss</a> (Onyx AI Labs) — <a href="https://github.com/MikeGibbsOnyx/sparkDash/commits?author=MikeGibbsOnyx">commits</a>. sparkDash by <a href="https://github.com/MiaAI-Lab">Mia's AI Lab</a>.</sub></p>
 
-> **New in v2.91.0:** Remove agent junk — find and clear what coding agents left behind, with a smart guess for each item; Storage Manager on Linux GPU hosts; ignis engines; macOS memory pressure; lighter GPU polling. [See the release highlights](#latest-version-changelog).
+> **New in v2.95.0:** Read-only NAS units (SMART, RAID, SSD cache, UPS); touchscreen Kiosk mode; LLM Servers view & 7 newly supported engines (DGPP, Basalt, REXL3, Lemonade, infernix, llama-swap, Project Maya); Fleet temperature tile & average chart; Traditional Chinese & Korean locales; upgraded median/band History charts; AMD APU unified memory & Intel Arc `i915` support; update notifications; 12-hour clock. [See the release highlights](#latest-version-changelog).
 
 sparkDash is a real-time web dashboard for one or more **NVIDIA DGX Spark (GB10)** machines in a single browser window. It streams GPU, CPU, unified memory, storage, network, and local LLM metrics — and lets you add, edit, reorder, or remove Sparks from the UI without restarts or code changes.
 
@@ -78,6 +78,16 @@ A **NAS** (Synology DSM, UGOS Pro, or any Linux box without a GPU) can be added 
 ---
 
 ## Latest version changelog
+
+### Version 2.95.0
+
+- **NAS units (read-only over SSH):** monitor Synology DSM, UGOS Pro, or GPU-less Linux boxes with per-drive SMART health/temps, RAID arrays, SSD cache, and UPS status.
+- **LLM Servers view & 7 new engines:** dedicated LLM Servers page with per-endpoint history and insights, active-port promotion, vLLM Req/s and 24h OK/fail counters, plus full support for **DGPP**, **Basalt**, **REXL3**, **Lemonade**, **infernix**, **llama-swap**, and **Project Maya** (plus llama.cpp router mode & `/metrics` fallback, Ollama `/api/ps` residency, faster SGLang polling, and TensorFold KV pool tokens).
+- **Touchscreen Kiosk mode & Fleet temperature:** compact touchscreen `/kiosk` layout with touch panels, stale-collector badges, and labeled chart axes; Fleet average line on Temps and a hideable Overview **Fleet temp** tile.
+- **Better History charts:** solid per-grid lines drawn at the median over a min–max band, plus Active avg excluding idle polls for decode and prefill.
+- **Languages & UI polish:** **Traditional Chinese (`zh-TW`)**, **Korean (`한국어`)**, comprehensive **Simplified Chinese (`zh-CN`)** coverage, opt-in **12-hour clock**, configurable unified-memory warning threshold, upstream update notifications, and opt-in JSON **Training** reports.
+- **Hardware & agents:** AMD APU unified-memory detection, Windows AMD iGPU carveout vs GTT separation, Intel Arc `i915` support, macOS SSH `macmon` fallback + AppleSMC temps + live agent network speeds + `/Volumes/*` drives, RoCE pressure vs loss separation, and native **Pi**, **OpenCode**, **Prime Agent**, and **oh-my-pi** harness session sources.
+- **Benchmarks & security:** Quality bench scoring v5 (Reasoning units & LaTeX stripping), DecodeBench thinking-mode prefill fix, Tool Eval PEP 610 update checks, and fail-closed remote auth when `SPARKDASH_ALLOW_OPEN_REMOTE=0` without a token.
 
 ### Version 2.91.0
 
@@ -151,7 +161,7 @@ A **NAS** (Synology DSM, UGOS Pro, or any Linux box without a GPU) can be added 
 - **Benchmarks section**: Decode, Prefill, Quality and the new **Tool Eval Bench** (trials, side-by-side compare, one-click upgrade).
 - **Showcase** is now an in-app page with much smoother streaming; **Token totals**, **Fleet energy** and **Activity** get their own pages.
 - Start and stop your own LLMs from the dashboard; live prefill tok/s during long prefills; Quality bench with GSM8K and MMLU.
-- **Health findings** per Spark (hot GPU, low unified memory under 3 GB, Xid/OOM errors, slow links) and Activity events for them; **Clear / Reset** for Activity, Fleet energy and Token totals.
+- **Health findings** per Spark (hot GPU, unified memory low below 3 GB by default, Xid/OOM errors, slow links) and Activity events for them; **Clear / Reset** for Activity, Fleet energy and Token totals.
 - **Mobile**: docked tab bar with iOS-style motion, a Stats tab (Token totals, Fleet energy, Activity) and a rebuilt Spark page.
 
 Full history: [CHANGELOG.md](./CHANGELOG.md)
@@ -167,13 +177,13 @@ Full history: [CHANGELOG.md](./CHANGELOG.md)
 | **Windows hosts** | Windows machines with an AMD iGPU (Strix Halo and friends) are first-class units too: agentless PowerShell over OpenSSH, CPU/RAM/disks/network collectors, and GPU usage straight from the engine performance counters (reads like Task Manager). The Add/Edit wizard has a **Strix Halo / Windows host** unit type |
 | **Live streaming** | WebSocket metrics with configurable poll intervals; central history store for sparklines across tab switches |
 | **Local + remote** | Host metrics via sysfs/proc/`nvidia-smi`; remotes over SSH (key or password) |
-| **LLM probe** | Auto-detects llama.cpp, vLLM, sglang, LM Studio, Ollama, ds4-server, EXL3, TensorFold, FreeToken, Strata, q27, NVIDIA Flare, Locals, Splash, ignis, or infernix; live decode/prefill tok/s from the engine's own counters where it publishes them (not LM Studio or Ollama); cached vs uncached prefill on ds4, llama.cpp, SGLang, q27, and infernix; **daily peak** history on the LLM card |
+| **LLM probe** | Auto-detects llama.cpp, vLLM, sglang, LM Studio, Ollama, ds4-server, EXL3, TensorFold, FreeToken, Strata, q27, NVIDIA Flare, Locals, Splash, ignis, infernix, Basalt, or DGPP; live decode/prefill tok/s from the engine's own counters where it publishes them (not LM Studio or Ollama); cached vs uncached prefill on ds4, llama.cpp, SGLang, q27, infernix, and DGPP; **daily peak** history on the LLM card |
 | **LLM server presets** | One-click **LM Studio :1234** / **Ollama :11434** / **TensorFold :8888** presets in the Add wizard's LLM-ports step, the "+ Add LLM port" panel, and each LLM panel's settings (they fill the port number — they install nothing) |
 | **ComfyUI** | Opt-in probe: queue/jobs, progress, cancel, Open link, inventory, overview chip |
 | **Hermes Agent** | Opt-in per unit: background update check (10 min), status badges, one-click or batch `hermes update` |
 | **Tailnet** | Opt-in probe: flags a unit that is healthy on the LAN but off its tailnet |
 | **spark-attic (spare GPU memory)** | Opt-in per Spark: install the service with confirmation and monitor how much of the GB10 display carveout it lends to CUDA |
-| **Decode benchmark** | Multi-concurrency streaming decode tok/s; type picker (Structured / Prose / Code / JSON). Code is a different Python task per stream. Temperature (default 0.7) and thinking on/off (default on) are selectable; persisted last run. **Start context** (16k to 256k or a custom size) prefills every stream to that depth first, then measures decode from there; it needs prefix caching, and a wave whose context was recomputed is flagged instead of reported as clean. Remote units: LAN HTTP, or SSH tunnel to loopback. **Remote** button for an on-demand HTTPS/host:port target |
+| **Decode benchmark** | Multi-concurrency streaming decode tok/s; type picker (Prose / JSON). Temperature (default 1) and thinking on/off (default on) are selectable; persisted last run. **Start context** (16k to 256k or a custom size) prefills every stream to that depth first, then measures decode from there; it needs prefix caching, and a wave whose context was recomputed is flagged instead of reported as clean. Remote units: LAN HTTP, or SSH tunnel to loopback. **Remote** button for an on-demand HTTPS/host:port target |
 | **Prefill benchmark** | Context-size sweep (1k–300k) of prefill tok/s and TTFT; unique prefix per size; persisted last run. Same remote targeting as decode |
 | **Quality benchmark** | Fixed, seeded quality suite (QA, reasoning, arithmetic, state tracking, GSM8K, MMLU, plus optional instruction following and long-context recall) at temperature 0; per-category and overall score; last 30 runs kept; paired compare with McNemar p-value. Same remote targeting as decode |
 | **Prompt Showcase** | Full-page multi-terminal LLM streaming demo (up to 32 prompts) with live tok/s and copy-out |
@@ -186,7 +196,7 @@ Full history: [CHANGELOG.md](./CHANGELOG.md)
 | **Power controls** | Graceful shutdown (SSH host script). Wake-on-LAN is for dedicated GPU hosts whose NIC supports it. DGX Spark does not wake from a magic packet |
 | **Spark roles** | **Head** / **Worker** / **Standalone** — worker label + head link; standalone can disable LLM monitoring; optional hide workers from Overview and tabs |
 | **Unified memory** | GB10 128 GB LPDDR5X pool (~273 GB/s), GPU/CPU split, bandwidth via `nvidia-smi dmon`. Non-Spark hosts show discrete **VRAM** (nvidia-smi) and system **RAM** separately |
-| **Health findings** | Small explainable rules over metrics already collected: GPU running hot (85 / 90 °C), GPU stuck in a low-power state, unified memory low (under 3 GB warns, under 1.5 GB critical), NVIDIA **Xid** errors and kernel **OOM kills**, several models loaded while memory is busy, a link slower than 1 Gb/s, and RoCE link / loss / receiver pressure. Shown as chips on the cards and in full on the unit page; changes are logged to **Activity** |
+| **Health findings** | Small explainable rules over metrics already collected: GPU running hot (85 / 90 °C), GPU stuck in a low-power state, unified memory low (warns below 3 GB by default, under 1.5 GB critical; the warning is configurable in Settings), NVIDIA **Xid** errors and kernel **OOM kills**, several models loaded while unified memory is tight (70 % in use with under 64 GB free, or under 15 % of the pool free), a link slower than 1 Gb/s, and RoCE link / loss / receiver pressure. Shown as chips on the cards and in full on the unit page; changes are logged to **Activity** |
 | **Fleet pages** | **Token totals** (per model, hourly / daily history), **Fleet energy** (rolling 24 h / 31 d plus a permanent monthly archive, optional cost), and **Activity** (event log with filters). Each page can be cleared or reset from its **Clear / Reset…** menu |
 | **RoCE / RDMA** | Per-port link state and rate, traffic, drops, PFC and QoS (trust mode, DSCP), and RDMA counters, read from sysfs / ethtool / `mlnx_qos` on the Spark (see [RoCE / RDMA monitoring](#roce--rdma-monitoring)) |
 | **Windows PCs** | A Windows PC with an NVIDIA GPU is a first-class unit over the built-in OpenSSH server; an AMD-iGPU Windows host (Strix Halo) works too — its GPU usage comes from Windows' GPU engine counters (see [Windows PCs](#windows-pcs)) |
@@ -464,20 +474,22 @@ Service worker caching: hashed `assets/*` are cache-first (immutable), `index.ht
 
 ## Kiosk (wall display)
 
-Open **`/kiosk`** (sidebar → **Kiosk**, or **Kiosk** in the command palette) on a TV or a spare monitor. It has no menus and shows up to six units on one screen in at least two rows (3 × 2 on a 16:9 wall), in whichever column count gives the largest cards; each card sizes its type from its share of the screen, so it reads from across a room on a 720p TV or a 4K wall. A larger fleet keeps that card size and scrolls under the header, snapping a whole row at a time.
+Open **`/kiosk`** (sidebar → **Kiosk**, or **Kiosk** in the command palette) on a touchscreen, TV or spare monitor. On a large display, up to six units fit on one screen (3 × 2 on a 16:9 wall). Each card sizes its type from its share of the screen, so it reads from across a room on a 720p TV or a 4K wall. A larger fleet keeps that card size and scrolls under the header, snapping a whole row at a time.
 
-- **Header:** fleet decode tok/s with its 30-minute trace, GPU power, the hottest GPU, queued requests, energy and output tokens over the last 24 hours (from Fleet energy; marked *est.* when estimated), units online, and the clock in the configured time zone.
-- **A card per unit in large type:** name, role (a worker's names its head), the served model with its context (in a pill on the name line) and IP; memory split as on the Overview (model / system / other, with the space free, and system RAM on a host with a discrete card; a Mac, whose GPU shares the system's memory, shows its unified pool, how much of it is in use and what the system has available); GPU use, temperature and power, CPU use and temperature, free space on the root disk, and live decode and prefill tok/s in one block of figures; and a 30-minute trace of GPU and CPU use and generation / prefill tok/s, drawn as smooth curves that never overshoot a sample, that takes the rest of the card. The figures come from the same code as the Overview card; its smaller extras (per-stream rates, slots, power limits, CPU power, storage used / total, chips and the model launcher) stay on the Overview.
-- **Alerts:** a band at the bottom lists the same alerts as the Overview (the server's firing set while alert notifications are on), and is hidden when there are none.
+- **The header** groups fleet decode tok/s, running slots, and queued requests. It highlights a queue while all reported slots are occupied and shows the inference state alongside each loaded model. It also shows fleet unified memory, GPU power, the hottest GPU, units online, telemetry age, and the clock in the configured time zone. Tap **Last 24 h** to see energy and output tokens, or tap fleet decode for its 30-minute trace.
+- **Unit cards** show the memory breakdown and free capacity, highlight low memory, and mark stale collector readings. Details include the node's role, IP, GPU and CPU metrics, root disk free space, and decode and prefill rates. Tap a trace or use its arrow keys to inspect a minute's readings and timestamp.
+- **Alerts** list the same conditions as the Overview. LLM availability appears as a status message in the header. Tap a node alert to open its details. The alert age comes from the server's start time where available, or from when the kiosk first saw the condition.
 
-Traces come from **Settings → Metrics history** (one-minute averages, refreshed every minute), so a reloaded wall shows the last half hour at once; with history off they start from what the browser has collected. The wall never dims or flashes for a slow or failed update: it keeps its last good frame and the clock shows how old it is. The page keeps the screen awake where the browser supports it (Screen Wake Lock), hides the cursor after three seconds, and **Esc** returns to the dashboard. **Settings → Hide workers** and **Show VRAM breakdown** apply here too. Below 760 px wide (a phone) the cards stack and scroll.
+The kiosk automatically switches between the wall and compact layouts as the viewport resizes. It uses the compact layout at a width of 1100 CSS pixels or less, or a height of 650 CSS pixels or less. Fleet totals wrap, and active alerts appear above the cards. Online cards show GPU and CPU usage and temperatures alongside the memory bar. Cards with enough room also show the node's decode rate. Tap a card to open its detail panel. Cards scroll in up to two columns by default, stacking below 760 CSS pixels wide. Tap the lightning icon to return to the dashboard.
+
+Traces come from **Settings → Metrics history** (one-minute averages, refreshed every minute), so a reloaded wall shows the last half hour at once. With history off they start from what the browser has collected. When updates stop, the kiosk keeps the last received readings and marks them stale. The page keeps the screen awake where the browser supports it (Screen Wake Lock) and hides the cursor after three seconds. **Esc** closes an open panel or returns to the dashboard. **Settings → Hide workers** and **Show VRAM breakdown** apply here too.
 
 URL flags choose the layout without touching settings:
 
 | Flag | Effect |
 |------|--------|
-| `?fit=scroll` | Cards of a fixed 3:2 shape that scroll, instead of fitting one screen (`shrink`, the default) |
-| `?cols=N` | A fixed number of columns (1–8) instead of the layout that gives the largest cards |
+| `?fit=scroll` | On large displays, use scrollable 3:2 cards. `shrink` fits the wall display to the screen by default |
+| `?cols=N` | Set the column count (1–8). The compact layout limits it to the number of columns that fit at a readable width |
 | `?theme=oled` | A theme for this screen only (`white`, `light`, `dark`, `oled`); it is not saved |
 
 ## Glance integration
@@ -1221,6 +1233,7 @@ Gear icon in the header, or `GET`/`PUT` `/api/settings`:
 | Hide worker nodes | false | Hide Worker-role Sparks from Overview and the tab bar |
 | Temperature unit | Celsius | Display GPU temperature in °C or °F |
 | Time zone | Browser | Hour and day boundaries and labels on the Tokens, Energy and Activity charts (IANA name such as `Europe/Paris`; empty follows each browser). Daily token buckets and monthly energy stay UTC |
+| 12-hour time (`hour12`) | false | Show clock times as 9:04 PM. Off keeps 24-hour times (21:04) on the activity log, event details, chart axes, benchmarks and the other clocks |
 | Benchmark share image | true | Decode/prefill **Copy results** becomes a split button: the label copies the text summary, the caret offers **Copy as text** / **Copy as image** on hover or click. Turn it off to keep the plain button. The image copies where the page has an image clipboard (HTTPS or localhost); over plain http on a LAN IP the card downloads instead |
 | Detailed VRAM breakdown | true | The VRAM bar on the Overview cards and the GPU panel is split by what holds the memory — LLM engine (largest GPU process while an endpoint is serving), system/CPU (GB10 unified pool), other GPU use — over a free track, and turns amber/red on low free memory (GB10: under 8 / 4 GB; discrete GPU: under 2 / 1 GB) rather than on a high percentage. Hover or focus for the breakdown, including the engine's KV fill where the backend reports it. Turn it off for the single percentage bar |
 | Show Fleet Energy | true | Overview card with rolling fleet power estimates (the Fleet energy page is always in the sidebar) |
@@ -1240,6 +1253,7 @@ Gear icon in the header, or `GET`/`PUT` `/api/settings`:
 | API Keys page (`apiKeysEnabled`) | false | Read-only page of LiteLLM virtual keys through a host-side bridge (see [API Keys](#api-keys)); while off there is no navigation entry and `/api/apikeys/*` answers `404` |
 | Session age (`occupancyMaxAgeMs`) | 12 hours | Hide harness sessions older than this. Settings offers 1 hour through 14 days. A missing or out-of-range value becomes 12 hours. There is no unlimited value |
 | GPU temperature alerts (`healthTempWarnC`, `healthTempCriticalC`) | 85, 90 | °C at which the Health finding for a hot GPU warns and turns critical; Alert notifications use the same limits. Each is a number from 40 to 110 and the warning must be lower than critical, otherwise the save is refused (`400` from `PUT /api/settings`). The values apply to every unit and to NVIDIA cards only, as before |
+| Unified memory alert (`healthMemWarnGb`) | 3.0 | Available unified memory (GB) below which the Health finding warns; Alert notifications use the same limit. Must be a number from 1.5 to 64 and higher than the fixed 1.5 GB critical threshold, otherwise the save is refused (`400` from `PUT /api/settings`). The critical finding stays at 1.5 GB. A **Reset to Default** button restores 3.0 |
 
 ### Harness sessions
 

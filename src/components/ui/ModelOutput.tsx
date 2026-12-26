@@ -28,6 +28,7 @@ export function ModelOutput({ operationId, output, running }: {
   output: string;
   running: boolean;
 }) {
+  const { t } = useTranslation("hardware");
   const [autoShow, setAutoShow] = useModelOutputPreference();
   const autoShowRef = useRef(autoShow);
   const [open, setOpen] = useState(false);
@@ -52,18 +53,18 @@ export function ModelOutput({ operationId, output, running }: {
   const hasOperation = Boolean(operationId || running || output);
   async function copy() {
     try { await navigator.clipboard.writeText(output); setCopied(true); setCopyError(null); }
-    catch { setCopyError("Could not copy output. Select the terminal text to copy it manually."); }
+    catch { setCopyError(t("macRuntime.copyFailed")); }
   }
   return <div className="sp-models">
     {hasOperation && <div className="sp-job" data-testid="runtime-launcher-output">
       <div className="sp-job__bar">
-        <span className="sp-job__name">{running ? "Model operation in progress" : "Model operation output"}</span>
+        <span className="sp-job__name">{running ? t("macRuntime.operationInProgress") : t("macRuntime.operationOutput")}</span>
         <div className="sp-job__tools">
           {open && <>
-            <button type="button" className="btn btn--sm btn--ghost" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
-            <button type="button" className="sp-iconbtn" aria-label="Expand output" onClick={() => setExpanded(true)}><ExpandIcon className="h-3.5 w-3.5" /></button>
+            <button type="button" className="btn btn--sm btn--ghost" onClick={() => void copy()}>{copied ? t("macRuntime.copied") : t("macRuntime.copy")}</button>
+            <button type="button" className="sp-iconbtn" aria-label={t("macRuntime.expandOutput")} onClick={() => setExpanded(true)}><ExpandIcon className="h-3.5 w-3.5" /></button>
           </>}
-          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setOpen(!open)}>{open ? "Hide output" : "Show output"}</button>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setOpen(!open)}>{open ? t("macRuntime.hideOutput") : t("macRuntime.showOutput")}</button>
         </div>
       </div>
       {open && <LiveTerminal lines={output ? lines : []} running={running} />}
@@ -75,9 +76,9 @@ export function ModelOutput({ operationId, output, running }: {
         setAutoShow(checked);
         autoShowRef.current = checked;
       }} />
-      <span>Show the output when I start or stop a model</span>
+      <span>{t("macRuntime.autoShowOutput")}</span>
     </label>
-    <TerminalModal open={expanded} title="Model operation output" lines={output ? lines : []} partial="" running={running} onClose={() => setExpanded(false)} />
+    <TerminalModal open={expanded} title={t("macRuntime.operationOutput")} lines={output ? lines : []} partial="" running={running} onClose={() => setExpanded(false)} />
   </div>;
 }
 

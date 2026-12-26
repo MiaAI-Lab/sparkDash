@@ -171,6 +171,9 @@
 .ov .ov-kpis[data-count="3"] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.ov .ov-kpis[data-count="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .ov .ov-kpi {
   display: flex;
   flex-direction: column;
@@ -759,12 +762,22 @@
 }
 
 /* Responsive */
+/* Five tiles fit one row only when the longest label stays on one line (about 1500px with the sidebar open);
+   three plus two keeps the row to two heights below that instead of a lone fifth tile, two columns on phones. */
+@media (max-width: 1499px) {
+  .ov .ov-kpis[data-count="5"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 @media (max-width: 1100px) {
   .ov .ov-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .ov .ov-kpis:not([data-count="1"]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ov .ov-kpis[data-count="5"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 700px) {
@@ -776,6 +789,9 @@
   }
   .ov .ov-kpis {
     gap: 10px;
+  }
+  .ov .ov-kpis[data-count="5"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ov .ov-kpi {
     padding: 14px;

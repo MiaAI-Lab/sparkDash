@@ -91,10 +91,7 @@ test("catalog prompts exist for text, structural, and mixed pickers", () => {
   assert.ok(textCount >= 2);
 });
 
-test("DecodeBench uses the lab structured protocol with selectable temperature and thinking", () => {
-  // 1.8.3 moved DecodeBench off the Showcase structural catalog + fill-to-max
-  // and onto the lab structured protocol (count 1 -> 200); 1.8.4 added the
-  // output-type picker. These assertions still referenced the removed API.
+test("DecodeBench uses the lab protocol with selectable temperature and thinking", () => {
   assert.match(benchSrc, /pickDecodeBenchPrompts\(/);
   assert.match(benchSrc, /decodeBenchPromptForType\(/);
   assert.match(benchSrc, /normalizeDecodeBenchType\(/);

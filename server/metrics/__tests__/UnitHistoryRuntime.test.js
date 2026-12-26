@@ -10,6 +10,7 @@ import {
   createUnitHistoryRuntime,
   monitorFreshness,
   registerUnitHistoryRoutes,
+  staleMonitorDomains,
   staleWindowMs,
 } from "../UnitHistoryRuntime.js";
 import { SparkMonitor } from "../../sparks/SparkMonitor.js";
@@ -125,6 +126,18 @@ test("freshness: recent real data only, judged by the user's poll interval", () 
   assert.equal(monitorFreshness(undefined, at)("gpu"), false);
 });
 
+test("broadcast freshness distinguishes an old sample, a failed read, and a collector with no sample", () => {
+  const collected = { gpu: T0, cpu: T0 + 24_000, memory: T0 + 24_000, storage: T0 };
+  const monitor = {
+    lastSuccess: () => collected,
+    lastCollectedAt: (domain) => collected[domain] ?? null,
+    collectionOk: (domain) => domain !== "memory",
+    pollIntervalMs: () => 2_000,
+  };
+  assert.deepEqual(staleMonitorDomains(monitor, T0 + 25_000), ["gpu", "memory"]);
+  assert.deepEqual(staleMonitorDomains(undefined, T0 + 25_000), []);
+});
+
 test("freshness reads a real SparkMonitor through its public accessors, and follows setPollInterval", async () => {
   const monitor = new SparkMonitor({ id: "u", name: "u", lanIp: "127.0.0.1", isLocal: true, llmMonitoring: false });
   monitor.collector.collectRam = async () => ({ used: 10, total: 100, percentage: 10 });
@@ -221,7 +234,7 @@ test("routes: GPU history unchanged, history validates the range and reports the
   assert.equal(hist.status, 200);
   assert.equal(hist.body.enabled, true);
   assert.equal(hist.body.range, "6h");
-  assert.deepEqual(hist.body.points[0].gpuUtil, { avg: 50, max: 50 });
+  assert.deepEqual(hist.body.points[0].gpuUtil, { avg: 50, max: 50, min: 50, p50: 50 });
   assert.equal((await get("/api/sparks/a/history")).body.range, "1h", "default range");
   for (const bad of ["2h", "__proto__", "toString"]) {
     assert.equal((await get(`/api/sparks/a/history?range=${bad}`)).status, 400, bad);

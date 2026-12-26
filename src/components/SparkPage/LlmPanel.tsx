@@ -370,6 +370,9 @@ export function LlmPanel({
     e2eP95: t("llm.metricHelp.e2eP95"),
     itlP95: t("llm.metricHelp.itlP95"),
     mtpAccept: t("llm.metricHelp.mtpAccept"),
+    reqPerSec: t("llm.metricHelp.reqPerSec"),
+    ok24h: t("llm.metricHelp.ok24h"),
+    fail24h: t("llm.metricHelp.fail24h"),
   };
   // Tail keyed by port so multi-port LLM sparklines stay distinct (8b).
   const genHistory = useMetricsHistoryTail(sparkId, `llm:${llmPort}.tps`);
@@ -511,13 +514,16 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
   // other tile stays null-gated, so a build without counters shows only what it measured.
   const isPicoCounters = isPico && llm?.requestsRunning != null;
-  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters;
+  // Basalt's openmetrics carries TTFT/e2e/TPOT histograms, cache-hit and MTP counters
+  // and the request gauges; KV occupancy and preemptions stay null-gated.
+  const isBasalt = llm?.backend === "basalt";
+  const showEngineTiles = isVllm || isFreeToken || isStrata || isPicoCounters || isBasalt;
   const kvTone =
     llm?.kvCacheUsage == null
       ? ""
@@ -526,6 +532,8 @@ export function LlmPanel({
         : llm.kvCacheUsage >= 0.5
           ? "text-warning"
           : "text-success";
+  const finished24h = (llm?.requestsOk24h ?? 0) + (llm?.requestsFailed24h ?? 0);
+  const failRate = llm?.requestsFailed24h != null && finished24h > 0 ? llm.requestsFailed24h / finished24h : null;
   const contextLabel = llm?.contextLength
     ? llm.contextLength >= 1000
       ? t("llm.contextShort", { size: `${Math.round(llm.contextLength / 1024)}k` })
@@ -947,6 +955,14 @@ export function LlmPanel({
                 `${Math.round(llm.requestsRunning)} / ${llm.requestsWaiting != null ? Math.round(llm.requestsWaiting) : "—"}`,
                 { align: "right" }
               )}
+            {llm?.requestsPerSec != null && tile("reqPerSec", t("llm.tiles.reqPerSec"), llm.requestsPerSec.toFixed(2))}
+            {llm?.requestsOk24h != null && tile("ok24h", t("llm.tiles.ok24h"), llm.requestsOk24h.toLocaleString())}
+            {llm?.requestsFailed24h != null &&
+              tile("fail24h", t("llm.tiles.fail24h"), llm.requestsFailed24h.toLocaleString(), {
+                tone: failRate != null && failRate > 0.05 ? "text-warning" : "",
+                sub: failRate != null ? `${(failRate * 100).toFixed(1)}%` : undefined,
+                align: "right",
+              })}
             {isFreeToken && llm?.ttftSeconds != null && tile("ttftMean", t("llm.tiles.ttftMean"), `${Math.round(llm.ttftSeconds * 1000)} ms`)}
             {showEngineTiles && llm?.ttftP95Seconds != null && tile("ttftP95", t("llm.tiles.ttftP95"), `${Math.round(llm.ttftP95Seconds * 1000)} ms`)}
             {showEngineTiles &&
@@ -1056,7 +1072,7 @@ export function LlmPanel({
         sparkId={sparkId}
         llmPort={llmPort}
         modelId={remoteTarget ? null : llm?.modelId ?? null}
-        models={remoteTarget || (available && llm?.backend === "llama.cpp") ? undefined : llm?.models}
+        models={remoteTarget ? undefined : (llm?.installedModels?.length ? llm.installedModels : (available && llm?.backend === "llama.cpp") ? undefined : llm?.models)}
         remoteTarget={remoteTarget}
         shareImage={shareImage}
         sparkName={sparkName ?? null}

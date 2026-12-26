@@ -57,3 +57,14 @@ test("LlmDailyStore: skips unavailable probes", () => {
   assert.equal(days[0].decodeMax, 0);
   assert.equal(days[0].decodeAvg, null);
 });
+
+test("daily prefill includes a completed sample while the live rate is idle", () => {
+  const store = tmpStore();
+  const now = new Date();
+  store.record("spark-a", 8888, { available: true, generationTps: 0, completedDecodeTps: 400, prefillTps: 0, completedPrefillTps: 40000 }, now);
+  const { days } = store.getSeries("spark-a", 8888, { days: 1, now });
+  assert.equal(days[0].prefillMax, 40000);
+  assert.equal(days[0].decodeAvg, 400);
+  assert.equal(days[0].decodeMax, 400);
+  assert.equal(days[0].prefillAvg, 40000);
+});

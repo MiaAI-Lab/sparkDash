@@ -41,13 +41,17 @@ function mqttUrlHasCredentials(value: string): boolean {
 
 const HEALTH_TEMP_MIN_C = 40;
 const HEALTH_TEMP_MAX_C = 110;
+const HEALTH_MEM_MIN_GB = 1.5;
+const HEALTH_MEM_MAX_GB = 64;
+const HEALTH_MEM_CRITICAL_GB = 1.5;
+const HEALTH_MEM_DEFAULT_GB = 3;
 
 /** NaN stands for an empty field while typing; Save refuses it. */
 function parseHealthTemp(raw: string): number {
   return raw.trim() === "" ? NaN : Number(raw);
 }
 
-function healthTempValue(value: number | undefined): number | "" {
+function numberFieldValue(value: number | undefined): number | "" {
   return typeof value === "number" && Number.isFinite(value) ? value : "";
 }
 
@@ -63,6 +67,20 @@ function healthTempsError(
     typeof v === "number" && Number.isFinite(v) && v >= HEALTH_TEMP_MIN_C && v <= HEALTH_TEMP_MAX_C;
   if (!ok(warn) || !ok(critical)) return t("errors.healthTempsRange", { min: HEALTH_TEMP_MIN_C, max: HEALTH_TEMP_MAX_C });
   if (warn >= critical) return t("errors.healthTempsOrder");
+  return null;
+}
+
+/** The message for an unusable unified-memory warning threshold, or null when it can be saved. */
+function healthMemError(
+  warnGb: number | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string | null {
+  // A server that predates this setting does not send it; leave it alone.
+  if (warnGb === undefined) return null;
+  const ok =
+    typeof warnGb === "number" && Number.isFinite(warnGb) && warnGb >= HEALTH_MEM_MIN_GB && warnGb <= HEALTH_MEM_MAX_GB;
+  if (!ok) return t("errors.healthMemRange", { min: HEALTH_MEM_MIN_GB, max: HEALTH_MEM_MAX_GB });
+  if (warnGb <= HEALTH_MEM_CRITICAL_GB) return t("errors.healthMemOrder", { critical: HEALTH_MEM_CRITICAL_GB });
   return null;
 }
 
@@ -262,6 +280,12 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
       setError(tempsError);
       return;
     }
+    const memError = healthMemError(settings.healthMemWarnGb, t);
+    if (memError) {
+      setInvalidTimeZone(null);
+      setError(memError);
+      return;
+    }
     const periodsError = energyPeriodsMessage(settings, t);
     if (periodsError) {
       setInvalidTimeZone(null);
@@ -435,7 +459,7 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                     step="1"
                     inputMode="decimal"
                     placeholder="85"
-                    value={healthTempValue(settings.healthTempWarnC)}
+                    value={numberFieldValue(settings.healthTempWarnC)}
                     onChange={(e) => update({ healthTempWarnC: parseHealthTemp(e.target.value) })}
                     className="field-input field-input--price"
                   />
@@ -448,8 +472,43 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                     step="1"
                     inputMode="decimal"
                     placeholder="90"
-                    value={healthTempValue(settings.healthTempCriticalC)}
+                    value={numberFieldValue(settings.healthTempCriticalC)}
                     onChange={(e) => update({ healthTempCriticalC: parseHealthTemp(e.target.value) })}
+                    className="field-input field-input--price"
+                  />
+                </div>
+              </SettingRow>
+
+              <SettingRow
+                title={t("healthMem.title")}
+                help={
+                  <>
+                    {t("healthMem.help")}
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost set-row__action"
+                      aria-label={t("healthMem.resetAria")}
+                      disabled={settings.healthMemWarnGb === HEALTH_MEM_DEFAULT_GB}
+                      onClick={() => update({ healthMemWarnGb: HEALTH_MEM_DEFAULT_GB })}
+                    >
+                      {t("healthMem.reset")}
+                    </button>
+                  </>
+                }
+                htmlFor="settings-health-mem-warn"
+              >
+                <div className="set-price">
+                  <input
+                    id="settings-health-mem-warn"
+                    type="number"
+                    aria-label={t("healthMem.warn")}
+                    min={HEALTH_MEM_MIN_GB}
+                    max={HEALTH_MEM_MAX_GB}
+                    step="0.1"
+                    inputMode="decimal"
+                    placeholder="3.0"
+                    value={numberFieldValue(settings.healthMemWarnGb)}
+                    onChange={(e) => update({ healthMemWarnGb: parseHealthTemp(e.target.value) })}
                     className="field-input field-input--price"
                   />
                 </div>
@@ -505,6 +564,13 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                   {tzInvalid ? t("timeZone.unknown") : ""}
                 </small>
               </SettingRow>
+
+              <ToggleRow
+                title={t("timeFormat.title")}
+                help={t("timeFormat.help")}
+                checked={settings.hour12 === true}
+                onChange={(v) => update({ hour12: v })}
+              />
 
               <SettingRow
                 title={t("defaultLlmPort.title")}
@@ -703,6 +769,12 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                 help={t("toggles.memoryInUse.help")}
                 checked={settings.showKpiMemory ?? true}
                 onChange={(v) => update({ showKpiMemory: v })}
+              />
+              <ToggleRow
+                title={t("toggles.fleetTemp.title")}
+                help={t("toggles.fleetTemp.help")}
+                checked={settings.showKpiTemp ?? true}
+                onChange={(v) => update({ showKpiTemp: v })}
               />
               <ToggleRow
                 title={t("toggles.tokens24Hours.title")}

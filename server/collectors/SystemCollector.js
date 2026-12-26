@@ -1512,7 +1512,7 @@ export class SystemCollector {
     return this._aggregateGpuDevices(this._parseGpuLines(output));
   }
 
-  /** Parse `--query-gpu=memory.used,memory.total` — one line per GPU; N/A → null. */
+  /** Parse `--query-gpu=memory.used,memory.total[,dedicated,shared]` — one line per GPU; N/A → null. */
   _parseVramLines(output) {
     return String(output ?? "")
       .trim()
@@ -1520,7 +1520,14 @@ export class SystemCollector {
       .filter(Boolean)
       .map((line) => {
         const parts = line.split(",").map((s) => s.trim());
-        return { used: this._parseSmiNumber(parts[0]), total: this._parseSmiNumber(parts[1]) };
+        const row = { used: this._parseSmiNumber(parts[0]), total: this._parseSmiNumber(parts[1]) };
+        if (parts.length >= 4) {
+          const dedicated = this._parseSmiNumber(parts[2]);
+          const shared = this._parseSmiNumber(parts[3]);
+          if (dedicated != null) row.dedicated = dedicated;
+          if (shared != null) row.shared = shared;
+        }
+        return row;
       });
   }
 
@@ -2506,10 +2513,12 @@ export class SystemCollector {
       const totalMatch = resolvedMeminfo.match(/MemTotal:\s+(\d+)\s+kB/);
       const availMatch = resolvedMeminfo.match(/MemAvailable:\s+(\d+)\s+kB/);
       const memTotalMB = totalMatch ? Math.round(parseInt(totalMatch[1]) / 1024) : 0;
-      let availableMB = availMatch ? Math.round(parseInt(availMatch[1]) / 1024) : 0;
+      const memAvailableMB = availMatch ? Math.round(parseInt(availMatch[1]) / 1024) : 0;
+      let availableMB = memAvailableMB;
 
-      const usedMB = Math.round(combinedVram.used || 0);
+      let usedMB = Math.round(combinedVram.used || 0);
       let totalMB = Math.round(combinedVram.total || 0);
+      let sharedUsedMB = null;
       // GB10 shares its HBM pool with the OS. Resolve NVIDIA's N/A card memory
       // from that pool only; never fold AMD memory or host RAM into an unknown
       // discrete GPU capacity.
@@ -2528,11 +2537,36 @@ export class SystemCollector {
         // stays unknown instead of being replaced with system RAM or a spec.
         // Windows adapter counters include shared-memory use; when their driver
         // omits an adapter capacity, the OS-visible pool is the usable ceiling.
-        if (this.isWindows && cliDevices.some((device) => device.vendor !== "nvidia") && totalMB <= 0 && memTotalMB > 0) {
+        const hasWinNonNvidia = this.isWindows && cliDevices.some((device) => device.vendor !== "nvidia");
+        if (hasWinNonNvidia && totalMB <= 0 && memTotalMB > 0) {
           totalMB = memTotalMB;
           resolvedCliVram = { ...cliVram, total: totalMB, available: Math.max(0, totalMB - usedMB) };
+          availableMB = Math.max(0, totalMB - usedMB);
+        } else if (hasWinNonNvidia && totalMB > 0) {
+          // AMD iGPU / Strix Halo on Windows: `total` is the BIOS carveout while
+          // GPUAdapterMemory also tracks GTT/shared pages spilled into system RAM.
+          // Keep carveout saturation 0–100% and surface GTT spill + real headroom (#480).
+          const hasSplit = perDeviceVram.some((d) => d.dedicated != null && d.shared != null);
+          const dedicatedSum = hasSplit ? Math.round(perDeviceVram.reduce((s, d) => s + (d.dedicated ?? 0), 0)) : null;
+          const sharedSum = hasSplit ? Math.round(perDeviceVram.reduce((s, d) => s + (d.shared ?? 0), 0)) : null;
+          if ((hasSplit && sharedSum > 0) || usedMB > totalMB) {
+            const carveoutUsed = hasSplit ? Math.min(dedicatedSum, totalMB) : totalMB;
+            sharedUsedMB = hasSplit ? sharedSum : Math.max(0, usedMB - totalMB);
+            usedMB = carveoutUsed;
+            availableMB = Math.max(0, totalMB - carveoutUsed) + (availMatch ? memAvailableMB : 0);
+            resolvedCliVram = { used: usedMB, total: totalMB, available: availableMB };
+            perDeviceVram.forEach((d) => {
+              if (d.total > 0 && ((d.dedicated != null && d.shared > 0) || (d.used != null && d.used > d.total))) {
+                const cUsed = d.dedicated != null ? Math.min(d.dedicated, d.total) : d.total;
+                d.used = cUsed;
+              }
+            });
+          } else {
+            availableMB = Math.max(0, totalMB - usedMB);
+          }
+        } else {
+          availableMB = totalMB > 0 ? Math.max(0, totalMB - usedMB) : 0;
         }
-        availableMB = totalMB > 0 ? Math.max(0, totalMB - usedMB) : 0;
       } else {
         // GB10 shared HBM pool: prefer the OS-visible pool (MemTotal) as the total,
         // fall back to nvidia-smi, then the hardware spec (HBM) only if nothing known.
@@ -2558,7 +2592,13 @@ export class SystemCollector {
       // Top 5 GPU processes by VRAM usage (a PID spanning several GPUs is summed)
       const cachedApps = this._cachedApps();
       const processes = this._topProcesses(cachedApps);
-      const vram = { used: usedMB, total: totalMB, percentage, available: availableMB };
+      const vram = {
+        used: usedMB,
+        total: totalMB,
+        percentage,
+        available: availableMB,
+        ...(sharedUsedMB != null && sharedUsedMB > 0 ? { sharedUsed: sharedUsedMB } : {}),
+      };
 
       return markNvidiaSideFailed({
         temperature: gpu.temperature,
@@ -3210,7 +3250,7 @@ export class SystemCollector {
       const cmd = [
         "grep -E 'MemTotal|MemAvailable' /proc/meminfo 2>/dev/null",
         "echo '---'",
-        "nvidia-smi --query-compute-apps=pid,process_name,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null",
+        "nvidia-smi --query-compute-apps=pid,process_name,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null || true",
       ].join("; ");
 
       const output = await this._sshExec(this.spark, cmd);

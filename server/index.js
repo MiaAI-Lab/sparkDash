@@ -77,7 +77,7 @@ import { FleetEnergyTracker } from "./energy/FleetEnergyTracker.js";
 import { EventLog } from "./events/EventLog.js";
 import { planListenRetry } from "./listenRetry.js";
 import { UnitHistory } from "./metrics/UnitHistory.js";
-import { createUnitHistoryRuntime, registerUnitHistoryRoutes } from "./metrics/UnitHistoryRuntime.js";
+import { createUnitHistoryRuntime, registerUnitHistoryRoutes, staleMonitorDomains } from "./metrics/UnitHistoryRuntime.js";
 import { HISTORY_RANGES } from "./metrics/historyTiers.js";
 import { computeLlmInsights } from "./metrics/llmInsights.js";
 import { CacheHistory } from "./metrics/CacheHistory.js";
@@ -1489,10 +1489,6 @@ app.delete("/api/sparks/:id/llm-ports/:port", (req, res) => {
     }
 
     const currentPorts = spark.llmPorts || [];
-    // Primary (first) port cannot be removed — only additional ports
-    if (currentPorts[0] === port) {
-      return res.status(400).json({ error: "Cannot remove the primary LLM port" });
-    }
     const newPorts = currentPorts.filter((p) => p !== port);
     if (newPorts.length === 0) {
       return res.status(400).json({ error: "Cannot remove the last LLM port" });
@@ -1621,7 +1617,7 @@ app.get("/api/sparks/:id/llm/insights", (req, res) => {
  * Decode throughput benchmark (streaming, post-first-token tok/s).
  *
  * POST body: { port?, concurrencies: number[], maxTokens?, promptType? }
- * promptType is structured | prose | code | json (default structured).
+ * promptType is prose | json (default prose).
  * Returns immediately with a bench job; poll GET for progress/results.
  */
 app.post("/api/sparks/:id/llm/bench", async (req, res) => {
@@ -2817,13 +2813,20 @@ let broadcastTimer = null;
 
 /** Build the snapshot payload string. Centralized so broadcast + refresh share it. */
 function buildSnapshotPayload(sparks = orderedSnapshots()) {
+  const generatedAt = Date.now();
   const payload = {
     type: "snapshot",
-    generatedAt: Date.now(),
+    generatedAt,
     // A head whose engine answers on its worker carries the hint; every other snapshot is untouched.
     sparks: movedEngineHints.size ? sparks.map(withMovedEngineHint) : sparks,
     refreshInterval: getSettings().pollIntervalMs,
   };
+  // Collector freshness belongs to this broadcast, independent of snapshot measurements and their cache.
+  const stale = sparks.flatMap(({ id, online }) => {
+    const domains = online ? staleMonitorDomains(monitors.get(id), generatedAt) : [];
+    return domains.length ? [[id, domains]] : [];
+  });
+  if (stale.length) payload.staleCollectors = Object.fromEntries(stale);
   // Only while alerts are on: the key's absence tells the UI to derive its own.
   const alerts = alertsRuntime.snapshotBlock();
   if (alerts) payload.alerts = alerts;
