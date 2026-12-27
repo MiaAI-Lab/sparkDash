@@ -77,6 +77,18 @@ it.each([
   expect(t("ui.simple.baseUrlPlaceholder")).toContain("https://host/v1");
 });
 
+it.each([
+  ["windows", "https://astral.sh/uv/install.ps1"],
+  ["linux", "https://astral.sh/uv/install.sh"],
+] as const)("shows the %s uv installer command when uv is missing", async (platform, expected) => {
+  fetchToolEvalStatus.mockResolvedValueOnce({ installed: false, version: null, path: null, uv: null, python: null, pythonVersion: null, workDir: null, error: null });
+  const spark = { ...makeSpark("uv-missing"), platform };
+  const { container } = render(<ToolEvalBenchPage type="tool-eval" spark={spark} />);
+  await flush();
+  expect(container.textContent).toContain(expected);
+  expect(container.textContent).not.toContain(platform === "windows" ? "https://astral.sh/uv/install.sh" : "https://astral.sh/uv/install.ps1");
+});
+
 it("keeps a custom target draft and its raw preview request through a locale round-trip without re-previewing", async () => {
   const { container } = render(<ToolEvalBenchPage type="tool-eval" spark={makeSpark("raw-spark")} />);
   await flush();

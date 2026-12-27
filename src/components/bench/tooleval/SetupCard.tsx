@@ -6,6 +6,7 @@ import { fmtDate } from "./format";
 import { Tag } from "../../ui/Tag";
 import { CopyButton, Notice, RunTerminal, Skeleton, linesText } from "./parts";
 import { useToolEvalInstall } from "./hooks";
+import { uvInstallCommand } from "./status";
 
 interface SetupProps {
   spark: SparkSnapshot;
@@ -43,6 +44,7 @@ export function SetupCard({ spark, spec, status, loading, error, reload, busy }:
       .catch((e) => setCheck({ loading: false, data: null, error: e instanceof Error ? e.message : String(e) }));
   };
   const installed = Boolean(status?.installed);
+  const uvCommand = uvInstallCommand(spark.platform);
   // A finished install collapses back to the compact status line (its output was just on screen);
   // a running or failed one stays open so the output and the retry are in reach.
   const justInstalled = installed && install.job?.status === "completed";
@@ -111,7 +113,7 @@ export function SetupCard({ spark, spec, status, loading, error, reload, busy }:
       </p>
       {uvMissing ? (
         <Notice tone="warn" title={t("ui.setup.uvMissing")}>
-          {t("setup.uvHelp")}
+          {t("setup.uvHelp", { command: uvCommand })}
         </Notice>
       ) : null}
       {install.job ? (
@@ -126,7 +128,7 @@ export function SetupCard({ spark, spec, status, loading, error, reload, busy }:
           {install.job.status === "completed" ? <p className="te-ok" role="status">{t("ui.setup.doneChecking")}</p> : null}
           {install.job.status === "failed" ? (
             <Notice tone="bad" title={t("ui.setup.installDidNotFinish")}>
-              {uvProblem ? t("ui.setup.uvNotFound") : install.job.error ?? t("ui.setup.installFailureHint")}
+              {uvProblem ? t("ui.setup.uvNotFound", { command: uvCommand }) : install.job.error ?? t("ui.setup.installFailureHint")}
             </Notice>
           ) : null}
         </div>

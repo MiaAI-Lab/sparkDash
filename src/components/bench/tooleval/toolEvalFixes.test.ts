@@ -7,6 +7,7 @@ import { mergeLines } from "./hooks";
 import { normalizeCategories, normalizeToolResult } from "./normalize";
 import { apiKeyFor, buildRequest, emptyState, loadState, validateField } from "./options";
 import { keptValues } from "./presets";
+import { uvInstallCommand } from "./status";
 import { clampTrials, trialsOf, withTrials } from "./TrialsRow";
 
 const arg = (name: string, kind: string, extra: object = {}) => ({ name, flag: `--${name}`, kind, group: "g", label: name[0].toUpperCase() + name.slice(1), help: "", ...extra });
@@ -159,5 +160,15 @@ describe("rovingNext", () => {
     expect(rovingNext("ArrowDown", 0, 3, "horizontal")).toBeNull();
     expect(rovingNext("ArrowDown", 0, 3)).toBe(1);
     expect(rovingNext("a", 0, 3)).toBeNull();
+  });
+});
+
+describe("uv install command", () => {
+  it("uses the Windows installer on Windows and the shell installer elsewhere", () => {
+    expect(uvInstallCommand("windows")).toContain("https://astral.sh/uv/install.ps1");
+    expect(uvInstallCommand("windows")).toMatch(/^powershell/);
+    expect(uvInstallCommand("linux")).toContain("https://astral.sh/uv/install.sh");
+    expect(uvInstallCommand("darwin")).toBe(uvInstallCommand("linux"));
+    expect(uvInstallCommand(undefined)).toBe(uvInstallCommand("linux"));
   });
 });

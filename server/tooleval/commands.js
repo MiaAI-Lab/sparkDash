@@ -10,13 +10,8 @@
  * the program, so they never appear on any command line.
  */
 
+import zlib from "node:zlib";
 import { ARG_SPEC } from "./spec.js";
-
-/** Same argv shape as collectors/windowsMetrics.powershellCommand: cmd.exe cannot rewrite EncodedCommand. */
-function powershellCommand(script) {
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}`;
-}
 
 export const TE_EXIT = "__TEEXIT__";
 /** The exit marker for one program: `__TEEXIT__<nonce>:<code>`. The nonce is per run and only the wrapper knows it. */
@@ -37,6 +32,68 @@ export const WORK_DIR = "$HOME/.local/share/sparkdash/tool-eval";
 /** Where the tool is expected (uv tool install puts it in ~/.local/bin). */
 const PATH_LINE = 'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"';
 
+/**
+ * Windows Git Bash does not always inherit the Windows user PATH, and its
+ * HOME can differ from the Windows profile where uv installs (uv.exe). Add
+ * both, including the winget Links shim directory, and ask Windows' own
+ * `where.exe` for anything else already on the user PATH.
+ */
+const WINDOWS_PATH_LINE = `
+sparkdash_add_path() {
+  [ -n "$1" ] && [ -d "$1" ] || return 0
+  case ":$PATH:" in *":$1:"*) ;; *) PATH="$1:$PATH" ;; esac
+}
+sparkdash_win_dir() {
+  [ -n "$1" ] || return 0
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+sparkdash_add_path "$HOME/.local/bin"
+sparkdash_add_path "$HOME/.cargo/bin"
+sparkdash_add_path "/usr/local/bin"
+if [ -n "$USERPROFILE" ]; then
+  SPARKDASH_PROFILE=$(sparkdash_win_dir "$USERPROFILE")
+  sparkdash_add_path "$SPARKDASH_PROFILE/.local/bin"
+  sparkdash_add_path "$SPARKDASH_PROFILE/.cargo/bin"
+  sparkdash_add_path "$SPARKDASH_PROFILE/scoop/shims"
+fi
+if [ -n "$LOCALAPPDATA" ]; then
+  SPARKDASH_LOCAL=$(sparkdash_win_dir "$LOCALAPPDATA")
+  sparkdash_add_path "$SPARKDASH_LOCAL/Microsoft/WinGet/Links"
+  sparkdash_add_path "$SPARKDASH_LOCAL/Programs/uv"
+  sparkdash_add_path "$SPARKDASH_LOCAL/Programs/uv/bin"
+fi
+if command -v where.exe >/dev/null 2>&1; then
+  for SPARKDASH_EXE in uv uv.exe tool-eval-bench tool-eval-bench.exe; do
+    SPARKDASH_WHERE=$(where.exe "$SPARKDASH_EXE" 2>/dev/null | tr -d '\r' | head -n 1)
+    if [ -n "$SPARKDASH_WHERE" ]; then
+      sparkdash_add_path "$(dirname "$(sparkdash_win_dir "$SPARKDASH_WHERE")")"
+    fi
+  done
+fi
+export PATH
+`;
+
+const isWindows = (platform) => String(platform || "").toLowerCase() === "windows";
+
+function pathLine(platform) {
+  return isWindows(platform) ? WINDOWS_PATH_LINE : PATH_LINE;
+}
+
+const UV_INSTALL_LINUX = "curl -LsSf https://astral.sh/uv/install.sh | sh";
+const UV_INSTALL_WINDOWS = 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"';
+
+/** The official uv installer command for the Spark's OS. */
+export function uvInstallCommand(platform) {
+  return isWindows(platform) ? UV_INSTALL_WINDOWS : UV_INSTALL_LINUX;
+}
+
+/** Locate uv (Windows may install it as uv.exe, which plain `command -v uv` can miss). */
+const FIND_UV = 'command -v uv 2>/dev/null || command -v uv.exe 2>/dev/null || true';
+
 export function runDirRef(runId) {
   return `~/.cache/sparkdash/tooleval/${runId}`;
 }
@@ -47,44 +104,62 @@ function wrap(program) {
 }
 
 /**
- * Windows OpenSSH hands the remote command to cmd.exe, which mangles
- * `bash -c "$(printf %s ... | base64 -d)"` (quotes and `$()`). The same
- * PowerShell -EncodedCommand wrapping SparkDash already uses for Windows
- * metrics avoids cmd parsing entirely. The decoded script is written to a
- * temp file and run with `bash $path` so stdin stays available for secrets
- * (unlike `bash -s`, which would consume stdin for the program text).
+ * Windows OpenSSH hands the remote command to cmd.exe, which rejects command
+ * lines over 8191 characters and mangles `bash -c "$(printf %s ...)` (quotes
+ * and `$()`). PowerShell -EncodedCommand also base64-encodes the whole script
+ * as UTF-16LE (2.67x), so a Tool Eval program exceeds the limit before it can
+ * run. Send a gzip-compressed program inside a compact plain -Command loader
+ * instead: the command stays a few KB, and the loader avoids double quotes and
+ * percent signs so cmd.exe passes it through unchanged.
+ *
+ * The decoded bash script is written to a temp file and run with Git Bash so
+ * stdin stays available for secrets (unlike `bash -s`, which would consume
+ * stdin for the program text). Pick Git Bash explicitly: Windows' own
+ * System32\bash.exe is WSL, where the Windows uv.exe/tool-eval-bench.exe aren't
+ * on PATH and cygpath/USERPROFILE paths differ.
  */
 function wrapWindows(program) {
-  const b64 = Buffer.from(program, "utf8").toString("base64");
-  return powershellCommand(
-    [
-      "$ErrorActionPreference = 'Stop'",
-      `$b64 = '${b64}'`,
-      "$bytes = [Convert]::FromBase64String($b64)",
-      "$script = [Text.Encoding]::UTF8.GetString($bytes)",
-      '$script = $script -replace "`r`n", "`n"',
-      'if (-not $script.EndsWith("`n")) { $script += "`n" }',
-      "$dir = Join-Path $env:TEMP 'sparkdash-tooleval'",
-      "New-Item -ItemType Directory -Force -Path $dir | Out-Null",
-      '$path = Join-Path $dir ("te-" + [guid]::NewGuid().ToString("N") + ".sh")',
-      "$utf8 = New-Object System.Text.UTF8Encoding $false",
-      "[System.IO.File]::WriteAllText($path, $script, $utf8)",
-      "$exitCode = 1",
-      "try {",
-      "  $bash = (Get-Command bash -ErrorAction Stop).Source",
-      "  & $bash $path",
-      "  $exitCode = $LASTEXITCODE",
-      "} finally {",
-      "  Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue",
-      "}",
-      "exit $exitCode",
-    ].join("\n")
-  );
+  const payload = zlib.gzipSync(Buffer.from(program, "utf8"), { level: 9 }).toString("base64");
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    `$b=[Convert]::FromBase64String('${payload}')`,
+    "$m=New-Object IO.MemoryStream(,$b)",
+    "$z=New-Object IO.Compression.GZipStream($m,[IO.Compression.CompressionMode]::Decompress)",
+    "$r=New-Object IO.StreamReader($z,[Text.Encoding]::UTF8)",
+    "$s=$r.ReadToEnd()",
+    "$r.Dispose();$z.Dispose();$m.Dispose()",
+    "$s=$s.Replace([string][char]13+[char]10,[string][char]10)",
+    "if(-not $s.EndsWith([string][char]10)){$s+=[char]10}",
+    "$d=Join-Path $env:TEMP 'sparkdash-tooleval'",
+    "$null=New-Item -ItemType Directory -Force -Path $d",
+    "$p=Join-Path $d ('te-'+[guid]::NewGuid().ToString('N')+'.sh')",
+    "$u=New-Object Text.UTF8Encoding $false",
+    "[IO.File]::WriteAllText($p,$s,$u)",
+    "$e=1",
+    "try{",
+    "$b2=$null",
+    "$roots=@()",
+    "if($env:ProgramFiles){$roots+=(Join-Path $env:ProgramFiles 'Git')}",
+    "if(${env:ProgramFiles(x86)}){$roots+=(Join-Path ${env:ProgramFiles(x86)} 'Git')}",
+    "if($env:LOCALAPPDATA){$roots+=(Join-Path $env:LOCALAPPDATA 'Programs\\Git')}",
+    "$g=@(Get-Command git.exe -ErrorAction SilentlyContinue)[0]",
+    "if($g){$roots+=(Split-Path (Split-Path $g.Source -Parent) -Parent)}",
+    "foreach($root in $roots){foreach($rel in @('bin\\bash.exe','usr\\bin\\bash.exe')){$c=Join-Path $root $rel;if(-not $b2 -and (Test-Path $c)){$b2=$c}}}",
+    "if(-not $b2){$b2=(Get-Command bash -ErrorAction Stop).Source}",
+    "& $b2 $p",
+    "$e=$LASTEXITCODE",
+    "}finally{",
+    "Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue",
+    "}",
+    "exit $e",
+  ].join(";");
+  if (/["%]/.test(script)) throw new Error("unsafe character in PowerShell command");
+  return `powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${script}"`;
 }
 
-/** Linux: historical `bash -c "$(printf|base64 -d)"` wrap. Windows: PowerShell-encoded temp-file runner. */
+/** Linux: historical `bash -c "$(printf|base64 -d)"` wrap. Windows: short PowerShell temp-file runner using Git Bash. */
 export function encodeToolEvalProgram(program, platform) {
-  return String(platform || "").toLowerCase() === "windows" ? wrapWindows(program) : wrap(program);
+  return isWindows(platform) ? wrapWindows(program) : wrap(program);
 }
 
 
@@ -110,12 +185,20 @@ const HELPERS = `
 # (guards against a recycled pid being mistaken for, or signalled as, the run).
 ours() { [ -r "/proc/$PID/cmdline" ] || return 0; tr '\\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null | grep -qF -- "$X"; }
 alive() { [ "$PID" != 0 ] || return 1; [ -f "$X" ] && return 1; { kill -0 "$PID" 2>/dev/null || kill -0 -- "-$PID" 2>/dev/null; } || return 1; ours; }
+# Windows Git Bash has no setsid/process groups: terminate the whole Windows process tree instead.
+killtree() {
+  command -v taskkill.exe >/dev/null 2>&1 || return 1
+  WINPID=$(cat "/proc/$PID/winpid" 2>/dev/null || true)
+  case "$WINPID" in ''|*[!0-9]*) return 1 ;; esac
+  taskkill.exe //PID "$WINPID" //T //F >/dev/null 2>&1
+}
 # Follow events (stderr JSONL) and output together; tail prints a "==> file <==" header whenever the source changes.
 follow() {
   tail -n "$1" -F "$E" "$L" 2>/dev/null &
   T=$!
   while alive; do sleep 1; done
-  sleep 1
+  # Git Bash's tail -F polls about once a second; give it a full cycle to emit the final lines.
+  if command -v setsid >/dev/null 2>&1; then sleep 1; else sleep 2; fi
   kill "$T" 2>/dev/null
   wait "$T" 2>/dev/null
 }
@@ -136,17 +219,22 @@ export function buildRunProgram({ runId, argvB64, displayLine, nonce = "", platf
   const displayB64 = Buffer.from(displayLine, "utf8").toString("base64");
   return encodeToolEvalProgram(`
 ${READ_SECRETS}
-${PATH_LINE}
+${pathLine(platform)}
 ${dirs(runId)}
 ${HELPERS}
-BIN=$(command -v tool-eval-bench) || { echo "[sparkdash] tool-eval-bench is not installed on this Spark. Use Set up on the Tool Eval page to install it."; echo "${TX}127"; exit 0; }
+BIN=$(command -v tool-eval-bench 2>/dev/null || command -v tool-eval-bench.exe 2>/dev/null) || { echo "[sparkdash] tool-eval-bench is not installed on this Spark. Use Set up on the Tool Eval page to install it."; echo "${TX}127"; exit 0; }
 if [ "$PID" != 0 ] && alive; then echo "[sparkdash] this run is already running"; echo "${TX}-1"; exit 0; fi
 mapfile -d '' -t ARGS < <(printf %s '${argvB64}' | base64 -d)
 ${EXPAND_HOME}
 cd "$WD" || exit 1
 rm -f "$X" "$R"; : > "$L"; : > "$E"
 printf '[sparkdash] %s\\n' "$(printf %s '${displayB64}' | base64 -d)" >> "$L"
-setsid bash -c 'X="$1"; P="$2"; shift 2; "$@"; echo $? > "$X"; rm -f "$P"' _ "$X" "$P" "$BIN" "\${ARGS[@]}" >> "$L" 2>> "$E" < /dev/null &
+RUNNER='X="$1"; P="$2"; shift 2; "$@"; echo $? > "$X"; rm -f "$P"'
+if command -v setsid >/dev/null 2>&1; then
+  setsid bash -c "$RUNNER" _ "$X" "$P" "$BIN" "\${ARGS[@]}" >> "$L" 2>> "$E" < /dev/null &
+else
+  nohup bash -c "$RUNNER" _ "$X" "$P" "$BIN" "\${ARGS[@]}" >> "$L" 2>> "$E" < /dev/null &
+fi
 PID=$!
 echo "$PID" > "$P"
 follow "+1"
@@ -175,6 +263,11 @@ ${HELPERS}
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -f "$P" ] || [ -f "$X" ] && break; sleep 0.5; done
 PID=$(cat "$P" 2>/dev/null || echo 0)
 if [ "$PID" = 0 ] || ! alive; then echo "not running"; exit 0; fi
+if killtree; then
+  for i in 1 2 3 4 5 6 7 8; do alive || break; sleep 0.5; done
+  if alive; then echo "killed"; else echo "stopped"; fi
+  exit 0
+fi
 kill -TERM -- "-$PID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null
 for i in 1 2 3 4 5 6 7 8; do alive || break; sleep 1; done
 if alive; then kill -KILL -- "-$PID" 2>/dev/null || kill -KILL "$PID" 2>/dev/null; echo "killed"; else echo "stopped"; fi
@@ -186,8 +279,8 @@ export function buildOnceProgram({ argvB64, wantStdin = false, nonce = "", platf
   const TX = exitToken(nonce);
   return encodeToolEvalProgram(`
 ${wantStdin ? READ_SECRETS : ""}
-${PATH_LINE}
-BIN=$(command -v tool-eval-bench) || { echo "tool-eval-bench is not installed"; echo "${TX}127"; exit 0; }
+${pathLine(platform)}
+BIN=$(command -v tool-eval-bench 2>/dev/null || command -v tool-eval-bench.exe 2>/dev/null) || { echo "tool-eval-bench is not installed"; echo "${TX}127"; exit 0; }
 mapfile -d '' -t ARGS < <(printf %s '${argvB64}' | base64 -d)
 ${EXPAND_HOME}
 mkdir -p "${WORK_DIR}" && cd "${WORK_DIR}" || exit 1
@@ -199,8 +292,8 @@ echo "${TX}$?"
 /** Is the tool installed, which version, and what could install it? Key=value lines. */
 export function buildStatusProgram({ platform } = {}) {
   return encodeToolEvalProgram(`
-${PATH_LINE}
-BIN=$(command -v tool-eval-bench); echo "BIN=\${BIN:-}"
+${pathLine(platform)}
+BIN=$(command -v tool-eval-bench 2>/dev/null || command -v tool-eval-bench.exe 2>/dev/null); echo "BIN=\${BIN:-}"
 if [ -n "$BIN" ]; then
   echo "VERSION=$(timeout 20 "$BIN" --version 2>&1 | head -n 1)"
   TOOL_PY=""
@@ -239,7 +332,7 @@ except Exception:
 PY
   fi
 fi
-echo "UV=$(command -v uv || true)"
+echo "UV=$(${FIND_UV})"
 echo "PYTHON=$(command -v python3 || true)"
 if command -v python3 >/dev/null 2>&1; then echo "PYTHON_VERSION=$(python3 --version 2>&1)"; fi
 echo "WORKDIR=${WORK_DIR}"
@@ -286,9 +379,13 @@ export function installCommandLine({ extras = [], upgrade = false } = {}) {
 export function buildInstallProgram({ extras = [], upgrade = false, nonce = "", platform } = {}) {
   const TX = exitToken(nonce);
   const cmd = installCommandLine({ extras, upgrade });
+  const hint = uvInstallCommand(platform);
   return encodeToolEvalProgram(`
-${PATH_LINE}
-command -v uv >/dev/null 2>&1 || { echo "[sparkdash] uv is not installed on this Spark."; echo "[sparkdash] Install it first (https://docs.astral.sh/uv/), then retry."; echo "${TX}127"; exit 0; }
+${pathLine(platform)}
+UV_BIN=$(${FIND_UV})
+[ -n "$UV_BIN" ] || { echo "[sparkdash] uv is not installed on this Spark."; echo "[sparkdash] Install it first (${hint}), then retry."; echo "${TX}127"; exit 0; }
+# On Windows uv may be installed only as uv.exe: call the resolved binary even when the install command says uv.
+uv() { "$UV_BIN" "$@"; }
 echo "[sparkdash] $ ${cmd.replace(/"/g, '\\"')}"
 { ${cmd}; } 2>&1 < /dev/null
 echo "${TX}$?"

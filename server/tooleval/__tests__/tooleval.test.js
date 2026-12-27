@@ -4,11 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import zlib from "node:zlib";
 import { buildToolEvalArgs, splitExtraArgs, validateBaseUrl } from "../argv.js";
 import { ARG_SPEC, publicSpec, specByName } from "../spec.js";
 import { ToolEvalManager, reduceProgress, emptyProgress, summarizeResult } from "../ToolEvalManager.js";
 import { ToolEvalStore, isValidRunId, newRunId } from "../ToolEvalStore.js";
-import { buildRunProgram, buildStatusProgram, buildInstallProgram, encodeToolEvalProgram, installCommandLine, secretsPayload } from "../commands.js";
+import { buildRunProgram, buildStatusProgram, buildInstallProgram, buildOnceProgram, encodeToolEvalProgram, installCommandLine, secretsPayload, uvInstallCommand } from "../commands.js";
 import { toolEvalSpawn } from "../spawn.js";
 import { defaultSpawn } from "../../llmlaunch/LauncherManager.js";
 import { installFakeTool } from "./fakeTool.js";
@@ -484,20 +485,20 @@ function decodeLinuxWrap(cmd) {
   return Buffer.from(m[1], "base64").toString("utf8");
 }
 
-function decodeEncodedCommand(cmd) {
-  const m = / -EncodedCommand\s+(\S+)/.exec(cmd);
-  assert.ok(m, `expected EncodedCommand in: ${cmd.slice(0, 160)}`);
-  return Buffer.from(m[1], "base64").toString("utf16le");
+function decodeWindowsCommand(cmd) {
+  const m = /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "([\s\S]*)"$/.exec(cmd);
+  assert.ok(m, `expected PowerShell -Command in: ${cmd.slice(0, 160)}`);
+  return m[1];
 }
 
 function decodeWindowsBody(cmd) {
-  const ps = decodeEncodedCommand(cmd);
-  const m = /\$b64 = '([A-Za-z0-9+/=]+)'/.exec(ps);
-  assert.ok(m, `expected $b64 in PowerShell script: ${ps.slice(0, 200)}`);
-  return Buffer.from(m[1], "base64").toString("utf8");
+  const ps = decodeWindowsCommand(cmd);
+  const m = /\$b=\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(ps);
+  assert.ok(m, `expected compressed $b in PowerShell script: ${ps.slice(0, 200)}`);
+  return zlib.gunzipSync(Buffer.from(m[1], "base64")).toString("utf8");
 }
 
-test("Tool Eval Linux wrap is unchanged; Windows uses a PowerShell-encoded temp-file runner", () => {
+test("Tool Eval Linux wrap is unchanged; Windows uses a short PowerShell temp-file runner with Git Bash", () => {
   const linux = buildStatusProgram();
   const linuxExplicit = buildStatusProgram({ platform: "linux" });
   assert.equal(linux, linuxExplicit);
@@ -506,27 +507,156 @@ test("Tool Eval Linux wrap is unchanged; Windows uses a PowerShell-encoded temp-
   const linuxBody = decodeLinuxWrap(linux);
   assert.match(linuxBody, /command -v uv/);
   assert.match(linuxBody, /echo "UV=/);
+  assert.ok(!linuxBody.includes("USERPROFILE"));
 
   const win = buildStatusProgram({ platform: "windows" });
-  assert.match(win, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand /);
+  assert.match(win, /^powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "/);
+  assert.ok(!win.includes("EncodedCommand"));
   assert.ok(!win.includes('bash -c "$(printf'));
-  const ps = decodeEncodedCommand(win);
+  const ps = decodeWindowsCommand(win);
   assert.match(ps, /FromBase64String/);
-  assert.match(ps, /& \$bash \$path/);
+  assert.match(ps, /GZipStream/);
+  assert.match(ps, /ProgramFiles/);
+  assert.match(ps, /Git/);
+  assert.ok(ps.indexOf("ProgramFiles") < ps.indexOf("Get-Command bash"), "Git Bash is preferred over WSL's System32 bash.exe");
+  assert.match(ps, /& \$b2 \$p/);
   assert.ok(!ps.includes("bash -s"));
-  assert.equal(decodeWindowsBody(win), linuxBody);
+  assert.ok(!ps.includes('"'), "cmd.exe quoting breaks on embedded double quotes");
+  assert.ok(!ps.includes("%"), "cmd.exe expands percent variables");
+  const winBody = decodeWindowsBody(win);
+  assert.match(winBody, /USERPROFILE/);
+  assert.match(winBody, /WinGet/);
+  assert.match(winBody, /uv\.exe/);
+  assert.match(winBody, /echo "UV=/);
 
   const installLinux = buildInstallProgram({ upgrade: false, nonce: "n1" });
   const installWin = buildInstallProgram({ upgrade: false, nonce: "n1", platform: "windows" });
-  assert.equal(decodeWindowsBody(installWin), decodeLinuxWrap(installLinux));
-  assert.match(decodeLinuxWrap(installLinux), /uv tool install --force/);
+  const installLinuxBody = decodeLinuxWrap(installLinux);
+  const installWinBody = decodeWindowsBody(installWin);
+  assert.match(installLinuxBody, /uv tool install --force/);
+  assert.match(installLinuxBody, /astral\.sh\/uv\/install\.sh/);
+  assert.match(installWinBody, /uv tool install --force/);
+  assert.match(installWinBody, /uv\.exe/);
+  assert.match(installWinBody, /astral\.sh\/uv\/install\.ps1/);
 
   const runLinux = buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: Buffer.from("--short\0").toString("base64"), displayLine: "tool-eval-bench --short" });
   const runWin = buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: Buffer.from("--short\0").toString("base64"), displayLine: "tool-eval-bench --short", platform: "windows" });
-  assert.equal(decodeWindowsBody(runWin), decodeLinuxWrap(runLinux));
+  assert.match(decodeLinuxWrap(runLinux), /command -v tool-eval-bench/);
+  const runWinBody = decodeWindowsBody(runWin);
+  assert.match(runWinBody, /tool-eval-bench\.exe/);
+  assert.match(runWinBody, /command -v setsid/);
+  assert.match(runWinBody, /nohup bash -c/);
+  assert.match(runWinBody, /taskkill\.exe/);
   assert.equal(encodeToolEvalProgram("echo ok", "linux"), encodeToolEvalProgram("echo ok"));
   assert.match(encodeToolEvalProgram("echo ok"), /^bash -c /);
-  assert.match(encodeToolEvalProgram("echo ok", "Windows"), /EncodedCommand/);
+  assert.match(encodeToolEvalProgram("echo ok", "Windows"), / -Command "/);
+});
+
+test("Windows Tool Eval programs stay under cmd.exe's 8191-character command limit", () => {
+  const longArg = Buffer.from(`--system-prompt=${"x".repeat(2000)}\0`).toString("base64");
+  const commands = [
+    buildStatusProgram({ platform: "windows" }),
+    buildInstallProgram({ platform: "windows", nonce: "n3" }),
+    buildRunProgram({ runId: "te-20261007-100000-abcd", argvB64: longArg, displayLine: "tool-eval-bench --short", nonce: "n3", platform: "windows" }),
+    buildOnceProgram({ argvB64: longArg, nonce: "n3", platform: "windows" }),
+  ];
+  for (const cmd of commands) {
+    assert.ok(cmd.length < 8191, `Windows command is ${cmd.length} characters: ${cmd.slice(0, 80)}`);
+  }
+});
+
+test("Windows run falls back to nohup when Git Bash has no setsid", async () => {
+  const home = tmp("te-nosetsid-");
+  installFakeTool(home);
+  const runId = "te-20261007-100000-abcd";
+  const argv = ["--short", "--json-file", path.join(home, ".cache", "sparkdash", "tooleval", runId, "result.json")];
+  const body = decodeWindowsBody(buildRunProgram({
+    runId,
+    argvB64: Buffer.from(argv.join("\0") + "\0").toString("base64"),
+    displayLine: "tool-eval-bench --short",
+    nonce: "n4",
+    platform: "windows",
+  }));
+  // A minimal PATH that has everything the wrapper needs except setsid, like Git Bash on Windows.
+  const bin = tmp("te-nosetsid-bin-");
+  for (const name of ["bash", "mkdir", "base64", "rm", "cat", "tail", "sleep", "nohup", "tr", "grep", "dirname"]) {
+    for (const dir of ["/usr/bin", "/bin"]) {
+      const src = path.join(dir, name);
+      if (fs.existsSync(src)) {
+        fs.symlinkSync(src, path.join(bin, name));
+        break;
+      }
+    }
+  }
+  const r = await new Promise((resolve, reject) => {
+    const child = spawn("bash", ["-c", body], {
+      env: { ...process.env, HOME: home, USERPROFILE: "", LOCALAPPDATA: "", PATH: `${bin}:/usr/local/bin` },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, out, err }));
+    child.stdin.end(secretsPayload({ TOOL_EVAL_API_KEY: "sk-SECRET-123" }));
+  });
+  assert.equal(r.code, 0, r.err);
+  assert.ok(!r.err.includes("setsid: command not found"), r.err);
+  assert.match(r.out, /__TEEXIT__n4:0/);
+  const text = r.out + r.err;
+  assert.match(text, /got-key:13/);
+  assert.ok(!text.includes("sk-SECRET-123"));
+  assert.match(text, /scenario_result/);
+});
+
+test("uv installer hint follows the Spark platform", () => {
+  assert.match(uvInstallCommand("windows"), /astral\.sh\/uv\/install\.ps1/);
+  assert.match(uvInstallCommand("Windows"), /powershell/);
+  assert.match(uvInstallCommand("linux"), /astral\.sh\/uv\/install\.sh/);
+  assert.equal(uvInstallCommand("darwin"), uvInstallCommand("linux"));
+  assert.equal(uvInstallCommand(), uvInstallCommand("linux"));
+});
+
+test("Windows Tool Eval status finds uv.exe in the Windows profile even when HOME differs", async () => {
+  const profile = tmp("te-winprofile-");
+  const otherHome = tmp("te-otherhome-");
+  const bin = path.join(profile, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "uv.exe"), "#!/usr/bin/env bash\necho uv 1.0\n", { mode: 0o755 });
+  const body = decodeWindowsBody(buildStatusProgram({ platform: "windows" }));
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn("bash", ["-c", body], {
+      env: { ...process.env, HOME: otherHome, USERPROFILE: profile, LOCALAPPDATA: path.join(profile, "AppData", "Local"), PATH: "/usr/bin:/bin" },
+    });
+    let buf = "";
+    child.stdout.on("data", (d) => { buf += d; });
+    child.stderr.on("data", (d) => { buf += d; });
+    child.on("error", reject);
+    child.on("close", () => resolve(buf));
+  });
+  assert.match(out, /UV=.*\.local\/bin\/uv\.exe/);
+});
+
+test("Windows Tool Eval install invokes uv.exe when only the .exe is present", async () => {
+  const profile = tmp("te-winprofile-");
+  const otherHome = tmp("te-otherhome-");
+  const bin = path.join(profile, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "uv.exe"), "#!/usr/bin/env bash\necho \"FAKE-UV: $*\"\n", { mode: 0o755 });
+  const body = decodeWindowsBody(buildInstallProgram({ nonce: "n2", platform: "windows" }));
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn("bash", ["-c", body], {
+      env: { ...process.env, HOME: otherHome, USERPROFILE: profile, LOCALAPPDATA: path.join(profile, "AppData", "Local"), PATH: "/usr/bin:/bin" },
+    });
+    let buf = "";
+    child.stdout.on("data", (d) => { buf += d; });
+    child.stderr.on("data", (d) => { buf += d; });
+    child.on("error", reject);
+    child.on("close", () => resolve(buf));
+  });
+  assert.match(out, /FAKE-UV: tool install --force/);
+  assert.match(out, /__TEEXIT__n2:0\n?$/);
 });
 
 test("defaultSpawn still refuses Windows LLM launchers; toolEvalSpawn does not use that throw", () => {
@@ -553,7 +683,7 @@ test("Tool Eval Manager default spawn is toolEvalSpawn, and status encodes Windo
     },
   });
   const st = await mgr.status({ id: "surface-ultra", platform: "windows", name: "Surface-ULTRA" });
-  assert.match(seenCmd, /EncodedCommand/);
+  assert.match(seenCmd, / -Command "/);
   assert.ok(!seenCmd.includes('bash -c "$(printf'));
   assert.equal(st.reachable, true);
   assert.equal(st.installed, false);
