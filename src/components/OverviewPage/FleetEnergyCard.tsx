@@ -5,6 +5,7 @@ import { ENERGY_ID, idToPath } from "../../constants";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchFleetEnergy } from "../../api/client";
+import { pollFeed } from "../../hooks/pollFeed";
 import type { FleetEnergy, FleetWallEnergy } from "../../api/types";
 
 const DAY_MS = 86_400_000;
@@ -35,15 +36,15 @@ export function FleetEnergyCard({
   const [data, setData] = useState<FleetEnergy | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => fetchFleetEnergy()
-      .then((next) => { if (!cancelled) { setData(next); setError(null); } })
-      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); });
-    void load();
-    const timer = window.setInterval(load, 10_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, []);
+  useEffect(() => pollFeed({
+    intervalMs: 10_000,
+    load: fetchFleetEnergy,
+    onData: (next) => {
+      setData(next);
+      setError(null);
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : String(err)),
+  }), []);
 
   // With power meters configured the card shows wall power (gaps filled from the estimate).
   // The share filled from the estimate is said out loud, so a meter outage is not read as measured.

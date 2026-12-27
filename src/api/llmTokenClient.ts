@@ -7,12 +7,12 @@
 import type { LlmTokenRange, LlmTokenTotalsResponse } from "./llmTokenTypes";
 import { authHeaders, reportAuthRequired } from "./authToken";
 
-export function fetchLlmTokenTotals(range?: LlmTokenRange): Promise<LlmTokenTotalsResponse> {
-  return apiFetch(range && range !== "all" ? `/api/llm-token-totals?range=${range}` : "/api/llm-token-totals");
+export function fetchLlmTokenTotals(range?: LlmTokenRange, signal?: AbortSignal): Promise<LlmTokenTotalsResponse> {
+  return apiFetch(range && range !== "all" ? `/api/llm-token-totals?range=${range}` : "/api/llm-token-totals", { signal });
 }
 
 async function apiFetch<T>(path: string, opts?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { ...authHeaders(), ...(opts?.headers as Record<string, string> | undefined) } });
+  const res = await fetch(path, { ...opts, headers: { ...authHeaders(), ...(opts?.headers as Record<string, string> | undefined) } });
   if (!res.ok) {
     if (res.status === 401) reportAuthRequired();
     const body = await res.json().catch(() => ({ error: res.statusText }));

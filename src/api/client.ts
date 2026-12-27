@@ -123,8 +123,8 @@ export function fetchSparks(): Promise<{ sparks: SparkConfig[] }> {
   return apiFetch("/api/sparks");
 }
 
-export function fetchFleetEnergy(): Promise<FleetEnergy> {
-  return apiFetch("/api/fleet-energy");
+export function fetchFleetEnergy(signal?: AbortSignal): Promise<FleetEnergy> {
+  return apiFetch("/api/fleet-energy", { signal });
 }
 
 /** Optional, sanitized inference request activity from a configured private source. */
@@ -137,13 +137,14 @@ export async function fetchEvents(opts?: {
   limit?: number;
   sparkId?: string;
   sinceId?: number;
+  signal?: AbortSignal;
 }): Promise<ActivityEvent[]> {
   const q = new URLSearchParams();
   if (opts?.limit != null) q.set("limit", String(opts.limit));
   if (opts?.sparkId) q.set("sparkId", opts.sparkId);
   if (opts?.sinceId != null) q.set("sinceId", String(opts.sinceId));
   const qs = q.toString();
-  const res = await apiFetch<{ events: ActivityEvent[] }>(`/api/events${qs ? `?${qs}` : ""}`);
+  const res = await apiFetch<{ events: ActivityEvent[] }>(`/api/events${qs ? `?${qs}` : ""}`, { signal: opts?.signal });
   return Array.isArray(res.events) ? res.events : [];
 }
 

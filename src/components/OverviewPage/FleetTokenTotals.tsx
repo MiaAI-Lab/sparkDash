@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchLlmTokenTotals } from "../../api/llmTokenClient";
 import { addTokens, formatTokensCompact } from "../../shared/tokenFormat";
+import { pollFeed } from "../../hooks/pollFeed";
 import type { LlmTokenRange, LlmTokenSeriesTotals } from "../../api/llmTokenTypes";
 import { unreportedOf } from "../SparkPage/tokenTotalsCopy";
 
@@ -80,24 +81,12 @@ export function FleetTokenTotals({ onOpenDetails }: { onOpenDetails?: () => void
   const [series, setSeries] = useState<LlmTokenSeriesTotals[] | null>(null);
   const [range, setRange] = useState<LlmTokenRange>("all");
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      fetchLlmTokenTotals(range)
-        .then((res) => {
-          if (!cancelled) setSeries(res.series || []);
-        })
-        .catch(() => {
-          if (!cancelled) setSeries([]);
-        });
-    };
-    load();
-    const t = setInterval(load, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(t);
-    };
-  }, [range]);
+  useEffect(() => pollFeed({
+    intervalMs: POLL_MS,
+    load: (signal) => fetchLlmTokenTotals(range, signal),
+    onData: (res) => setSeries(res.series || []),
+    onError: () => setSeries([]),
+  }), [range]);
 
   if (!series || series.length === 0) return null;
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pollFeed } from "./pollFeed";
 import { fetchEvents } from "../api/client";
 import type { ActivityEvent } from "../api/types";
 
@@ -15,48 +16,20 @@ export function useActivityEvents(opts?: { sparkId?: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-
-    const load = async () => {
-      try {
-        const next = await fetchEvents({ limit: KEEP, sparkId });
-        if (cancelled) return;
-        setEvents(next.slice(0, KEEP));
-        setError(null);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    const start = () => {
-      if (timer == null) timer = setInterval(() => void load(), POLL_MS);
-    };
-    const stop = () => {
-      if (timer != null) clearInterval(timer);
-      timer = undefined;
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        void load();
-        start();
-      }
-    };
-
-    void load();
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      stop();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [sparkId]);
+  useEffect(() => pollFeed({
+    intervalMs: POLL_MS,
+    pauseWhenHidden: true,
+    load: (signal) => fetchEvents({ limit: KEEP, sparkId, signal }),
+    onData: (next) => {
+      setEvents(next.slice(0, KEEP));
+      setError(null);
+      setLoading(false);
+    },
+    onError: (err) => {
+      setError(err instanceof Error ? err.message : String(err));
+      setLoading(false);
+    },
+  }), [sparkId]);
 
   return { events, loading, error };
 }
