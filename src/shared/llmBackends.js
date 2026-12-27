@@ -29,6 +29,7 @@ export const BACKEND_LABELS = Object.freeze({
   lemonade: "Lemonade",
   dgpp: "DGPP",
   "llama-swap": "llama-swap",
+  strixwin: "Strixwin",
 });
 
 /**

@@ -73,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade", "strixwin"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -208,7 +208,7 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | 'strixwin' | null
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -929,6 +929,13 @@ export class LlmProbe {
             this.backendType = "basalt";
             return;
           }
+          // strixwin (Windows Vulkan engine) names itself in /health.engine
+          // ("strixwin-vulkan") as well as /v1/models owned_by "strixwin".
+          if (typeof health?.engine === "string" && /^strixwin(?:$|[-_])/i.test(health.engine)) {
+            this.serverIsOpenAI = true;
+            this.backendType = "strixwin";
+            return;
+          }
           otherServer = isPlain(health) &&
             !(mayaShape && !fingerprintRead && health.service === undefined);
         }
@@ -967,7 +974,8 @@ export class LlmProbe {
       this.backendType !== "basalt" &&
       this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
-      this.backendType !== "lemonade"
+      this.backendType !== "lemonade" &&
+      this.backendType !== "strixwin"
     ) {
       const slotUrl = `${this.baseUrl}/slots`;
       try {
@@ -1299,6 +1307,13 @@ export class LlmProbe {
     );
   }
 
+  /** True when Prometheus /metrics exposes strixwin series (the Windows Vulkan engine). */
+  static _metricsLookLikeStrixwin(body) {
+    return /(?:^|\n)strixwin_(?:prompt_tokens_total|completion_tokens_total|requests_in_flight)(?:\{|\s)/m.test(
+      String(body || "")
+    );
+  }
+
   // ─── llama-swap (mostlygeek/llama-swap) ──────────────────
   /**
    * llama-swap lists every configured model on /v1/models and loads one on demand. Its
@@ -1454,6 +1469,8 @@ export class LlmProbe {
         this.backendType = "freetoken";
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "radiance";
+      } else if (/^strixwin$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "strixwin";
       }
     }
 
@@ -1513,6 +1530,25 @@ export class LlmProbe {
         this._markUnmeasured("metrics request failed");
       }
       if (this.measurementValid) await this._refreshBasaltVersion();
+      return this._getSnapshot();
+    }
+
+    // strixwin (Windows Vulkan engine): /metrics carries cumulative token
+    // counters that include active requests, so poll-window deltas are the live
+    // prefill/decode rates. Its lifetime average rate gauges are not live rates.
+    if (this.backendType === "strixwin") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        if (res.ok) {
+          if (!this._applyStrixwinMetrics(await res.text(), dtSec)) {
+            this._markUnmeasured("metrics had no strixwin token counters");
+          }
+        } else {
+          this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+        }
+      } catch {
+        this._markUnmeasured("metrics request failed");
+      }
       return this._getSnapshot();
     }
 
@@ -1866,6 +1902,14 @@ export class LlmProbe {
           ) {
             this.backendType = "infernix";
             this._applyInfernixMetrics(txt, dtSec);
+          } else if (
+            this.backendType === "strixwin" ||
+            LlmProbe._metricsLookLikeStrixwin(txt)
+          ) {
+            this.backendType = "strixwin";
+            if (!this._applyStrixwinMetrics(txt, dtSec)) {
+              this._markUnmeasured("metrics had no strixwin token counters");
+            }
           } else {
             // Only claim vLLM when the backend is still unclassified — a
             // positively-identified backend (LM Studio, tensorfold, …) must not
@@ -2940,6 +2984,119 @@ export class LlmProbe {
       const itlP95 = this._histogramQuantile(itlHist.buckets, itlHist.total, 0.95);
       this.itlP95Seconds = itlP95 == null ? null : Math.round(itlP95 * 1000) / 1000;
     }
+  }
+
+  // ─── strixwin (Windows Vulkan engine) ──────────────────────────
+  /**
+   * Apply strixwin's Prometheus /metrics text. strixwin answers owned_by
+   * "strixwin" on /v1/models and publishes strixwin_* series. Its prompt and
+   * completion token counters include active requests, so poll-window deltas
+   * are the live prefill/decode rates. The lifetime average gauges
+   * (strixwin_decode_tokens_per_second, …) are not live rates and are not used.
+   * Prefix-reused prompt tokens are split out so prefillTps reads only the
+   * prompt work that actually ran prefill.
+   * @param {string} txt
+   * @param {number} dtSec
+   * @returns {boolean} whether strixwin token counters were present
+   */
+  _applyStrixwinMetrics(txt, dtSec) {
+    if (typeof txt !== "string" || !/(?:^|\n)strixwin_/m.test(txt)) return false;
+    const metric = (name) => {
+      const v = this._getPromMetric(txt, name);
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+
+    const context = metric("strixwin_context_length");
+    if (context != null && context > 0) this.contextLength = Math.round(context);
+
+    const inFlight = metric("strixwin_requests_in_flight");
+    this.requestsRunning = inFlight;
+    if (inFlight != null) this.slotsActive = Math.round(inFlight);
+    if (inFlight != null && inFlight > 0) {
+      if (this._runningSince == null) this._runningSince = Date.now();
+    } else {
+      this._runningSince = null;
+    }
+    this.inFlightSeconds =
+      this._runningSince == null
+        ? null
+        : Math.round((Date.now() - this._runningSince) / 100) / 10;
+
+    const prompt = metric("strixwin_prompt_tokens_total");
+    const generated = metric("strixwin_completion_tokens_total");
+    if (prompt == null || generated == null) return false;
+
+    const reseed = this._seedNext === true;
+    this._seedNext = false;
+    if (reseed) this.lastPrefillKinds = null;
+    const seeded = this._seedTokenCounts();
+    const prevIn = this.lastTokenCounts.input;
+    const prevOut = this.lastTokenCounts.output;
+    const restarted = seeded && !reseed && (prompt < prevIn || generated < prevOut);
+    if (restarted) this.lastPrefillKinds = null;
+    const validWindow = seeded && !reseed && !restarted && dtSec > 0 && dtSec < 10;
+    const deltaIn = restarted ? 0 : Math.max(0, prompt - prevIn);
+    const deltaOut = restarted ? 0 : Math.max(0, generated - prevOut);
+
+    this.lastTokenCounts.input = prompt;
+    this.lastTokenCounts.output = generated;
+    this.totalOutputTokens = generated;
+    this.totalPromptTokens = prompt;
+
+    const reused = metric("strixwin_prefix_reused_tokens_total");
+    if (reused != null) {
+      this.totalCachedTokens = reused;
+      this.totalCachedTokensSource = "strixwin:metrics";
+    } else {
+      this.totalCachedTokens = null;
+      this.totalCachedTokensSource = null;
+    }
+
+    if (reused != null) {
+      const computed = Math.max(0, prompt - reused);
+      const prevKinds = this.lastPrefillKinds;
+      this.lastPrefillKinds = { cached: reused, computed };
+      const total = reused + computed;
+      this.prefixCacheHitRate =
+        total > 0 ? Math.round((reused / total) * 10000) / 10000 : null;
+      if (validWindow && prevKinds != null) {
+        const dCached = Math.max(0, reused - prevKinds.cached);
+        const dComputed = Math.max(0, computed - prevKinds.computed);
+        this.cachedPrefillTps = Math.round((dCached / dtSec) * 100) / 100;
+        this.uncachedPrefillTps = Math.round((dComputed / dtSec) * 100) / 100;
+        this.prefillTps = this.uncachedPrefillTps;
+      } else {
+        this.cachedPrefillTps = 0;
+        this.uncachedPrefillTps = 0;
+        this.prefillTps = 0;
+      }
+    } else {
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+      this.lastPrefillKinds = null;
+      this.prefixCacheHitRate = null;
+      this.prefillTps = validWindow ? Math.round((deltaIn / dtSec) * 100) / 100 : 0;
+    }
+
+    this.generationTps = validWindow ? Math.round((deltaOut / dtSec) * 100) / 100 : 0;
+    this.generationTpsSource = validWindow ? "window" : null;
+
+    const active = metric("strixwin_active_request");
+    const activeDecoding = metric("strixwin_active_request_decoding");
+    if (active != null) {
+      const busy = active > 0;
+      const decoding = busy && (activeDecoding != null ? activeDecoding > 0 : deltaOut > 0);
+      this.decodeActive = decoding;
+      this.prefillActive = busy && !decoding;
+    } else if (inFlight != null) {
+      const busy = inFlight > 0;
+      this.prefillActive = busy && deltaOut <= 0;
+      this.decodeActive = busy && !this.prefillActive;
+    } else {
+      this.prefillActive = false;
+      this.decodeActive = false;
+    }
+    return true;
   }
 
   /**
