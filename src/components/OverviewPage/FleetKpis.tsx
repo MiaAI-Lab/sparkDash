@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { pollFeed } from "../../hooks/pollFeed";
 import type { SparkSnapshot } from "../../api/types";
 import { fetchLlmTokenTotals } from "../../api/llmTokenClient";
 import { formatTokensCompact } from "../../shared/tokenFormat";
@@ -107,23 +108,15 @@ export function FleetKpis({
 
   useEffect(() => {
     if (!showTokens) return;
-    let cancelled = false;
-    const load = () =>
-      fetchLlmTokenTotals("today")
-        .then((res) => {
-          if (cancelled) return;
-          const agg = aggregateModelTotals(res.series || []);
-          setTokens(agg.totalCompletion + agg.totalPrompt > 0 ? { completion: agg.totalCompletion, prompt: agg.totalPrompt } : null);
-        })
-        .catch(() => {
-          if (!cancelled) setTokens(null);
-        });
-    void load();
-    const t = window.setInterval(load, 60_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(t);
-    };
+    return pollFeed({
+      intervalMs: 60_000,
+      load: (signal) => fetchLlmTokenTotals("today", signal),
+      onData: (res) => {
+        const agg = aggregateModelTotals(res.series || []);
+        setTokens(agg.totalCompletion + agg.totalPrompt > 0 ? { completion: agg.totalCompletion, prompt: agg.totalPrompt } : null);
+      },
+      onError: () => setTokens(null),
+    });
   }, [showTokens]);
 
   const memGb = totals.memUsedMb / 1024;
