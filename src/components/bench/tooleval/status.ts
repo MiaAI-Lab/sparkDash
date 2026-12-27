@@ -47,3 +47,10 @@ export function statusLabel(status: ToolEvalRunStatus, watching = true, presenta
       return status;
   }
 }
+
+/** Official uv installer command for the Spark's OS. */
+export function uvInstallCommand(platform?: string | null): string {
+  return platform === "windows"
+    ? 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+    : "curl -LsSf https://astral.sh/uv/install.sh | sh";
+}
