@@ -8,18 +8,17 @@ import { TimedRingBuffer, type TimedSample } from "./ringBuffer";
  * Fed once per WebSocket snapshot by useSnapshot. Components read time-series
  * via `useMetricsHistory` / `useMetricsHistoryTail` — a single source of truth that:
  *   - survives Spark tab switches (history is no longer per-panel useState),
- *   - caps each series at HISTORY_MAX samples (1 h at the default 2 s poll),
+ *   - caps each series at HISTORY_MAX samples (8 h at the default 2 s poll),
  *   - lets future time-range charts read from one place,
  *   - keeps sparklines on a short tail (SPARKLINE_TAIL) so 84px charts stay readable.
  *
  * Also keeps the latest snapshot per spark (`getSpark` / `useSpark`) as the
  * selective-subscription seam (#8a).
  *
- * Reference-stability contract (required by useSyncExternalStore):
- * getSnapshot returns a *cached* value that only changes when that slice
- * actually changed. On each ingest we replace the history array with a new ref
- * (slice + append), so subscribers to that key re-render and all others skip.
- * All listeners are woken on notify; unchanged keys keep the same ref → no render.
+ * Overview collects samples even when no chart is open. Keep them in the ring
+ * and build only the arrays a chart asks for. React's useSyncExternalStore needs
+ * the same array on every read until that metric changes. A live update or a
+ * backfill drops the cached views for that key before notifying subscribers.
  */
 
 // History depth, configurable at build time. VITE_HISTORY_HOURS = wall-clock
@@ -34,7 +33,6 @@ export const SPARKLINE_TAIL = 30;
 const history = new Map<string, TimedRingBuffer>(); // key: `${sparkId}:${metric}`
 const historySamples = new Map<string, readonly TimedSample[]>();
 const historyValues = new Map<string, readonly number[]>();
-/** Cached last-N views — refreshed whenever the full series is replaced. */
 const historyTails = new Map<string, readonly number[]>();
 const sparkMap = new Map<string, SparkSnapshot>();
 const listeners = new Set<() => void>();
@@ -69,13 +67,10 @@ export function subscribeMetrics(listener: () => void): () => void {
   };
 }
 
-function setHistoryTail(key: string, full: number[]) {
-  if (full.length === 0) {
-    historyTails.delete(key);
-    return;
-  }
-  // Share the full ref when short enough — one allocation, both hooks see the same array.
-  historyTails.set(key, full.length <= SPARKLINE_TAIL ? full : full.slice(-SPARKLINE_TAIL));
+function invalidateHistoryViews(key: string) {
+  historySamples.delete(key);
+  historyValues.delete(key);
+  historyTails.delete(key);
 }
 
 function pushHistory(key: string, value: number, at: number) {
@@ -89,10 +84,7 @@ function pushHistory(key: string, value: number, at: number) {
   if (last && at === last.at) ring.replaceLast({ at, value });
   else ring.push({ at, value });
   ring.pruneBefore(at - HISTORY_HOURS * 3_600_000);
-  const samples = ring.toArray();
-  historySamples.set(key, samples);
-  historyValues.set(key, samples.map((sample) => sample.value));
-  setHistoryTail(key, ring.tail(SPARKLINE_TAIL).map((sample) => sample.value));
+  invalidateHistoryViews(key);
 }
 
 /**
@@ -103,7 +95,7 @@ function pushHistory(key: string, value: number, at: number) {
 export function backfillHistory(sparkId: string, metric: string, older: readonly TimedSample[]): void {
   if (older.length === 0) return;
   const key = `${sparkId}:${metric}`;
-  const existing = history.get(key)?.toArray() ?? [];
+  const existing = getTimedHistory(key);
   const firstLocal = existing.length ? existing[0].at : Infinity;
   const prefix = older.filter((s) => s.at < firstLocal).sort((a, b) => a.at - b.at);
   if (prefix.length === 0) return;
@@ -115,10 +107,7 @@ export function backfillHistory(sparkId: string, metric: string, older: readonly
     lastAt = s.at;
   }
   history.set(key, ring);
-  const samples = ring.toArray();
-  historySamples.set(key, samples);
-  historyValues.set(key, samples.map((sample) => sample.value));
-  setHistoryTail(key, ring.tail(SPARKLINE_TAIL).map((sample) => sample.value));
+  invalidateHistoryViews(key);
   notify();
 }
 
@@ -127,9 +116,7 @@ function removeHistoryForSpark(sparkId: string) {
   for (const key of history.keys()) {
     if (key.startsWith(prefix)) {
       history.delete(key);
-      historySamples.delete(key);
-      historyValues.delete(key);
-      historyTails.delete(key);
+      invalidateHistoryViews(key);
     }
   }
 }
@@ -227,7 +214,13 @@ export function getSpark(id: string): SparkSnapshot | undefined {
 
 /** @internal getSnapshot for useMetricsHistory — stable ref per key. */
 function getHistory(key: string): readonly number[] {
-  return historyValues.get(key) ?? EMPTY;
+  const cached = historyValues.get(key);
+  if (cached) return cached;
+  const samples = getTimedHistory(key);
+  if (!samples.length) return EMPTY;
+  const values = samples.map((sample) => sample.value);
+  historyValues.set(key, values);
+  return values;
 }
 
 const EMPTY_TIMED: readonly TimedSample[] = Object.freeze([] as TimedSample[]);
@@ -235,15 +228,27 @@ const EMPTY_TIMED: readonly TimedSample[] = Object.freeze([] as TimedSample[]);
 export type MetricSample = TimedSample;
 
 export function getMetricHistorySamples(sparkId: string, metric: string): readonly TimedSample[] {
-  return historySamples.get(`${sparkId}:${metric}`) ?? EMPTY_TIMED;
+  return getTimedHistory(`${sparkId}:${metric}`);
 }
 
 function getTimedHistory(key: string): readonly TimedSample[] {
-  return historySamples.get(key) ?? EMPTY_TIMED;
+  const cached = historySamples.get(key);
+  if (cached) return cached;
+  const ring = history.get(key);
+  if (!ring) return EMPTY_TIMED;
+  const samples = ring.toArray();
+  historySamples.set(key, samples);
+  return samples;
 }
 
 function getHistoryTail(key: string): readonly number[] {
-  return historyTails.get(key) ?? EMPTY;
+  const cached = historyTails.get(key);
+  if (cached) return cached;
+  const ring = history.get(key);
+  if (!ring) return EMPTY;
+  const tail = ring.tail(SPARKLINE_TAIL).map((sample) => sample.value);
+  historyTails.set(key, tail);
+  return tail;
 }
 
 /**
@@ -270,7 +275,7 @@ export function useTimedMetricsHistory(sparkId: string, metric: string): readonl
 
 /**
  * Last SPARKLINE_TAIL samples for inline sparklines. Prefer this over slicing
- * the full series in render — the tail ref is maintained at ingest time.
+ * the full series in render. Reading a tail never copies the full history.
  */
 export function useMetricsHistoryTail(sparkId: string, metric: string): readonly number[] {
   const key = `${sparkId}:${metric}`;

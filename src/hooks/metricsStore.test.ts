@@ -1,10 +1,58 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetStore,
+  backfillHistory,
   getMetricHistorySamples,
+  HISTORY_MAX,
   ingestSnapshots,
+  SPARKLINE_TAIL,
 } from "./metricsStore";
+import { TimedRingBuffer } from "./ringBuffer";
 import { makeSpark } from "../testing/fixtures";
+
+describe("metric history while Overview is open", () => {
+  beforeEach(_resetStore);
+
+  it("keeps chart data available without copying the entire series when no chart is open", () => {
+    const spark = makeSpark();
+    const count = Math.min(3_600, HISTORY_MAX - 1);
+    const older = Array.from({ length: count }, (_, i) => ({ at: i * 1_000, value: i % 100 }));
+    backfillHistory(spark.id, "gpu.usage", older);
+
+    // Overview draws its own short trends. Count copies during one live update only.
+    // Opening a detail chart afterward is allowed to read the entire series.
+    const copies = vi.spyOn(TimedRingBuffer.prototype, "toArray");
+    ingestSnapshots([spark], count * 1_000);
+    const largestCopy = Math.max(0, ...copies.mock.results.map((r) => r.type === "return" ? r.value.length : 0));
+    copies.mockRestore();
+
+    const readings = getMetricHistorySamples(spark.id, "gpu.usage");
+    expect(readings).toHaveLength(count + 1);
+    expect(readings[0]).toEqual(older[0]);
+    expect(readings.at(-1)).toEqual({ at: count * 1_000, value: spark.metrics.gpu!.usage });
+    expect(largestCopy).toBeLessThanOrEqual(SPARKLINE_TAIL);
+  });
+
+  it("keeps old chart snapshots stable across backfill, new readings and removal", () => {
+    const spark = makeSpark();
+    const read = () => getMetricHistorySamples(spark.id, "gpu.usage");
+    ingestSnapshots([spark], 2_000);
+    const original = read();
+    expect(read()).toBe(original);
+    backfillHistory(spark.id, "gpu.temp", [{ at: 1_000, value: 57 }]);
+    expect(read()).toBe(original);
+    backfillHistory(spark.id, "gpu.usage", [{ at: 1_000, value: 11 }]);
+    const filled = read();
+    expect(filled.map((s) => s.value)).toEqual([11, 42]);
+    spark.metrics.gpu!.usage = 73;
+    ingestSnapshots([spark], 3_000);
+    expect(read().map((s) => s.value)).toEqual([11, 42, 73]);
+    ingestSnapshots([], 4_000);
+    expect(read()).toHaveLength(0);
+    expect(filled).toHaveLength(2);
+    expect(original).toHaveLength(1);
+  });
+});
 
 describe("metricsStore timestamp contract", () => {
   beforeEach(_resetStore);
