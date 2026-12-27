@@ -328,7 +328,7 @@ export function parseVolumetab(text) {
 
 /**
  * `dm-N<TAB>name<TAB>slaves` lines into a resolver: mapper name -> the md arrays beneath it.
- * @returns {(name: string) => Set<string>|null} null when the name is not a known dm device
+ * @returns {(name: string) => Set<string>|null} null when the mapper stack could not be resolved
  */
 export function parseDmMap(text) {
   const byDev = new Map();
@@ -345,12 +345,20 @@ export function parseDmMap(text) {
     const mds = new Set();
     const seen = new Set();
     const walk = (dev) => {
-      if (seen.has(dev)) return;
+      if (seen.has(dev)) return true;
       seen.add(dev);
-      for (const s of byDev.get(dev) ?? []) (s.startsWith("dm-") ? walk(s) : /^md\d+$/.test(s) && mds.add(s));
+      const slaves = byDev.get(dev);
+      if (!slaves?.length) return false;
+      for (const slave of slaves) {
+        if (slave.startsWith("dm-")) {
+          if (!walk(slave)) return false;
+        } else if (/^md\d+$/.test(slave)) {
+          mds.add(slave);
+        }
+      }
+      return true;
     };
-    walk(start);
-    return mds;
+    return walk(start) ? mds : null;
   };
 }
 
@@ -654,7 +662,10 @@ function baseDrive(device) {
 /** Synology system (md0) and swap (md1) arrays span every bay with intentionally empty slots. */
 function arrayRole(array, sys, vendor) {
   const holders = sys?.holders ?? [];
-  if (holders.some((h) => /cache/i.test(h))) return "cache";
+  // DSM uses cachedev_* for the volume wrapper even without a separate SSD cache.
+  if (holders.some((h) => /cache/i.test(h) && !(vendor === "synology" && /^cachedev_/i.test(h)))) {
+    return "cache";
+  }
   if (vendor === "synology" && array.name === "md0") return "system";
   if (vendor === "synology" && array.name === "md1") return "swap";
   return "data";
@@ -810,16 +821,21 @@ export function buildNasMetrics(sections, { smart = new Map(), now = Date.now(),
       sync,
     };
   });
-  const hasCacheArray = arrays.some((a) => a.role === "cache");
   const cacheArrays = new Set(arrays.filter((a) => a.role === "cache").map((a) => a.name));
   const arraysUnder = safe(() => parseDmMap(sections.DMMAP), () => null);
   const volumes = safe(() => parseVolumetab(sections.VOLUMES), []).map((v) => {
-    // DSM maps every volume through cachedev_* even without an SSD; only a cache array proves one.
+    // Only an array in this volume's own stack can prove it has an SSD cache.
     const under = safe(() => arraysUnder(String(v.device).replace(/^\/dev\/mapper\//, "")), null);
-    let ssdCache;
-    if (!v.ssdCache) ssdCache = false;
-    else if (under) ssdCache = [...under].some((md) => cacheArrays.has(md)); // this volume's own stack
-    else ssdCache = hasCacheArray ? true : null; // no dm map: best guess from the arrays alone
+    let ssdCache = v.ssdCache ? null : false;
+    if (v.ssdCache && under) {
+      ssdCache = false;
+      for (const md of under) {
+        if (cacheArrays.has(md)) {
+          ssdCache = true;
+          break;
+        }
+      }
+    }
     return { ...v, ssdCache };
   });
 

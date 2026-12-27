@@ -321,6 +321,39 @@ test("DSM: the SSD-cache tag follows the device-mapper stack of each volume", ()
   assert.equal(vols.find((v) => v.path === "/volume2").ssdCache, false);
 });
 
+test("DSM: direct cachedev wrappers leave both RAID5 arrays classified as data", () => {
+  const { arrays, volumes } = buildNasMetrics({
+    PLATFORM: 'productversion="7.4.1"\nhw_version="RS820+"',
+    MDSTAT: [
+      "md3 : active raid5 sdea3[0] sdeb3[1] sdec3[2]",
+      "      3897385088 blocks [3/3] [UUU]",
+      "md2 : active raid5 sda3[0] sdb3[1] sdc3[2]",
+      "      3897385088 blocks [3/3] [UUU]",
+    ].join("\n"),
+    MDSYS: "md3|idle|clean|cachedev_0\nmd2|idle|clean|cachedev_1",
+    VOLUMES: "/dev/mapper/cachedev_1 /volume1 normal not-building\n/dev/mapper/cachedev_0 /volume2 normal not-building",
+    DMMAP: "dm-0\tcachedev_0\tmd3\ndm-1\tcachedev_1\tmd2",
+  });
+  assert.deepEqual(arrays.map(({ name, role, slotsUp }) => [name, role, slotsUp]), [
+    ["md3", "data", 3],
+    ["md2", "data", 3],
+  ]);
+  assert.deepEqual(volumes.map(({ path, ssdCache }) => [path, ssdCache]), [
+    ["/volume1", false],
+    ["/volume2", false],
+  ]);
+});
+
+test("DSM: an unresolved volume does not inherit another volume's SSD cache", () => {
+  const sections = splitSections(DSM);
+  sections.VOLUMES += "\n/dev/mapper/cachedev_1 /volume2 normal not-building";
+  for (const missing of ["", "\ndm-5\tcachedev_1\tdm-6"]) {
+    const { volumes } = buildNasMetrics({ ...sections, DMMAP: sections.DMMAP + missing });
+    assert.equal(volumes.find((v) => v.path === "/volume1").ssdCache, true);
+    assert.equal(volumes.find((v) => v.path === "/volume2").ssdCache, null);
+  }
+});
+
 test("upsc: the first UPS that answers wins; OFF and BYPASS are flagged", () => {
   const ups = parseUpsc("ups=dead\nError: Driver not connected\nups=apc\nups.status: OL BYPASS\nbattery.charge: 90\n");
   assert.equal(ups.name, "apc");
