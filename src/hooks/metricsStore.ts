@@ -78,6 +78,13 @@ function setHistoryTail(key: string, full: number[]) {
   historyTails.set(key, full.length <= SPARKLINE_TAIL ? full : full.slice(-SPARKLINE_TAIL));
 }
 
+function refreshHistoryViews(key: string, ring: TimedRingBuffer) {
+  const samples = ring.toArray();
+  historySamples.set(key, samples);
+  historyValues.set(key, samples.map((sample) => sample.value));
+  setHistoryTail(key, ring.tail(SPARKLINE_TAIL).map((sample) => sample.value));
+}
+
 function pushHistory(key: string, value: number, at: number) {
   let ring = history.get(key);
   if (!ring) {
@@ -89,10 +96,7 @@ function pushHistory(key: string, value: number, at: number) {
   if (last && at === last.at) ring.replaceLast({ at, value });
   else ring.push({ at, value });
   ring.pruneBefore(at - HISTORY_HOURS * 3_600_000);
-  const samples = ring.toArray();
-  historySamples.set(key, samples);
-  historyValues.set(key, samples.map((sample) => sample.value));
-  setHistoryTail(key, ring.tail(SPARKLINE_TAIL).map((sample) => sample.value));
+  refreshHistoryViews(key, ring);
 }
 
 /**
@@ -115,22 +119,21 @@ export function backfillHistory(sparkId: string, metric: string, older: readonly
     lastAt = s.at;
   }
   history.set(key, ring);
-  const samples = ring.toArray();
-  historySamples.set(key, samples);
-  historyValues.set(key, samples.map((sample) => sample.value));
-  setHistoryTail(key, ring.tail(SPARKLINE_TAIL).map((sample) => sample.value));
+  refreshHistoryViews(key, ring);
   notify();
+}
+
+function removeHistory(key: string) {
+  history.delete(key);
+  historySamples.delete(key);
+  historyValues.delete(key);
+  historyTails.delete(key);
 }
 
 function removeHistoryForSpark(sparkId: string) {
   const prefix = `${sparkId}:`;
   for (const key of history.keys()) {
-    if (key.startsWith(prefix)) {
-      history.delete(key);
-      historySamples.delete(key);
-      historyValues.delete(key);
-      historyTails.delete(key);
-    }
+    if (key.startsWith(prefix)) removeHistory(key);
   }
 }
 
@@ -213,6 +216,16 @@ export function ingestSnapshots(sparks: SparkSnapshot[], at = Date.now()): void 
       sparkMap.delete(id);
       removeHistoryForSpark(id);
     }
+  }
+
+  // A port can disappear or a reading like time to first token can go quiet
+  // while its Spark stays registered. Age those samples on the same source
+  // clock as the live ones. Keep short gaps and release a ring once it empties.
+  const cutoff = at - HISTORY_HOURS * 3_600_000;
+  for (const [key, ring] of history) {
+    if (ring.last()?.at === at || !ring.pruneBefore(cutoff)) continue;
+    if (ring.last()) refreshHistoryViews(key, ring);
+    else removeHistory(key);
   }
 
   // Always notify: sparkMap refs refresh every frame (online flips included),

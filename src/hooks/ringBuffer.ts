@@ -80,12 +80,15 @@ export class TimedRingBuffer {
     this.items[(this.start + this.length - 1) % this.capacity] = sample;
   }
 
-  pruneBefore(cutoff: number): void {
+  /** Drop samples older than the cutoff and report whether a chart needs a new view. */
+  pruneBefore(cutoff: number): boolean {
+    const before = this.length;
     while (this.length > 0 && (this.items[this.start]?.at ?? Infinity) < cutoff) {
       this.items[this.start] = undefined;
       this.start = (this.start + 1) % this.capacity;
       this.length -= 1;
     }
+    return this.length !== before;
   }
 
   toArray(): TimedSample[] {

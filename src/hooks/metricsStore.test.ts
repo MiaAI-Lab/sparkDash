@@ -84,4 +84,41 @@ describe("metricsStore timestamp contract", () => {
       { at: 5_000, value: 0 },
     ]);
   });
+
+  it("expires old time-to-first-token readings even when the live server stops reporting them", () => {
+    const spark = makeSpark();
+    const llm = spark.metrics.llm[0];
+    const first = 1_000;
+    const windowMs = (Number(import.meta.env.VITE_HISTORY_HOURS) || 8) * 3_600_000;
+    llm.ttftSeconds = 0.8;
+    ingestSnapshots([spark], first);
+    llm.ttftSeconds = null;
+    ingestSnapshots([spark], first + 1_000);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.ttft")).toEqual([{ at: first, value: 0.8 }]);
+
+    const now = first + windowMs + 2_000;
+    llm.generationTps = 31;
+    ingestSnapshots([spark], now);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.tps")).toEqual([{ at: now, value: 31 }]);
+    expect(getMetricHistorySamples(spark.id, "llm:8888.ttft")).toHaveLength(0);
+  });
+
+  it("keeps readings at the cutoff while a port is absent and starts fresh on its return", () => {
+    const spark = makeSpark();
+    const read = () => getMetricHistorySamples(spark.id, "llm:8888.tps");
+    const windowMs = (Number(import.meta.env.VITE_HISTORY_HOURS) || 8) * 3_600_000;
+    ingestSnapshots([spark], 1_000);
+    spark.metrics.llm[0].generationTps = 45;
+    ingestSnapshots([spark], 2_000);
+    const other = makeSpark(spark.id);
+    other.llmPort = 9000;
+    other.llmPorts = [9000];
+    ingestSnapshots([other], windowMs + 2_000);
+    expect(read()).toEqual([{ at: 2_000, value: 45 }]);
+    ingestSnapshots([other], windowMs + 3_000);
+    expect(read()).toHaveLength(0);
+    expect(getMetricHistorySamples(spark.id, "llm:9000.tps")).toHaveLength(2);
+    ingestSnapshots([spark], windowMs + 4_000);
+    expect(read()).toEqual([{ at: windowMs + 4_000, value: 45 }]);
+  });
 });
