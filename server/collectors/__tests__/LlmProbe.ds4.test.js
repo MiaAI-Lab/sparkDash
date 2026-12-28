@@ -92,6 +92,20 @@ test("_detectServerType: OpenAI models + ds4 /metrics → ds4", async () => {
   assert.equal(probe.backendType, "ds4");
 });
 
+test("_applyDs4Metrics: queue depth from ds4_requests_waiting when published", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+  const withWaiting =
+    DS4_METRICS + "# TYPE ds4_requests_waiting gauge\nds4_requests_waiting 3\n";
+  probe._applyDs4Metrics(withWaiting, 2);
+  assert.equal(probe.requestsWaiting, 3);
+});
+
+test("_applyDs4Metrics: no ds4_requests_waiting -> queue stays unknown", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+  probe._applyDs4Metrics(DS4_METRICS, 2);
+  assert.equal(probe.requestsWaiting, null);
+});
+
 test("_applyDs4Metrics: gauges + counters + prefix hit rate", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
   // First sample seeds counters (no rate yet — needs a prior baseline)

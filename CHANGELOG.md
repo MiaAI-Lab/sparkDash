@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **ds4 engines: the queue tile shows the waiting count when the server publishes one.** LlmProbe reads the optional `ds4_requests_waiting` gauge on `/metrics` and populates the queue tile (rounded); forwarders such as the ds41-fast `scripts/ds41_fwd.py` publish the depth of their admission wait-queue there. A bare ds4-server has no waiting gauge and the tile stays unknown, as before.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added

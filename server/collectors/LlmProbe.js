@@ -2162,7 +2162,12 @@ export class LlmProbe {
     // Clear tiles that are vLLM-histogram-specific (no ds4 equivalent yet)
     this.kvCacheUsage = null;
     this._clearKvPool();
-    this.requestsWaiting = null;
+    // A forwarder in front of the engine (for example the ds41-fast
+    // scripts/ds41_fwd.py) can publish its admission-queue depth as
+    // ds4_requests_waiting; a bare ds4-server has no waiting gauge and
+    // keeps the unknown tile.
+    const ds4Waiting = this._getPromMetric(txt, "ds4_requests_waiting");
+    this.requestsWaiting = ds4Waiting != null ? Math.round(ds4Waiting) : null;
     this.ttftP95Seconds = null;
     this.ttftSeconds = null;
     this.preemptionsTotal = null;
