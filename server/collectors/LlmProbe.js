@@ -4807,8 +4807,13 @@ export class LlmProbe {
       // vLLM prefix-cache counters are token-granular (queries += prompt
       // tokens/request, hits += tokens served from cache), so cached_tokens
       // is directly the cumulative cached share of the prompt.
+      // NemoChonk (MiaAI-Lab/NemoChonk-Engine) copies the vLLM series names but counts
+      // prefix_cache_{hits,queries} per REQUEST, so its token-granular cached counter
+      // (`nemochonk_prompt_tokens_cached_total`) has to win over the vLLM fallback.
+      const nemoChonk = LlmProbe._metricsLookLikeNemoChonk(txt);
       const cachedTok =
         this._getVllmMetric(txt, "prompt_tokens_cached_total") ??
+        (nemoChonk ? this._getPromMetric(txt, "nemochonk_prompt_tokens_cached_total") : null) ??
         this._getVllmMetric(txt, "prefix_cache_hits_total");
       if (cachedTok != null) this.totalCachedTokens = cachedTok;
       // prompt_tokens_total counts prefix-cache hits too; a 97%-cached agent
@@ -5017,6 +5022,53 @@ export class LlmProbe {
         : null;
     if (mtpAccepted != null && mtpAccepted >= 0) this.mtpAcceptedTotal = mtpAccepted;
     if (mtpDrafted != null && mtpDrafted >= 0) this.mtpDraftedTotal = mtpDrafted;
+
+    if (LlmProbe._metricsLookLikeNemoChonk(txt)) this._applyNemoChonkExtras(txt);
+  }
+
+  /**
+   * NemoChonk (MiaAI-Lab/NemoChonk-Engine) is a native C++/CUDA engine whose /metrics reuses
+   * the vLLM series names for the core gauges and counters and adds its own `nemochonk_*`
+   * series. It announces itself with `nemochonk_up` (its model card says `owned_by` of the
+   * base model, so the card cannot identify it). The vLLM reader stays in charge; this only
+   * replaces what the vLLM names get wrong for this engine.
+   * @param {string} txt
+   */
+  static _metricsLookLikeNemoChonk(txt) {
+    return typeof txt === "string" && /^nemochonk_up\b/m.test(txt);
+  }
+
+  /**
+   * @param {string} txt
+   */
+  _applyNemoChonkExtras(txt) {
+    const num = (name) => {
+      const v = this._getPromMetric(txt, `nemochonk_${name}`);
+      return v != null && Number.isFinite(v) && v >= 0 ? v : null;
+    };
+    // Decode slots: the engine's own cap. vLLM has no equivalent, so slotsTotal stayed 0.
+    const slots = num("max_slots");
+    if (slots != null && slots > 0) this.slotsTotal = Math.round(slots);
+
+    // Prefix cache, token-granular like vLLM's own: cached prompt tokens over all prompt
+    // tokens. The vLLM-named hit/query counters here count requests and would read as a
+    // 50 % hit rate for a 44 % token share (and for a handful of requests, nonsense).
+    const cached = num("prompt_tokens_cached_total");
+    const prompt = this._getVllmMetric(txt, "prompt_tokens_total");
+    if (cached != null && prompt != null && prompt > 0 && cached <= prompt) {
+      this.prefixCacheHitRate = Math.round((cached / prompt) * 10000) / 10000;
+      this.prefixCacheHitsTotal = cached;
+      this.prefixCacheQueriesTotal = prompt;
+    }
+
+    // MTP speculative decoding (the engine has no vllm:spec_decode_* series).
+    const drafted = num("mtp_drafted_total");
+    const accepted = num("mtp_accepted_total");
+    if (drafted != null && accepted != null) {
+      this.mtpDraftedTotal = drafted;
+      this.mtpAcceptedTotal = accepted;
+      this.mtpAcceptanceRate = drafted > 0 ? Math.round((accepted / drafted) * 10000) / 10000 : null;
+    }
   }
 
   /**
