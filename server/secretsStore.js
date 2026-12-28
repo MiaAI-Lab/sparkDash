@@ -131,6 +131,9 @@ function decrypt(blobB64, key) {
 }
 
 let lastLoggedHelperTokens = -1;
+// loadSecrets also runs on every occupancy poll; log each count only when it changes.
+let lastLoggedPasswords = -1;
+let lastLoggedLlmApiKeys = -1;
 /** Encrypt one value with the dashboard's secrets key (for stores that keep their own file). */
 export function encryptSecret(plaintext) {
   return encrypt(plaintext, resolveKey());
@@ -159,6 +162,9 @@ export function loadSecrets() {
   const helperTokens = new Map();
 
   if (!fs.existsSync(SPARKS_SECRETS_PATH)) {
+    lastLoggedPasswords = 0;
+    lastLoggedLlmApiKeys = 0;
+    lastLoggedHelperTokens = 0;
     return { passwords, llmApiKeys, helperTokens };
   }
 
@@ -195,9 +201,10 @@ export function loadSecrets() {
           );
         }
       }
-      if (passwords.size > 0) {
+      if (passwords.size > 0 && passwords.size !== lastLoggedPasswords) {
         console.log(`[secretsStore] Loaded ${passwords.size} SSH password(s) from encrypted store`);
       }
+      lastLoggedPasswords = passwords.size;
       if (failed > 0) {
         console.warn(
           `[secretsStore] ${failed} password(s) could not be decrypted — re-enter via Edit Spark`
@@ -230,9 +237,10 @@ export function loadSecrets() {
           );
         }
       }
-      if (portCount > 0) {
+      if (portCount > 0 && portCount !== lastLoggedLlmApiKeys) {
         console.log(`[secretsStore] Loaded ${portCount} LLM API key(s) from encrypted store`);
       }
+      lastLoggedLlmApiKeys = portCount;
       if (failed > 0) {
         console.warn(
           `[secretsStore] ${failed} LLM API key bundle(s) could not be decrypted — re-enter via LLM Settings`
