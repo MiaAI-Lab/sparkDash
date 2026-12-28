@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Fixed
+- **NemoChonk (MiaAI-Lab/NemoChonk-Engine) is read correctly.** The engine reuses the vLLM series names, but its `vllm:prefix_cache_{hits,queries}_total` count requests, not tokens, so the cached-token total, the prefix-cache hit rate and the cached/uncached prefill split were wrong; it also reports no slot total and no MTP counters under vLLM names. When `/metrics` carries `nemochonk_up`, the vLLM reader now takes cached prompt tokens from `nemochonk_prompt_tokens_cached_total`, the slot total from `nemochonk_max_slots` and MTP drafted/accepted from `nemochonk_mtp_*_total`. Other vLLM endpoints are unchanged.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added
