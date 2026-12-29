@@ -2930,8 +2930,15 @@ export class LlmProbe {
     this.ttftCountTotal = cur.ttftCount;
     this.prefillSecondsTotal = cur.pairSec;
     this.prefillCountTotal = cur.pairCount;
-    this.latencySecondsTotal = counter("ds41_request_duration_seconds_sum");
-    this.latencyCountTotal = counter("ds41_request_duration_seconds_count");
+    // ds41-fast publishes no separate decode-time series: decode is the request duration
+    // beyond TTFT (the engine leaves decode out of its phase histograms).
+    const latencySum = counter("ds41_request_duration_seconds_sum");
+    const latencyCount = counter("ds41_request_duration_seconds_count");
+    this.decodeSecondsTotal = latencySum != null && cur.ttftSum != null
+      ? Math.max(0, latencySum - cur.ttftSum) : null;
+    this.decodeCountTotal = latencySum != null && cur.ttftSum != null ? cur.ttftCount : null;
+    this.latencySecondsTotal = latencySum;
+    this.latencyCountTotal = latencyCount;
     this.tpotSecondsTotal = counter("ds41_request_time_per_output_token_seconds_sum");
     this.tpotCountTotal = counter("ds41_request_time_per_output_token_seconds_count");
   }

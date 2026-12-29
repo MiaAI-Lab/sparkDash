@@ -262,3 +262,18 @@ test("readServerGenerationTokens reads ds41_emitted_tokens_total", async (t) => 
   t.mock.method(globalThis, "fetch", async () => new Response(body({ out: 4242 }), { status: 200 }));
   assert.equal(await readServerGenerationTokens("http://127.0.0.1:8199"), 4242);
 });
+
+test("maps the phase timings and derives decode from duration minus TTFT", () => {
+  const probe = newProbe();
+  const extra = `${body()}ds41_request_prefill_time_seconds_sum 6
+ds41_request_prefill_time_seconds_count 10
+`;
+  probe._applyDs41Metrics(extra, 1_700_000_000);
+  assert.equal(probe.prefillSecondsTotal, 6);
+  assert.equal(probe.prefillCountTotal, 10);
+  // body(): latency sum 40, TTFT sum 5, TTFT count 10 -> decode 35.
+  assert.equal(probe.decodeSecondsTotal, 35);
+  assert.equal(probe.decodeCountTotal, 10);
+  assert.equal(probe.latencySecondsTotal, 40);
+  assert.equal(probe.latencyCountTotal, 10);
+});
