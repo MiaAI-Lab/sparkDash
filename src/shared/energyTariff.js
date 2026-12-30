@@ -12,16 +12,20 @@
 export const ENERGY_PERIODS_MAX = 12;
 export const ENERGY_PERIOD_DAYS = Object.freeze(["all", "weekdays", "weekends"]);
 
+function numericValue(value) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.trim() !== "") return Number(value);
+  return NaN;
+}
+
 /** A finite, non-negative price per kWh, otherwise null. */
 export function energyPriceValue(value) {
-  if (value == null || value === "" || typeof value === "boolean") return null;
-  const n = Number(value);
+  const n = numericValue(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 function hourValue(value, min, max) {
-  if (value == null || value === "" || typeof value === "boolean") return null;
-  const n = Number(value);
+  const n = numericValue(value);
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
 }
 

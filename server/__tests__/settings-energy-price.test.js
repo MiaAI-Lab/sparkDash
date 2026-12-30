@@ -38,6 +38,14 @@ test("overlapping or malformed periods are refused and nothing changes", () => {
   assert.deepEqual(getSettings().energyPricePeriods, [PEAK, NIGHT]);
 });
 
+test("blank or array-valued tariff fields cannot replace saved periods", () => {
+  updateSettings({ energyPricePeriods: [PEAK] });
+  for (const bad of [{ price: " " }, { price: [] }, { from: " " }, { from: [14] }, { to: [19] }]) {
+    assert.throws(() => updateSettings({ energyPricePeriods: [{ ...PEAK, ...bad }] }), /period 1 needs/);
+  }
+  assert.deepEqual(loadSettings().energyPricePeriods, [PEAK]);
+});
+
 test("weekday and weekend periods may share hours", () => {
   const weekend = { from: 14, to: 19, price: 0.25, days: "weekends" };
   assert.deepEqual(updateSettings({ energyPricePeriods: [PEAK, weekend] }).energyPricePeriods, [PEAK, weekend]);
@@ -63,7 +71,7 @@ test("prices above 100 persist for flat rates and time-of-use tariffs", () => {
 
 test("invalid flat prices are rejected without clearing the saved rate", () => {
   updateSettings({ energyPriceMode: "flat", energyPricePerKwh: 2159 });
-  for (const price of [-0.15, "Infinity", "invalid", false]) {
+  for (const price of [-0.15, "Infinity", "invalid", false, "   ", [], [0.12]]) {
     assert.throws(() => updateSettings({ energyPricePerKwh: price }), /Electricity price must be a number of 0 or more/);
   }
   assert.equal(getSettings().energyPricePerKwh, 2159);
