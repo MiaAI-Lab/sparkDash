@@ -224,6 +224,8 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
   const [starting, setStarting] = useState(false);
   const [serverTps, setServerTps] = useState<number | null>(null);
   const [serverTpsMax, setServerTpsMax] = useState<number | null>(null);
+  /** Combined decode tok/s, measured by the server: adding up streams that queued would overstate it. */
+  const [aggregateTps, setAggregateTps] = useState(0);
   const [aggregatePeakTps, setAggregatePeakTps] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -290,19 +292,6 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
       error: null,
     }));
   }, [streams, prompts]);
-
-  /** Sum of per-stream live (or final decode) tok/s — concurrent aggregate throughput. */
-  const aggregateTps = useMemo(() => {
-    return displayStreams.reduce((sum, s) => {
-      const rate =
-        s.liveTokPerSec > 0
-          ? s.liveTokPerSec
-          : s.status === "completed"
-            ? s.decodeTps
-            : 0;
-      return sum + rate;
-    }, 0);
-  }, [displayStreams]);
 
   const totalTokens = useMemo(
     () => displayStreams.reduce((sum, s) => sum + (s.tokenCount || 0), 0),
@@ -483,6 +472,7 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
       const fromStream = data.streams.find((s) => s.model)?.model;
       if (fromStream) setModelId(fromStream);
     }
+    setAggregateTps(data.aggregateDecodeTps ?? 0);
     if (data.serverGenerationTps != null) setServerTps(data.serverGenerationTps);
     if (data.serverGenerationTpsMax != null) setServerTpsMax(data.serverGenerationTpsMax);
     setStreams((prev) => {
@@ -610,6 +600,7 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
     setStreams([]);
     setServerTps(null);
     setServerTpsMax(null);
+    setAggregateTps(0);
     setAggregatePeakTps(0);
     try {
       const trimmed = prompts.map((p) => p.trim()).filter(Boolean);
@@ -681,11 +672,7 @@ export function ShowcasePage({ sparkId, embedded = false }: ShowcasePageProps) {
           setTerminalCount(data.streams.length);
           setPrompts(data.streams.map((s) => s.prompt || ""));
         }
-        const peaks = (data.streams || []).map(
-          (s) => Math.max(s.peakTokPerSec || 0, s.decodeTps || 0, s.liveTokPerSec || 0)
-        );
-        const aggPeak = peaks.reduce((a, b) => a + b, 0);
-        setAggregatePeakTps(aggPeak);
+        setAggregatePeakTps(Math.max(data.aggregateDecodeTpsPeak ?? 0, data.aggregateDecodeTps ?? 0));
         setHistoryOpen(false);
       } catch (err) {
         setRunError(err instanceof Error ? err.message : String(err));
