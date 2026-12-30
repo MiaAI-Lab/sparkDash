@@ -392,3 +392,68 @@ test("Basalt weights missed model rates by decode time and prioritizes live thro
   assert.equal(probe.generationTps, 591.6);
   assert.equal(probe.completedDecodeTps, null);
 });
+
+// Real `GET /v1/models` shape from Basalt serve: every preset carries
+// status.value loaded|unloaded and an asleep flag; only the loaded preset is resident.
+const BASALT_MODELS = {
+  object: "list",
+  data: [
+    { id: "qwen4-35b-a3b", object: "model", owned_by: "basalt", source: "preset", status: { value: "loaded" }, asleep: true, meta: { n_ctx: 1048576 }, context_length: 1048576 },
+    { id: "mistral-5-nano", object: "model", owned_by: "basalt", source: "preset", status: { value: "unloaded" }, asleep: false, meta: { n_ctx: 131072 }, context_length: 131072 },
+    { id: "muse-glimmer-1.5", object: "model", owned_by: "basalt", source: "preset", status: { value: "unloaded" }, asleep: false, meta: { n_ctx: 131072 }, context_length: 131072 },
+  ],
+};
+
+function basaltProbe(models, metrics = BASALT_ASLEEP) {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8080);
+  probe._fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/health") return response({ status: "ok", max_context: 1048576, service: "basalt", loaded: true });
+    if (path === "/v1/models") return response(models);
+    if (path === "/metrics") return { ok: true, status: 200, json: async () => ({}), text: async () => metrics };
+    return response({}, 404);
+  };
+  return probe;
+}
+
+test("Basalt /v1/models marks only status loaded presets as loaded, asleep included", async () => {
+  const snap = await basaltProbe(BASALT_MODELS).probe();
+  assert.equal(snap.backend, "basalt");
+  assert.equal(snap.available, true);
+  assert.equal(snap.modelId, "qwen4-35b-a3b");
+  assert.deepEqual(snap.models, ["qwen4-35b-a3b"]);
+  assert.deepEqual(snap.installedModels, ["qwen4-35b-a3b", "mistral-5-nano", "muse-glimmer-1.5"]);
+  assert.equal(snap.contextLength, 1048576);
+  assert.equal(snap.gpuMemoryUtilization, 0); // asleep model still reports Sleeping
+});
+
+test("Basalt picks the loaded preset when an unloaded one is listed first", async () => {
+  const noContextMetrics = BASALT_ASLEEP.replace(/^basalt_max_context_tokens.*$/gm, "");
+  const snap = await basaltProbe({
+    data: [
+      BASALT_MODELS.data[1],
+      { ...BASALT_MODELS.data[0], context_length: 262144 },
+      BASALT_MODELS.data[2],
+    ],
+  }, noContextMetrics).probe();
+  assert.equal(snap.modelId, "qwen4-35b-a3b");
+  assert.deepEqual(snap.models, ["qwen4-35b-a3b"]);
+  assert.equal(snap.contextLength, 262144);
+});
+
+test("Basalt with every preset unloaded reports no loaded model but keeps installed presets", async () => {
+  const unloaded = BASALT_MODELS.data.map((m) => ({ ...m, status: { value: "unloaded" }, asleep: false }));
+  const snap = await basaltProbe({ data: unloaded }).probe();
+  assert.equal(snap.available, true);
+  assert.equal(snap.modelId, null);
+  assert.deepEqual(snap.models, []);
+  assert.deepEqual(snap.installedModels, ["qwen4-35b-a3b", "mistral-5-nano", "muse-glimmer-1.5"]);
+});
+
+test("older Basalt cards without status keep listing every preset as loaded", async () => {
+  const legacy = BASALT_MODELS.data.map(({ status, asleep, ...rest }) => rest);
+  const snap = await basaltProbe({ data: legacy }).probe();
+  assert.equal(snap.modelId, "qwen4-35b-a3b");
+  assert.deepEqual(snap.models, ["qwen4-35b-a3b", "mistral-5-nano", "muse-glimmer-1.5"]);
+  assert.equal(snap.installedModels, undefined);
+});

@@ -1394,11 +1394,21 @@ export class LlmProbe {
         const validModels = records.filter((model) =>
           typeof model?.id === "string" && model.id.trim().length > 0
         );
-        this.models = [...new Set(validModels.map((model) => model.id))];
-        const model = validModels[0];
+        const basaltCard = validModels[0]?.owned_by === "basalt" || this.backendType === "basalt";
+        // Basalt lists every preset in /v1/models with status.value loaded|unloaded.
+        // Only loaded presets are resident; older cards without status stay unchanged.
+        const hasModelStatus = basaltCard && validModels.some((model) => typeof model?.status?.value === "string");
+        const loadedModels = hasModelStatus
+          ? validModels.filter((model) => typeof model?.status?.value !== "string" || model.status.value === "loaded")
+          : validModels;
+        this.models = [...new Set(loadedModels.map((model) => model.id))];
+        if (hasModelStatus) this.installedModels = [...new Set(validModels.map((model) => model.id))];
+        const model = loadedModels[0] ?? validModels[0];
         servedModelId = this.models.length > 1
           ? model.id
-          : normalizeModelId(model?.id || null);
+          : this.models.length === 1
+            ? normalizeModelId(model?.id || null)
+            : null;
         this.modelId = servedModelId;
         // Only native enrichment owns modelPath, never the served ID list.
         this.modelPath = null;
