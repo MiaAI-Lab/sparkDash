@@ -19,7 +19,7 @@ It includes or depends on the following third-party work. Each keeps its own lic
 | [@dnd-kit/utilities](https://www.npmjs.com/package/@dnd-kit/utilities) | 3.2.2 | MIT | Copyright (c) 2021, Claudéric Demers |
 | [tailwindcss](https://www.npmjs.com/package/tailwindcss) | 4.3.2 | MIT | Copyright (c) Tailwind Labs, Inc. |
 | [express](https://www.npmjs.com/package/express) | 5.2.1 | MIT | Copyright (c) 2009-2014 TJ Holowaychuk <tj@vision-media.ca>; Copyright (c) 2013-2014 Roman Shtylman <shtylman+expressjs@gmail.com>; Copyright (c) 2014-2015 Douglas Christopher Wilson <doug@somethingdoug.com> |
-| [ws](https://www.npmjs.com/package/ws) | 8.21.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>; Copyright (c) 2013 Arnout Kazemier and contributors; Copyright (c) 2016 Luigi Pinca and contributors |
+| [ws](https://www.npmjs.com/package/ws) | 8.23.4 | MIT | Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>; Copyright (c) 2013 Arnout Kazemier and contributors; Copyright (c) 2016 Luigi Pinca and contributors |
 | [undici](https://www.npmjs.com/package/undici) | 8.9.0 | MIT | Copyright (c) Matteo Collina and Undici contributors |
 | [dotenv](https://www.npmjs.com/package/dotenv) | 17.4.2 | BSD-2-Clause | Copyright (c) 2015, Scott Motte |
 
