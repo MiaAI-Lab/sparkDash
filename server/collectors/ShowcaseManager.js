@@ -74,6 +74,64 @@ function isTerminalStreamStatus(status) {
 }
 
 /**
+ * Combined decode tok/s of a session. Streams waiting for an engine slot do not run together
+ * with those already finished, so per-stream rates must not be added up. While streams are
+ * open this is the rolling rate; afterwards all decode tokens over the shared
+ * first → last token window, as in DecodeBench. Null when nothing was measured.
+ * @param {object} session
+ * @returns {number | null}
+ */
+export function sessionDecodeTps(session) {
+  const streams = session.streams || [];
+  if (session.status === "running" && streams.some((s) => !isTerminalStreamStatus(s.status))) {
+    return Number.isFinite(session._liveDecodeTps) ? Math.max(0, session._liveDecodeTps) : null;
+  }
+  let tokens = 0;
+  let first = Infinity;
+  let last = -Infinity;
+  for (const s of streams) {
+    if (s._tFirst == null || s._tLast == null) continue;
+    tokens += Math.max(0, (s.tokenCount || 0) - 1);
+    first = Math.min(first, s._tFirst);
+    last = Math.max(last, s._tLast);
+  }
+  return tokens > 0 && last > first ? round2((tokens / (last - first)) * 1000) : null;
+}
+
+/**
+ * Decode tokens streamed so far, for the rolling rate. The count of an open stream is an
+ * estimate; finished streams tell how far it is off (their usage count is exact), and that
+ * ratio corrects what is streamed from then on, without a jump in tokens already counted.
+ * @param {object} session
+ * @param {object} stream
+ * @returns {number}
+ */
+export function noteStreamedTokens(session, stream) {
+  const estimate = stream.tokenCount || 0;
+  let estimated = 0;
+  let exact = 0;
+  for (const s of session.streams) {
+    if (s.status !== "completed" || !(s._estimatedTokens > 0) || !(s.tokenCount > 0)) continue;
+    estimated += s._estimatedTokens;
+    exact += s.tokenCount;
+  }
+  const scale = estimated > 0 ? exact / estimated : 1;
+  stream._streamedTokens =
+    (stream._streamedTokens || 0) + Math.max(0, estimate - (stream._estimatedTokens || 0)) * scale;
+  stream._estimatedTokens = estimate;
+  return stream._streamedTokens;
+}
+
+/** Runs archived before the aggregate was stored: tokens over wall time, prefill included. */
+function archivedDecodeTps(record) {
+  if (record.aggregateDecodeTps != null) return record.aggregateDecodeTps;
+  const ms = (record.completedAt ?? 0) - (record.startedAt ?? 0);
+  return record.startedAt && ms > 0 && record.totalTokens > 0
+    ? round2((record.totalTokens / ms) * 1000)
+    : null;
+}
+
+/**
  * Serialize a finished (or in-memory) session for history / public GET.
  * @param {object} session
  * @param {{ fromHistory?: boolean }} [opts]
@@ -125,6 +183,8 @@ function publicSessionRecord(session, opts = {}) {
     serverGenerationTpsMax: session.serverGenerationTpsMax ?? null,
     serverGenerationSamples: session.serverGenerationSamples ?? 0,
     totalTokens,
+    aggregateDecodeTps: sessionDecodeTps(session),
+    aggregateDecodeTpsPeak: session.aggregateDecodeTpsPeak ?? null,
     meanDecodeTps,
     peakStreamTps,
     streamCount: streams.length,
@@ -440,6 +500,7 @@ export class ShowcaseManager {
       serverGenerationTps: null,
       serverGenerationTpsMax: null,
       serverGenerationSamples: 0,
+      aggregateDecodeTpsPeak: null,
       _abort: abort,
       _lastTouchAt: now,
       _contentCap: cap,
@@ -473,6 +534,7 @@ export class ShowcaseManager {
       // Full snapshot shape (no deltas for history)
       return {
         ...hist,
+        aggregateDecodeTps: archivedDecodeTps(hist),
         rev: hist.rev ?? 0,
         streams: (hist.streams || []).map((s) => ({
           ...s,
@@ -549,6 +611,8 @@ export class ShowcaseManager {
       serverGenerationTps: session.serverGenerationTps,
       serverGenerationTpsMax: session.serverGenerationTpsMax,
       serverGenerationSamples: session.serverGenerationSamples,
+      aggregateDecodeTps: sessionDecodeTps(session),
+      aggregateDecodeTpsPeak: session.aggregateDecodeTpsPeak,
       streams,
       error: session.error,
       fromHistory: false,
@@ -596,11 +660,13 @@ export class ShowcaseManager {
     const now = performance.now();
     if (info?.tFirst != null) stream._tFirst = info.tFirst;
     if (info?.tLast != null) stream._tLast = info.tLast;
-    if (info?.tokenCount != null) stream.tokenCount = info.tokenCount;
     if (info?.model) stream.model = info.model;
 
-    // Floor token count with char estimate — SSE event counts under-report when
-    // the backend batches multiple tokens per delta (common on vLLM).
+    // At least one token per delta, floored with a char estimate over the whole text: delta
+    // counts under-report when the backend batches multiple tokens per delta (common on vLLM).
+    // `info.tokenCount` rounds that estimate up for every delta, far too high at one token each.
+    if (info?.tokenCount != null) stream._deltas = (stream._deltas || 0) + 1;
+    stream.tokenCount = Math.max(stream.tokenCount || 0, stream._deltas || 0);
     const chars =
       (stream.content?.length || 0) + (stream.reasoning?.length || 0);
     if (chars > 0) {
@@ -690,6 +756,7 @@ export class ShowcaseManager {
 
     const live = createLiveRate(session.streams.length, (tps) => {
       session._liveDecodeTps = tps;
+      if (tps > (session.aggregateDecodeTpsPeak ?? 0)) session.aggregateDecodeTpsPeak = tps;
     });
     const promises = session.streams.map((stream, streamIndex) => {
       const ctrl = new AbortController();
@@ -736,7 +803,7 @@ export class ShowcaseManager {
             reasoning: info?.reasoning,
           });
           this._updateLiveMetrics(stream, info);
-          live.note(streamIndex, stream.tokenCount);
+          live.note(streamIndex, noteStreamedTokens(session, stream));
           this._bumpRev(session);
         },
       })
@@ -764,7 +831,7 @@ export class ShowcaseManager {
                     reasoning: info?.reasoning,
                   });
                   this._updateLiveMetrics(stream, info);
-                  live.note(streamIndex, stream.tokenCount);
+                  live.note(streamIndex, noteStreamedTokens(session, stream));
                   this._bumpRev(session);
                 },
               }

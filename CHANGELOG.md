@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Fixed
+- **Showcase no longer overstates Aggregate tok/s when streams queue** ([#575](https://github.com/MiaAI-Lab/sparkDash/issues/575)): the tile added up the rate of every stream, finished ones included, so 32 terminals on an 8-slot engine read about four times the real throughput. It now shows the rolling decode rate while running, and all decode tokens over the first → last token window once finished. The live token estimate no longer rounds up every delta, and is corrected by the exact counts of finished streams.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added

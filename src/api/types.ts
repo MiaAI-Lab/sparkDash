@@ -2954,6 +2954,9 @@ export interface ShowcaseSessionState {
   serverGenerationTps?: number | null;
   serverGenerationTpsMax?: number | null;
   serverGenerationSamples?: number;
+  /** Combined decode tok/s: rolling while running, whole decode window once finished. */
+  aggregateDecodeTps?: number | null;
+  aggregateDecodeTpsPeak?: number | null;
   totalTokens?: number;
   meanDecodeTps?: number;
   peakStreamTps?: number;
