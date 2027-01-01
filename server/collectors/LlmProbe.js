@@ -1067,12 +1067,15 @@ export class LlmProbe {
         const health = await this._readRelayHealth();
         if (health.isRelay) return "relay";
       } catch {
-        // A known Relay must stay on its invalidation path during a failed rediscovery.
-        if (this.backendType === "relay") return "relay";
+        // Older Ferrite servers may have metrics but no Relay health endpoint.
       }
       try {
         const res = await this._fetch(`${this.baseUrl}/metrics`);
-        if (res.ok && LlmProbe._metricsLookLikeRelay(await res.text())) return "relay";
+        if (res.ok) {
+          const text = await res.text();
+          if (LlmProbe._metricsLookLikeRelay(text)) return "relay";
+          if (this._getVllmMetric(text, "generation_tokens_total") != null) return "vllm";
+        }
       } catch {
         // Older Ferrite servers have no telemetry; the model owner alone is ambiguous.
       }

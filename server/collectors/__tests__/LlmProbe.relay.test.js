@@ -284,6 +284,21 @@ test("a dead Relay worker is unavailable even when models and metrics answer 200
   }
 });
 
+test("successful vLLM metrics can replace a known Relay during Ferrite rediscovery", async () => {
+  for (const healthFails of [false, true]) {
+    const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+    probe.backendType = "relay";
+    probe._fetch = async (url) => {
+      if (String(url).endsWith("/health")) {
+        if (healthFails) throw new Error("health endpoint unavailable");
+        return { ok: true, status: 200, json: async () => ({ engine: "vllm" }) };
+      }
+      return { ok: true, status: 200, text: async () => "vllm:generation_tokens_total 1000\n" };
+    };
+    assert.equal(await probe._classifyOpenAIBackend("Ferrite"), "vllm");
+  }
+});
+
 test("failed rediscovery preserves known Relay and recovered metrics re-seed", async () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
   probe.backendType = "relay";
