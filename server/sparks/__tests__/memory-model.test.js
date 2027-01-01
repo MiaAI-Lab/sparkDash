@@ -19,10 +19,24 @@ test("Sparks and Macs are always unified memory", () => {
   assert.equal(modelFor({}, { gpu: DISCRETE_GPU, ram: RAM }), "unified");
 });
 
+test("an AMD APU unit is always unified memory, like a Spark", () => {
+  assert.equal(modelFor({ kind: "apu", platform: "linux" }, { ram: RAM }), "unified");
+  assert.equal(modelFor({ kind: "apu", platform: "linux" }, { gpu: DISCRETE_GPU, ram: RAM }), "unified");
+});
+
 test("a Linux host with an AMD APU carve-out is unified", () => {
   assert.equal(modelFor({ kind: "host", platform: "linux" }, { gpu: APU_GPU, ram: RAM }), "unified");
   // The same host without a GPU sample falls back to discrete.
   assert.equal(modelFor({ kind: "host", platform: "linux" }, { ram: RAM }), "discrete");
+});
+
+test("a Linux host with an integrated AMD pool (vramSource gtt) is unified even when the pool is larger than a quarter of RAM", () => {
+  const pool = {
+    vendors: ["amd"],
+    vram: { used: 28_007, total: 117_700, percentage: 24, available: 89_693 },
+    gpus: [{ vendor: "amd", vramSource: "gtt" }],
+  };
+  assert.equal(modelFor({ kind: "host", platform: "linux" }, { gpu: pool, ram: RAM }), "unified");
 });
 
 test("a Linux host whose AMD card owns more than a quarter of RAM stays discrete", () => {

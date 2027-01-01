@@ -84,6 +84,8 @@
     "temperature": "Temperature",
     "power": "Power",
     "powerDraw": "Power draw",
+    "peakHold": "Peak {{watts}} W (peak hold, not a limit)",
+    "powerPeakScale": "No GPU power limit is published for this platform, so the value is scaled to the highest draw seen since the dashboard opened (a {{peak}} W peak hold).",
     "allCardsPower": "Power (all cards)",
     "systemPower": "System ≈ {{watts}} W",
     "smClock": "SM clock",

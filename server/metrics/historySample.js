@@ -35,8 +35,8 @@ export function memoryReading(snapshot, isFresh = () => true) {
   // A macOS host shares one pool too (see memoryModelFor in src/shared/vramBreakdown.ts): judging
   // it as discrete would compute its free memory as total minus the GPU's share alone, hiding
   // everything the CPU side holds and charting a Mac near OOM as comfortable.
-  const unified = snapshot?.kind !== "host" || snapshot?.platform === "darwin";
   const um = m.unifiedMemory;
+  const unified = snapshot?.kind !== "host" || snapshot?.platform === "darwin" || um?.memoryModel === "unified";
   if (unified && isFresh("memory") && finite(um?.total) && um.total > 0) {
     const gpuMB = Math.max(0, finite(um.gpuUsed) ? um.gpuUsed : 0);
     const sysMB = Math.max(0, finite(um.cpuUsed) ? um.cpuUsed : 0);

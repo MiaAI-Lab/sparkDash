@@ -111,7 +111,7 @@ function placeholderSnapshot(
     comfyPort?: number;
     tailscaleMonitoring?: boolean;
     atticMonitoring?: boolean;
-    kind?: "spark" | "host" | "mac" | "nas";
+    kind?: "spark" | "host" | "apu" | "mac" | "nas";
   }
 ): SparkSnapshot {
   const role =

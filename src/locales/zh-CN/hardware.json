@@ -5,6 +5,8 @@
   "platform.mac.title": "Apple 芯片 Mac（macOS）",
   "platform.host.label": "主机",
   "platform.host.title": "Linux GPU 主机",
+  "platform.apu.label": "APU",
+  "platform.apu.title": "AMD APU 主机（统一内存）",
   "platform.nas.label": "NAS",
   "platform.nas.title": "NAS（Linux，只读，无 GPU）",
   "cacheHistory.notReported": "未报告",

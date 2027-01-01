@@ -171,7 +171,7 @@ export function SparkActions({ spark, onEdit, className }: SparkActionsProps) {
             <PowerOffIcon className="h-3.5 w-3.5" />
             {t("actions.shutdown")}
           </button>
-        ) : spark.kind === "host" ? (
+        ) : spark.kind === "host" || spark.kind === "apu" ? (
           <button
             type="button"
             onClick={() => void handleWake()}

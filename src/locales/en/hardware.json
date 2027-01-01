@@ -5,6 +5,8 @@
   "platform.mac.title": "Apple Silicon Mac (macOS)",
   "platform.host.label": "Host",
   "platform.host.title": "Linux GPU host",
+  "platform.apu.label": "APU",
+  "platform.apu.title": "AMD APU host (unified memory)",
   "platform.nas.label": "NAS",
   "platform.nas.title": "NAS (Linux, read-only, no GPU)",
   "cacheHistory.notReported": "not reported",

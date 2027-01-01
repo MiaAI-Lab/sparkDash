@@ -20,7 +20,7 @@ export interface SparkConfig {
    * - nas: a GPU-less Linux NAS (Synology DSM, UGOS Pro, generic) monitored
    *   read-only over SSH; the GPU domain is skipped entirely.
    */
-  kind?: "spark" | "host" | "mac" | "nas";
+  kind?: "spark" | "host" | "apu" | "mac" | "nas";
   /**
    * Mac units only: read vitals + the runtime inventory from the on-device agent
    * (`agents/macos/sparkdash_mac_agent.py --serve`) instead of SSH-only reads.
@@ -1409,8 +1409,8 @@ export interface SparkSnapshot {
   name: string;
   /** Why the last liveness check failed, when offline. null/absent when online. */
   offlineReason?: string | null;
-  /** Unit type: spark (DGX Spark), host (dedicated GPU Linux box), mac (Apple Silicon), or nas (GPU-less Linux NAS). */
-  kind?: "spark" | "host" | "mac" | "nas";
+  /** Unit type: spark (DGX Spark), host (dedicated GPU Linux box), apu (AMD APU GPU host, unified memory), mac (Apple Silicon), or nas (GPU-less Linux NAS). */
+  kind?: "spark" | "host" | "apu" | "mac" | "nas";
   /** NAS units: the configured options (thresholds, UPS, cadence); absent for other kinds. */
   nasOptions?: NasOptions | null;
   /** OS of an SSH-collected unit; Windows units have no model launchers or CPU temperature. */

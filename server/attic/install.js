@@ -71,7 +71,7 @@ export function registerAtticInstallRoute(app, { registry, allowChange, rejectLi
     if (!allowRead(req)) return rejectLimited(res, "Too many requests");
     const spark = registry.getSpark(req.params.id);
     if (!spark) return res.status(404).json({ error: "Spark not found" });
-    if (spark.kind === "host" || spark.kind === "mac" || ["windows", "darwin"].includes(spark.platform)) return res.json({ installed: null });
+    if (spark.kind === "host" || spark.kind === "apu" || spark.kind === "mac" || ["windows", "darwin"].includes(spark.platform)) return res.json({ installed: null });
     try {
       const status = await probe(spark);
       res.json({ installed: status?.available ? status.atticd?.present ?? null : null });
@@ -84,7 +84,7 @@ export function registerAtticInstallRoute(app, { registry, allowChange, rejectLi
     if ((req.body?.confirm !== true || req.body?.stopDesktopConfirmed !== true)) return res.status(400).json({ error: "Installation and desktop-stop confirmation required" });
     const spark = registry.getSpark(req.params.id);
     if (!spark) return res.status(404).json({ error: "Spark not found" });
-    if (spark.kind === "host" || spark.kind === "mac" || ["windows", "darwin"].includes(spark.platform)) return res.status(400).json({ error: "spark-attic requires a Linux GB10 Spark" });
+    if (spark.kind === "host" || spark.kind === "apu" || spark.kind === "mac" || ["windows", "darwin"].includes(spark.platform)) return res.status(400).json({ error: "spark-attic requires a Linux GB10 Spark" });
     if (!spark.atticMonitoring) return res.status(400).json({ error: "Enable spark-attic monitoring before installing" });
     let password;
     try { password = parseSudoPassword(req.body?.sudoPassword); }

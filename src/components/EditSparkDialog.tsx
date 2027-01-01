@@ -353,7 +353,7 @@ export function EditSparkDialog({
 
   const handleDelete = async () => {
     if (!config) return;
-    if (!confirm(t("edit.removeConfirm", { device: config.kind === "host" ? t("deviceLabels.hostNoun") : config.kind === "nas" ? t("deviceLabels.nasNoun") : t("deviceLabels.sparkNoun"), name: config.name }))) return;
+    if (!confirm(t("edit.removeConfirm", { device: config.kind === "apu" ? t("deviceLabels.apuNoun") : config.kind === "host" ? t("deviceLabels.hostNoun") : config.kind === "nas" ? t("deviceLabels.nasNoun") : t("deviceLabels.sparkNoun"), name: config.name }))) return;
     setSaving(true);
     setError(null);
     try {
@@ -380,7 +380,7 @@ export function EditSparkDialog({
       >
         <div className="modal-sheet__header">
           <h2 className="modal-sheet__title" id="edit-spark-title">
-            {config?.kind === "host" ? t("deviceLabels.editHost") : config?.kind === "nas" ? t("deviceLabels.editNas") : t("deviceLabels.editSpark")}
+            {config?.kind === "apu" ? t("deviceLabels.editApu") : config?.kind === "host" ? t("deviceLabels.editHost") : config?.kind === "nas" ? t("deviceLabels.editNas") : t("deviceLabels.editSpark")}
           </h2>
           <button type="button" className="modal-sheet__close" onClick={onClose} aria-label={t("actions.close")}>
             <XIcon className="h-4 w-4" />
@@ -402,6 +402,7 @@ export function EditSparkDialog({
                     <option key={o.value} value={o.value}>
                       {o.value === "spark" ? t("unitTypes.spark")
                         : o.value === "host" ? t("unitTypes.host")
+                        : o.value === "apu" ? t("unitTypes.apu")
                         : o.value === "windows" ? t("unitTypes.windows")
                         : o.value === "mac" ? t("unitTypes.mac")
                         : t("unitTypes.nas")}
@@ -422,7 +423,7 @@ export function EditSparkDialog({
               <div>
                 <label className="field-label">
                   {t("fields.lanIp")} {config.isLocal
-                    ? config.kind === "host"
+                    ? config.kind === "host" || config.kind === "apu"
                       ? t("edit.lanIpOptionalWol")
                       : t("edit.lanIpOptional")
                     : t("edit.required")}
@@ -443,7 +444,7 @@ export function EditSparkDialog({
                 {config.isLocal && !config.lanIp && (
                   <p className="field-hint">
                     {t("edit.localMetrics")}
-                    {config.kind === "host"
+                    {config.kind === "host" || config.kind === "apu"
                       ? t("edit.localHostHint")
                       : t("edit.localSparkHint")}
                   </p>
@@ -474,7 +475,7 @@ export function EditSparkDialog({
                 </div>
               )}
 
-              {config.kind === "host" && (
+              {(config.kind === "host" || config.kind === "apu") && (
               <div>
                 <label className="field-label">
                   {t("edit.macAddress")}
@@ -645,7 +646,7 @@ export function EditSparkDialog({
                   </label>
                 </div>
 
-                {config.kind !== "host" && config.kind !== "mac" && config.kind !== "nas" && config.platform !== "darwin" && (
+                {config.kind !== "host" && config.kind !== "apu" && config.kind !== "mac" && config.kind !== "nas" && config.platform !== "darwin" && (
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                     <label className="flex min-w-0 items-center gap-2">
                       <input
@@ -813,7 +814,7 @@ export function EditSparkDialog({
                 </>
               )}
 
-              {sparkId && config.kind !== "host" && config.kind !== "nas" && config.platform !== "windows" && config.platform !== "darwin" && (
+              {sparkId && config.kind !== "host" && config.kind !== "apu" && config.kind !== "nas" && config.platform !== "windows" && config.platform !== "darwin" && (
                 <GpuClockSection sparkId={sparkId} />
               )}
               {sparkId && config.kind === "host" && config.platform !== "windows" && config.platform !== "darwin" && (

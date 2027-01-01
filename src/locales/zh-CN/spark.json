@@ -84,6 +84,8 @@
     "temperature": "温度",
     "power": "功耗",
     "powerDraw": "功耗",
+    "peakHold": "峰值 {{watts}} W（峰值保持，并非上限）",
+    "powerPeakScale": "此平台不提供 GPU 功耗上限，因此数值按仪表盘打开以来观察到的最高功耗缩放（峰值为 {{peak}} W，属峰值保持）。",
     "allCardsPower": "功耗（所有显卡）",
     "systemPower": "系统 ≈ {{watts}} W",
     "smClock": "SM 频率",

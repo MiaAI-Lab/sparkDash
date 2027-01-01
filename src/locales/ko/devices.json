@@ -287,6 +287,7 @@
   "unitTypes": {
     "spark": "NVIDIA DGX Spark",
     "host": "전용 GPU 호스트 (Linux, nvidia-smi, Spark 아님)",
+    "apu": "AMD APU (GPU 호스트, 통합 메모리, Spark 아님)",
     "windows": "Windows PC (NVIDIA GPU 또는 AMD Strix Halo)",
     "mac": "Apple Silicon Mac (SSH 경유 macOS 또는 Mac 노드 에이전트)",
     "nas": "NAS (Linux — Synology DSM, UGOS Pro, 일반; 읽기 전용, GPU 없음)"
@@ -294,12 +295,15 @@
   "deviceLabels": {
     "addSpark": "Spark 추가",
     "addHost": "GPU 호스트 추가",
+    "addApu": "AMD APU 추가",
     "addNas": "NAS 추가",
     "editSpark": "Spark 편집",
     "editHost": "GPU 호스트 편집",
+    "editApu": "AMD APU 편집",
     "editNas": "NAS 편집",
     "sparkNoun": "Spark",
     "hostNoun": "GPU 호스트",
+    "apuNoun": "AMD APU",
     "nasNoun": "NAS"
   },
   "nasOptions": {

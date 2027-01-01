@@ -255,6 +255,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                     <option key={o.value} value={o.value}>
                       {o.value === "spark" ? t("unitTypes.spark")
                         : o.value === "host" ? t("unitTypes.host")
+                        : o.value === "apu" ? t("unitTypes.apu")
                         : o.value === "windows" ? t("unitTypes.windows")
                         : o.value === "mac" ? t("unitTypes.mac")
                         : t("unitTypes.nas")}
@@ -283,7 +284,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                 <label htmlFor="add-spark-lan-ip">
                   {t("fields.lanIp")}{" "}
                   {config.isLocal
-                    ? config.kind === "host"
+                    ? config.kind === "host" || config.kind === "apu"
                       ? t("add.lanIpOptionalWol")
                       : t("add.lanIpOptional")
                     : t("add.required")}
@@ -298,7 +299,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                 {config.isLocal && !config.lanIp && (
                   <p className="field-hint">
                     {t("add.localMetrics")}
-                    {config.kind === "host"
+                    {config.kind === "host" || config.kind === "apu"
                       ? t("add.localHostHint")
                       : t("add.localSparkHint")}
                   </p>
@@ -565,7 +566,7 @@ export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }
                 disabled={saving || !stepReady || nasInvalid}
                 className="btn btn--primary"
               >
-                {saving ? t("actions.saving") : config.kind === "host" ? t("deviceLabels.addHost") : config.kind === "nas" ? t("deviceLabels.addNas") : t("deviceLabels.addSpark")}
+                {saving ? t("actions.saving") : config.kind === "apu" ? t("deviceLabels.addApu") : config.kind === "host" ? t("deviceLabels.addHost") : config.kind === "nas" ? t("deviceLabels.addNas") : t("deviceLabels.addSpark")}
               </button>
             )}
           </div>

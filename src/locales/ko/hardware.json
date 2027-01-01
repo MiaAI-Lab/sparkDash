@@ -629,6 +629,10 @@
       "label": "호스트",
       "title": "Linux GPU 호스트"
     },
+    "apu": {
+      "label": "APU",
+      "title": "AMD APU 호스트(통합 메모리)"
+    },
     "nas": {
       "label": "NAS",
       "title": "NAS(Linux, 읽기 전용, GPU 없음)"

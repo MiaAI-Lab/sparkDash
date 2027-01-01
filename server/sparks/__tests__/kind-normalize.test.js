@@ -10,6 +10,14 @@ test("kind mac round-trips through normalization", () => {
   assert.equal(n({ kind: "mac" }).kind, "mac");
 });
 
+test("kind apu round-trips as a Linux GPU host with unified memory", () => {
+  const normalized = n({ kind: "apu", platform: "linux", isLocal: true });
+  assert.equal(normalized.kind, "apu");
+  assert.equal(normalized.platform, "linux");
+  assert.equal(normalized.isLocal, true);
+  assert.equal(n({ kind: "apu", atticMonitoring: true }).atticMonitoring, false);
+});
+
 test("existing kinds are unchanged and unknown kinds default to spark", () => {
   assert.equal(n({ kind: "host" }).kind, "host");
   assert.equal(n({ kind: "spark" }).kind, "spark");
