@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **Opt-in plugins.** A folder in `config/plugins/<name>/` can add its own page to the menu, phone menu and command palette, and its own routes under `/api/plugins/<name>/`. Off by default: only `PLUGINS_ENABLED=1` in the server's environment loads them, once at startup. A broken plugin is skipped and listed with its error in **Settings → Plugins**. A plugin has every right sparkDash has, so only use plugins you trust. Includes a small `hello` example; see the README's Plugins section.
+
 ## [2.95.0] — 2026-12-22
 
 ### Added
