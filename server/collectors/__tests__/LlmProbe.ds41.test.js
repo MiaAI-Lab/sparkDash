@@ -13,7 +13,7 @@ function body(over = {}) {
   const v = {
     out: 1000, drafted: 900, accepted: 540, active: 0, slots: 64, queue: 0, kvUsed: 0, kvPool: 2097152,
     miss: 10, hit: 0, reused: 30000, computed: 10000, prompt: 40000, ok: 10, cancelled: 0, error: 0,
-    ttftSum: 5, ttftCount: 10, ...over,
+    ttftSum: 5, ttftCount: 10, steps: 100, ...over,
   };
   return `# TYPE ds41_draft_tokens_total counter
 ds41_draft_tokens_total ${v.drafted}
@@ -40,6 +40,7 @@ ds41_time_to_first_token_seconds_bucket{le="1"} ${v.ttftCount}
 ds41_time_to_first_token_seconds_bucket{le="+Inf"} ${v.ttftCount}
 ds41_time_to_first_token_seconds_sum ${v.ttftSum}
 ds41_time_to_first_token_seconds_count ${v.ttftCount}
+ds41_steps_total ${v.steps}
 ds41_request_duration_seconds_bucket{le="10"} 10
 ds41_request_duration_seconds_bucket{le="+Inf"} 10
 ds41_request_duration_seconds_sum 40
@@ -256,6 +257,29 @@ test("ds41_build_info names the engine version when the build publishes it", asy
   const withInfo = () => `ds41_build_info{version="0.16.0"} 1\n${body()}`;
   assert.equal((await newProbe(server({ metrics: withInfo })).probe()).engineVersion, "0.16.0");
   assert.equal((await newProbe(server()).probe()).engineVersion, null);
+});
+
+test("per-stream decode, prefill p95, latency mean and tokens per round come from ds41 counters", () => {
+  const probe = newProbe();
+  const withPrefillHist = `${body()}ds41_request_prefill_time_seconds_bucket{le="1"} 5
+ds41_request_prefill_time_seconds_bucket{le="2"} 10
+ds41_request_prefill_time_seconds_bucket{le="+Inf"} 10
+ds41_request_prefill_time_seconds_sum 12
+ds41_request_prefill_time_seconds_count 10
+`;
+  probe._applyDs41Metrics(withPrefillHist, 1_700_000_000);
+  assert.equal(probe.requestLatencySeconds, 4); // duration sum 40 / count 10
+  assert.equal(probe.decodeRoundsTotal, 100);
+  assert.ok(probe.prefillP95Seconds > 1 && probe.prefillP95Seconds <= 2, `p95=${probe.prefillP95Seconds}`);
+
+  const busy = run({}, { out: 1160, active: 4, steps: 120, ttftCount: 11, ttftSum: 6, ok: 11 });
+  assert.equal(busy.generationTps, 80);
+  assert.equal(busy.perStreamTps, 20); // 80 tok/s aggregate over 4 active streams
+  assert.equal(busy.decodeRoundsTotal, 120);
+  const idle = newProbe();
+  idle._applyDs41Metrics(body({}), 1_700_000_000);
+  idle._applyDs41Metrics(body({}), 2);
+  assert.equal(idle.perStreamTps, null);
 });
 
 test("readServerGenerationTokens reads ds41_emitted_tokens_total", async (t) => {

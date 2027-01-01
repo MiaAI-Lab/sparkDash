@@ -80,6 +80,22 @@ test("queue bins summarize decode and TTFT per queue depth and find the knee", (
   assert.ok(out.insights.some((i) => i.kind === "queuePrefill" && i.severity === "warn"));
 });
 
+test("per-stream decode falls back to aggregate over running when the gauge is missing", () => {
+  const out = computeLlmInsights({
+    points: [point(1, { perStreamTps: stat(null), genTps: stat(40), requestsRunning: stat(4) })],
+  });
+  assert.equal(out.queueBins[0].buckets, 1);
+  assert.equal(out.queueBins[0].perStreamTps, 10);
+});
+
+test("tokens per round ignores buckets that predate or straddle the rounds counter", () => {
+  const older = point(1, { genTokens: stat(1000, 2), decodeRounds: undefined });
+  const straddle = point(2, { genTokens: stat(500, 10), decodeRounds: stat(25, 1) });
+  const paired = point(3, { genTokens: stat(100, 2), decodeRounds: stat(10, 2) });
+  const out = computeLlmInsights({ points: [older, straddle, paired], stepMs: 60_000 });
+  assert.equal(out.mtp.tokensPerRound, 10);
+});
+
 test("one populated queue bin does not claim a knee", () => {
   const out = computeLlmInsights({
     points: [point(1), point(2), point(3)],

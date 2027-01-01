@@ -2803,6 +2803,8 @@ export class LlmProbe {
     this._ds41Prefill = null;
     this.prefillTpsSource = null;
     this.ttftSeconds = null;
+    this.perStreamTps = null;
+    this.prefillP95Seconds = null;
     this.kvCacheUsage = null;
     this._clearKvPool();
     this.slotsActive = 0;
@@ -2843,6 +2845,7 @@ export class LlmProbe {
       computed: counter("ds41_prefix_prefilled_tokens_total"),
       ttftSum: counter("ds41_time_to_first_token_seconds_sum"),
       ttftCount: counter("ds41_time_to_first_token_seconds_count"),
+      steps: counter("ds41_steps_total"),
       lost: cancelled != null && errored != null ? cancelled + errored : null,
       // Newer builds count both halves of the rate at the same event, the first token.
       pairCount: counter("ds41_request_prefill_time_seconds_count"),
@@ -2865,11 +2868,21 @@ export class LlmProbe {
       this._markUnmeasured(why, { reseed: false });
       this._ds41Prefill = null;
       this.prefillTpsSource = null;
+      this.perStreamTps = null;
     } else {
       this.measurementValid = true;
       this.measurementError = null;
       const deltaOut = decoded - before.out;
       this.generationTps = Math.round((deltaOut / dtSec) * 100) / 100;
+      // ds41-fast has no per-token latency histogram. Estimate one stream's decode rate from
+      // the aggregate emitted-token rate over active slots (the same fallback TensorFold uses
+      // when its TPOT histogram is absent); keep the last measured value across prefill-only
+      // polls and clear it once the engine is idle.
+      if (Number.isFinite(running) && running > 0 && this.generationTps > 0) {
+        this.perStreamTps = Math.max(0, Math.round((this.generationTps / running) * 100) / 100);
+      } else if ((Number.isFinite(running) ? running : 0) <= 0 && this.generationTps <= 0) {
+        this.perStreamTps = null;
+      }
       const firstTokens = cur.ttftCount != null && before.ttftCount != null ? cur.ttftCount - before.ttftCount : 0;
       if (firstTokens > 0 && cur.ttftSum != null && before.ttftSum != null) {
         this.ttftSeconds = Math.round(((cur.ttftSum - before.ttftSum) / firstTokens) * 1000) / 1000;
@@ -2925,6 +2938,7 @@ export class LlmProbe {
     };
     this.ttftP95Seconds = p95("ds41_time_to_first_token_seconds");
     this.e2eP95Seconds = p95("ds41_request_duration_seconds");
+    this.prefillP95Seconds = p95("ds41_request_prefill_time_seconds");
     this.itlP95Seconds = p95("ds41_request_time_per_output_token_seconds");
     this.ttftSecondsTotal = cur.ttftSum;
     this.ttftCountTotal = cur.ttftCount;
@@ -2939,6 +2953,10 @@ export class LlmProbe {
     this.decodeCountTotal = latencySum != null && cur.ttftSum != null ? cur.ttftCount : null;
     this.latencySecondsTotal = latencySum;
     this.latencyCountTotal = latencyCount;
+    this.requestLatencySeconds = latencyCount > 0 && latencySum != null
+      ? Math.round((latencySum / latencyCount) * 1000) / 1000 : null;
+    // One engine step is one speculative decode round; emitted/steps gives tokens per round.
+    this.decodeRoundsTotal = cur.steps;
     this.tpotSecondsTotal = counter("ds41_request_time_per_output_token_seconds_sum");
     this.tpotCountTotal = counter("ds41_request_time_per_output_token_seconds_count");
   }
