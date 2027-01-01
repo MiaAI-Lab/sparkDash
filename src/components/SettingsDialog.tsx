@@ -15,6 +15,7 @@ import { AlertsDialog } from "./AlertsDialog";
 import { BrowserAlertsSettings } from "./BrowserAlertsSettings";
 import { FleetGpuClock, type FleetGpuClockApi } from "./FleetGpuClock";
 import { LanguageSelector } from "./LanguageSelector";
+import { PluginsSettings } from "./PluginsSettings";
 import "../styles/dialogs.css";
 
 interface SettingsDialogProps {
@@ -809,6 +810,7 @@ export function SettingsDialog({ open, onClose, onSaved, onOpenHarness, section 
                 checked={Boolean(settings.benchDebugTraces)}
                 onChange={(v) => update({ benchDebugTraces: v })}
               />
+              {settings.pluginsEnabled ? <PluginsSettings /> : null}
             </>
           )}
 

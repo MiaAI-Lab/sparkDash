@@ -190,6 +190,14 @@
       "withdrawn": "瀏覽器中的權限已被撤回；在重新允許之前不會顯示任何通知。"
     }
   },
+  "plugins": {
+    "title": "外掛程式",
+    "help": "伺服器啟動時從 config/plugins 讀取一次。若要新增、移除或修復外掛程式，請在伺服器上修改對應的資料夾，然後重新啟動 sparkDash。",
+    "running": "執行中",
+    "error": "錯誤",
+    "empty": "config/plugins 中沒有外掛程式。",
+    "loadFailed": "無法載入外掛程式清單。"
+  },
   "accessToken": {
     "title": "存取 token",
     "help": "此瀏覽器所儲存的伺服器 token 副本，會傳送給已要求 token 的伺服器。它無法開啟保護機制：請在主機的 .env 中設定 SPARKDASH_TOKEN 並重新建立容器。僅儲存在此瀏覽器。",

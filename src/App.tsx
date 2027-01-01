@@ -9,6 +9,7 @@ import { useFleetAlerts } from "./hooks/useFleetAlerts";
 import { useBrowserAlerts } from "./hooks/useBrowserAlerts";
 import { useAppRoute, useRoute } from "./hooks/useRoute";
 import { useSmoothWheel } from "./hooks/useSmoothWheel";
+import { usePlugins } from "./hooks/usePlugins";
 import { fetchSparks, reorderSparks, fetchSettings, fetchHealth, fetchUpdateStatus } from "./api/client";
 import type { UpdateStatus } from "./api/types";
 import { AppSidebar } from "./components/shell/AppSidebar";
@@ -72,6 +73,8 @@ import {
   llmServerId,
   llmServerIdOf,
   TRAINING_ID,
+  pluginId,
+  pluginNameOf,
   benchId,
   benchTypeOf,
   idToPath,
@@ -82,6 +85,8 @@ import { TokensPage } from "./components/TokensPage/TokensPage";
 import { CostPage } from "./components/CostPage/CostPage";
 import { ApiKeysPage } from "./components/ApiKeysPage/ApiKeysPage";
 import { TrainingPage } from "./components/TrainingPage/TrainingPage";
+import { PluginPage, PluginsLoadFailed } from "./components/PluginPage/PluginPage";
+import { PluginIcon } from "./components/PluginPage/PluginIcon";
 import { EnergyPage } from "./components/EnergyPage/EnergyPage";
 import { TempsPage } from "./components/TempsPage/TempsPage";
 import { ActivityPage } from "./components/ActivityPage/ActivityPage";
@@ -306,6 +311,13 @@ function DashboardApp() {
   const isOverview = activeId === OVERVIEW_ID;
   const apiKeysEnabled = settings?.apiKeysEnabled === true;
   const trainingEnabled = settings?.trainingProgressEnabled === true;
+  const pluginsEnabled = settings?.pluginsEnabled === true;
+  const { plugins, failed: pluginsFailed } = usePlugins(pluginsEnabled);
+  const pluginPages = useMemo(() => (plugins ?? []).filter((plugin) => plugin.page), [plugins]);
+  const pluginName = pluginNameOf(activeId);
+  const activePlugin = pluginPages.find((plugin) => plugin.name === pluginName);
+  const stalePlugin =
+    pluginName != null && !activePlugin && settings != null && (!pluginsEnabled || plugins != null);
   const onPage = isPageId(activeId);
   const benchType = benchTypeOf(activeId);
   const hideWorkers = settings?.hideWorkers ?? false;
@@ -343,6 +355,11 @@ function DashboardApp() {
   useEffect(() => {
     if (staleSpark) replace(OVERVIEW_ID);
   }, [staleSpark, replace]);
+
+  // The same for a plugin that is unknown, broken or has no page.
+  useEffect(() => {
+    if (stalePlugin) replace(OVERVIEW_ID);
+  }, [stalePlugin, replace]);
 
   useEffect(() => {
     if (sparks.length > 0) setFallbackSparks([]);
@@ -599,8 +616,11 @@ function DashboardApp() {
     if (apiKeysEnabled) {
       cmds.push({ id: "nav:apikeys", group: t("commands.goTo"), label: t("nav.apiKeys"), hint: t("commands.page"), icon: <KeyIcon className="h-4 w-4" />, keywords: "api keys litellm virtual keys spend budget", run: () => navigate(API_KEYS_ID) });
     }
+    for (const plugin of pluginPages) {
+      cmds.push({ id: `nav:${pluginId(plugin.name)}`, group: t("commands.goTo"), label: plugin.title, hint: t("commands.page"), icon: <PluginIcon name={plugin.icon} className="h-4 w-4" />, keywords: `plugin ${plugin.name}`, run: () => navigate(pluginId(plugin.name)) });
+    }
     return cmds;
-  }, [displaySparks, displayActive, navigate, toggleSidebar, t, benchLabels, apiKeysEnabled, trainingEnabled]);
+  }, [displaySparks, displayActive, navigate, toggleSidebar, t, benchLabels, apiKeysEnabled, trainingEnabled, pluginPages]);
 
   return (
     <div className="min-h-screen text-text">
@@ -621,6 +641,7 @@ function DashboardApp() {
           authMode={authMode}
           showApiKeys={apiKeysEnabled}
           showTraining={trainingEnabled}
+          plugins={pluginPages}
           updateVersion={updateStatus?.updateAvailable ? updateStatus.latestVersion : null}
           onOpenUpdate={() => setShowUpdate(true)}
         />
@@ -696,6 +717,8 @@ function DashboardApp() {
                 apiKeysEnabled ? <ApiKeysPage /> : null
               ) : activeId === TRAINING_ID ? (
                 trainingEnabled ? <TrainingPage /> : null
+              ) : pluginName != null ? (
+                activePlugin ? <PluginPage plugin={activePlugin} /> : pluginsFailed ? <PluginsLoadFailed /> : null
               ) : activeId === ENERGY_ID ? (
                 <EnergyPage sparks={displaySparks} settings={settings} onSelectSpark={navigate} />
               ) : activeId === TEMPS_ID ? (
@@ -773,6 +796,7 @@ function DashboardApp() {
         onOpenSettings={() => setShowSettings(true)}
         showApiKeys={apiKeysEnabled}
         showTraining={trainingEnabled}
+        plugins={pluginPages}
       />
       <InstallPrompt />
       <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} commands={paletteCommands} />

@@ -53,6 +53,7 @@ export interface RouteActions {
  *   /tokens /energy /activity /security → dedicated pages
  *   /spark/:id             → Spark detail page
  *   /bench/:type           → benchmark page
+ *   /plugins/:name         → page of a plugin
  *   /showcase/:id          → full-screen showcase (handled separately via useAppRoute)
  *   /kiosk                 → wall display (handled separately via useAppRoute)
  *
