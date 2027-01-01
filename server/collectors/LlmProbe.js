@@ -4,7 +4,7 @@
  *
  * Ported from legacy `probeLlamaServerType` and `_getLlamaMetricsFor`.
  */
-import { LLM_PROBE_TIMEOUT_MS } from "../config.js";
+import { LLM_PROBE_TIMEOUT_MS, POLL_INTERVAL_LLM } from "../config.js";
 import { classifyHostScope } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
 import { openSshLlmTunnel } from "./llmTunnel.js";
@@ -335,6 +335,7 @@ export class LlmProbe {
     this.lastIterSum = null;
     this.lastRadianceSteps = null;
     this.lastProbeTime = 0;
+    this.pollIntervalMs = POLL_INTERVAL_LLM;
 
     // Cumulative total output tokens (generation) as reported by the LLM server
     this.totalOutputTokens = 0;
@@ -574,6 +575,7 @@ export class LlmProbe {
   async _probeOnce() {
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
+    this.counterMeasurementValid = undefined;
     this.measurementValid = true;
     this.measurementError = null;
     this.decodeActive = false;
@@ -1062,11 +1064,19 @@ export class LlmProbe {
     if (typeof ownedBy === "string" && /^dsgb10$/i.test(ownedBy)) return "pico";
     if (typeof ownedBy === "string" && /^ferrite$/i.test(ownedBy)) {
       try {
+        const health = await this._readRelayHealth();
+        if (health.isRelay) return "relay";
+      } catch {
+        // A known Relay must stay on its invalidation path during a failed rediscovery.
+        if (this.backendType === "relay") return "relay";
+      }
+      try {
         const res = await this._fetch(`${this.baseUrl}/metrics`);
         if (res.ok && LlmProbe._metricsLookLikeRelay(await res.text())) return "relay";
       } catch {
         // Older Ferrite servers have no telemetry; the model owner alone is ambiguous.
       }
+      if (this.backendType === "relay") return "relay";
     }
     // LM Studio first: it answers 200 + JSON on every path, so the heuristic
     // probes below (notably SGLang's /server_info) would misfire on it.
@@ -1510,14 +1520,7 @@ export class LlmProbe {
     this._clearEngineMemory();
 
     if (this.backendType === "relay") {
-      try {
-        const res = await this._fetch(`${this.baseUrl}/metrics`);
-        this._noteAuthStatus(res.status);
-        if (res.ok) this._applyRelayMetrics(await res.text(), dtSec);
-        else this._clearRelayMetrics(`metrics endpoint answered ${res.status}`);
-      } catch {
-        this._clearRelayMetrics("metrics request failed");
-      }
+      await this._probeRelayMetrics(dtSec);
       return this._getSnapshot();
     }
 
@@ -1873,7 +1876,8 @@ export class LlmProbe {
           const txt = await metricsRes.text();
           if (LlmProbe._metricsLookLikeRelay(txt)) {
             this.backendType = "relay";
-            this._applyRelayMetrics(txt, dtSec);
+            await this._probeRelayMetrics(dtSec, txt);
+            return this._getSnapshot();
           } else if (
             this.backendType === "ds4" ||
             LlmProbe._metricsLookLikeDs4(txt)
@@ -2397,7 +2401,7 @@ export class LlmProbe {
    * stats were unreadable are not read as one interval's rate.
    * @param {string} reason
    */
-  _markUnmeasured(reason, { reseed = true } = {}) {
+  _markUnmeasured(reason, { reseed = true, countersValid = false } = {}) {
     if (this.backendType === "basalt") {
       this._basaltWindows.clear();
       this.completedDecodeTps = null;
@@ -2414,6 +2418,7 @@ export class LlmProbe {
     this.prefillProgressTokens = null;
     this.generationProgressTokens = null;
     this.measurementValid = false;
+    this.counterMeasurementValid = countersValid;
     this.measurementError = reason;
     this.generationTps = 0;
     this.prefillTps = 0;
@@ -2476,7 +2481,7 @@ export class LlmProbe {
     // Engines with a batched-prefill counter, in both this sample and the last one.
     const pairs = why ? [] : names.filter((n) => now[n].prefill != null && before[n].prefill != null);
     if (why) {
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
@@ -2489,6 +2494,7 @@ export class LlmProbe {
       }
     }
     this.totalOutputTokens = names.reduce((a, n) => a + now[n].out, 0);
+    this.counterMeasurementValid = true;
 
     const total = (key, list = names) => {
       const vals = list.map((n) => now[n][key]);
@@ -2538,7 +2544,7 @@ export class LlmProbe {
     this._splashBase = { out: decoded, in: computed };
     if (why) {
       // No rate on this poll, and it says so; the next one measures against these counters.
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
@@ -2546,6 +2552,7 @@ export class LlmProbe {
       if (computed != null && before.in != null) this.prefillTps = Math.round(((computed - before.in) / dtSec) * 100) / 100;
     }
     this.totalOutputTokens = decoded;
+    this.counterMeasurementValid = true;
 
     const reused = this._getPromMetric(txt, "splash_cache_reused_tokens_total");
     // The token ledger wants the full prompt: computed plus cache-served.
@@ -2604,13 +2611,14 @@ export class LlmProbe {
     this._ignisBase = { out: decoded };
     if (why) {
       // No rate on this poll, and it says so; the next one measures against these counters.
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
       this.generationTps = Math.round(((decoded - before.out) / dtSec) * 100) / 100;
     }
     this.totalOutputTokens = decoded;
+    this.counterMeasurementValid = true;
 
     // Scheduler gauges are labelled by state.
     const running = this._getPromMetricLabeled(txt, "ignis_scheduler_requests", "state", "running");
@@ -2644,12 +2652,55 @@ export class LlmProbe {
     return /(?:^|\n)relay_(?:generation_tokens_total|prompt_tokens_total|requests_running)(?:\{|\s)/m.test(txt);
   }
 
+  async _readRelayHealth() {
+    const res = await this._fetch(`${this.baseUrl}/health`);
+    this._noteAuthStatus(res.status);
+    const data = await res.json();
+    const isRelay = data?.engine === "relay";
+    return {
+      isRelay,
+      healthy: res.ok && isRelay && data.engine_state === "running",
+      status: res.status,
+    };
+  }
+
+  async _probeRelayMetrics(dtSec, text = null) {
+    try {
+      const health = await this._readRelayHealth();
+      this._relayHealthy = health.healthy;
+      if (!health.healthy) {
+        this._clearRelayMetrics(`Relay worker health failed (${health.status})`);
+        return;
+      }
+    } catch {
+      this._relayHealthy = false;
+      this._clearRelayMetrics("Relay health request failed");
+      return;
+    }
+    try {
+      if (text == null) {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        this._noteAuthStatus(res.status);
+        if (!res.ok) {
+          this._clearRelayMetrics(`metrics endpoint answered ${res.status}`);
+          return;
+        }
+        text = await res.text();
+      }
+      this._applyRelayMetrics(text, dtSec);
+    } catch {
+      this._clearRelayMetrics("Relay metrics request failed");
+    }
+  }
+
   _clearRelayMetrics(reason) {
     this._relayWindow = null;
     this._relayCompletedRates = null;
     this.engineInstanceId = null;
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
+    this.lastCompletedDecodeTps = null;
+    this.lastCompletedPrefillTps = null;
     this.perStreamTps = null;
     this.prefillSecondsTotal = null;
     this.decodeSecondsTotal = null;
@@ -2666,6 +2717,7 @@ export class LlmProbe {
     this.slotsTotal = 0;
     this.kvCacheUsage = null;
     this._clearKvPool();
+    this.perStreamPrefillTps = null;
     this._markUnmeasured(reason);
   }
 
@@ -2697,19 +2749,19 @@ export class LlmProbe {
     const decoding = read("requests_decoding");
     const liveFields = [current.liveGenerated, current.liveComputed, prefilling, decoding];
     const hasLive = liveFields.every((value) => value != null);
-    if (!hasLive && liveFields.some((value) => value != null)) {
-      this._clearRelayMetrics("metrics missing Relay live counters or phase gauges");
-      return;
-    }
     const previous = this._relayWindow;
+    const maxGapSec = Math.max(10, 2 * this.pollIntervalMs / 1000 + LLM_PROBE_TIMEOUT_MS / 1000);
     const validWindow = previous != null && previous.identity === identity &&
-      !this._seedNext && dtSec > 0 && dtSec < 10 &&
-      output >= previous.output && prompt >= previous.prompt;
+      !this._seedNext && dtSec > 0 && dtSec <= maxGapSec &&
+      output >= previous.output && prompt >= previous.prompt &&
+      (!hasLive || (previous.liveGenerated != null && previous.liveComputed != null &&
+        current.liveGenerated >= previous.liveGenerated && current.liveComputed >= previous.liveComputed));
     this._seedNext = false;
     this._relayWindow = current;
     this.engineInstanceId = identity;
     this.totalOutputTokens = output;
     this.totalPromptTokens = prompt;
+    this.counterMeasurementValid = true;
     this.totalCachedTokens = current.cached;
     this.requestsRunning = read("requests_running");
     this.requestsWaiting = read("requests_waiting");
@@ -2724,18 +2776,25 @@ export class LlmProbe {
       ? this.mtpAcceptedTotal / this.mtpDraftedTotal : null;
     this.kvCacheUsage = null;
     this._clearKvPool();
+    for (const field of [
+      "ttftP95Seconds", "itlP95Seconds", "e2eP95Seconds", "preemptionsTotal",
+      "ttftSeconds", "ttftSecondsTotal", "ttftCountTotal", "latencySecondsTotal",
+      "latencyCountTotal", "tpotSecondsTotal", "tpotCountTotal", "prefillCountTotal",
+      "decodeCountTotal", "decodeRoundsTotal",
+      "requestLatencySeconds", "prefillP95Seconds", "decodeP95Seconds",
+      "clientDisconnectionsTotal", "inFlightSeconds",
+    ]) this[field] = null;
     this.prefixCacheHitRate = current.cached != null && prompt > 0
       ? current.cached / prompt : null;
     const delta = (key) => validWindow && current[key] != null &&
       previous[key] != null && current[key] >= previous[key]
       ? current[key] - previous[key] : null;
-    const generated = delta("output");
     const computed = delta("computed");
     const cached = delta("cached");
     const prefillSeconds = delta("prefillSeconds");
     const decodeSeconds = delta("decodeSeconds");
     const decodeTokens = delta("decodeTokens");
-    this.generationTps = generated == null ? 0 : generated / dtSec;
+    this.generationTps = 0;
     this.generationTpsSource = "window";
     if (!validWindow) this._relayCompletedRates = null;
     const rates = this._relayCompletedRates ??= {};
@@ -2751,14 +2810,17 @@ export class LlmProbe {
     }
     const prefill = rates.prefill && now - rates.prefill.at < 20_000 ? rates.prefill : null;
     const decode = rates.decode && now - rates.decode.at < 20_000 ? rates.decode : null;
-    this.completedPrefillTps = prefill?.computed ?? null;
-    this.completedDecodeTps = decode?.rate ?? null;
-    this.prefillTps = this.completedPrefillTps ?? 0;
-    this.prefillTpsSource = prefill == null ? null : "completed-split";
-    this.cachedPrefillTps = prefill?.cached ?? null;
-    this.uncachedPrefillTps = this.completedPrefillTps;
-    this.perStreamTps = this.completedDecodeTps;
+    this.lastCompletedPrefillTps = prefill?.computed ?? null;
+    this.lastCompletedDecodeTps = decode?.rate ?? null;
+    this.completedPrefillTps = null;
+    this.completedDecodeTps = null;
+    this.prefillTps = 0;
+    this.prefillTpsSource = null;
+    this.cachedPrefillTps = null;
+    this.uncachedPrefillTps = null;
+    this.perStreamTps = null;
     this.prefillActive = hasLive && prefilling > 0;
+    this.perStreamPrefillTps = null;
     this.decodeActive = hasLive && decoding > 0;
     if (hasLive) {
       const liveGenerated = delta("liveGenerated");
@@ -2768,10 +2830,10 @@ export class LlmProbe {
       this.prefillTpsSource = "live";
       this.cachedPrefillTps = null;
       this.uncachedPrefillTps = null;
-      this.perStreamTps = this.decodeActive ? null : this.completedDecodeTps;
     }
-    this.measurementValid = true;
-    this.measurementError = null;
+    this.measurementValid = hasLive && validWindow;
+    this.measurementError = this.measurementValid ? null :
+      hasLive ? "No valid Relay live counter window" : "Relay live counters or phase gauges unavailable";
   }
 
   // ─── infernix (the infernix engine) ────────────────────────────
@@ -4924,21 +4986,26 @@ export class LlmProbe {
     }
     const prev = this._mlxServeLive;
     const cur = { gen, prefill: prefillDone + prefillLive };
+    const output = this._getVllmMetric(txt, "generation_tokens_total");
+    const prompt = this._getVllmMetric(txt, "prompt_tokens_total");
+    const countersValid = Number.isFinite(output) && output >= 0 &&
+      Number.isFinite(prompt) && prompt >= 0;
+    this.counterMeasurementValid = countersValid;
     // Three states look the same arithmetically and are all "we do not know this interval's
     // rate" — not an engine that produced nothing. Reporting 0 would also overwrite the rates
     // _applyVllmMetrics just computed, so an unmeasured poll has to say so, as the Locals and
     // Splash readers do, and the cards, the rail and Prometheus then show "—" with the reason.
     if (!prev) {
-      this._markUnmeasured("first mlx-serve sample; no earlier one to measure against", { reseed: false });
+      this._markUnmeasured("first mlx-serve sample; no earlier one to measure against", { reseed: false, countersValid });
       this._mlxServeLive = cur;
       return;
     }
     if (cur.gen < prev.gen || cur.prefill < prev.prefill) {
-      this._markUnmeasured("mlx-serve counters went backwards; the engine restarted");
+      this._markUnmeasured("mlx-serve counters went backwards; the engine restarted", { countersValid });
       return; // _markUnmeasured cleared the baseline: the next poll re-seeds it.
     }
     if (!(dtSec > 0 && dtSec < 10)) {
-      this._markUnmeasured("no mlx-serve sample within 10 s to measure against", { reseed: false });
+      this._markUnmeasured("no mlx-serve sample within 10 s to measure against", { reseed: false, countersValid });
       this._mlxServeLive = cur;
       return;
     }
@@ -6436,7 +6503,7 @@ export class LlmProbe {
     const metricsLive = this.serverIsOpenAI !== null && this.authOpen !== false;
     return {
       port: this.port,
-      available: metricsLive,
+      available: metricsLive && (this.backendType !== "relay" || this._relayHealthy !== false),
       via: this._tunnel ? "ssh-tunnel" : "direct",
       backend: this.backendType,
       modelId: this.modelId || (this.models.length > 0 ? this.models[0] : null),
@@ -6482,6 +6549,11 @@ export class LlmProbe {
       prefillTps: this.prefillTps,
       ...(this.completedDecodeTps != null ? { completedDecodeTps: this.completedDecodeTps } : {}),
       ...(this.completedPrefillTps != null ? { completedPrefillTps: this.completedPrefillTps } : {}),
+      ...(this.backendType === "relay" ? {
+        pollIntervalMs: this.pollIntervalMs,
+        lastCompletedDecodeTps: this.lastCompletedDecodeTps ?? null,
+        lastCompletedPrefillTps: this.lastCompletedPrefillTps ?? null,
+      } : {}),
       decodeActive: this.decodeActive === true,
       generationTpsSource: this.generationTpsSource,
       prefillActive: this.prefillActive === true,
@@ -6547,6 +6619,7 @@ export class LlmProbe {
       prefillP95Seconds: this.prefillP95Seconds,
       decodeP95Seconds: this.decodeP95Seconds,
       measurementValid: this.measurementValid,
+      counterMeasurementValid: this.counterMeasurementValid,
       measurementError: this.measurementError,
       posture: this._buildPosture(),
       error: this.error,

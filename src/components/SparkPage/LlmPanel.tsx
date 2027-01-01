@@ -434,7 +434,8 @@ export function LlmPanel({
   const isStrata = llm?.backend === "strata";
   const isTensorFold = llm?.backend === "tensorfold";
   const isRelay = llm?.backend === "relay";
-  const completedStreamRate = isTensorFold || (isRelay && !llm?.decodeActive);
+  const completedStreamRate = isTensorFold || isRelay;
+  const streamRate = isRelay ? llm?.lastCompletedDecodeTps : llm?.perStreamTps;
   const isPico = llm?.backend === "pico";
   const sampledDecode = llm?.generationTpsSource === "probe-sample";
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
@@ -850,14 +851,14 @@ export function LlmPanel({
                   {t("llm.sampled")}
                 </span>
               )}
-              {measured && llm?.perStreamTps != null && (
+              {(measured || (isRelay && llm?.counterMeasurementValid === true)) && streamRate != null && (
                 <span
                   className="sp-avg mono"
                   title={completedStreamRate
                     ? t("llm.completedDecodeHelp")
                     : t("llm.perStreamHelp")}
                 >
-                  {completedStreamRate ? t("llm.completedDecodeRate", { rate: fmtTps(llm.perStreamTps) }) : t("llm.perStream", { rate: fmtTps(llm.perStreamTps) })}
+                  {completedStreamRate ? t("llm.completedDecodeRate", { rate: fmtTps(streamRate) }) : t("llm.perStream", { rate: fmtTps(streamRate) })}
                 </span>
               )}
               {!measured && (
@@ -901,6 +902,11 @@ export function LlmPanel({
               </div>
               <TrendLine data={prefillHistory} height={44} color="var(--color-info)" />
               {prefillAvg != null && <span className="sp-avg mono">{t("llm.average", { value: fmtAvg(prefillAvg) })}</span>}
+              {isRelay && llm?.counterMeasurementValid === true && llm.lastCompletedPrefillTps != null && (
+                <span className="sp-avg mono" title={t("llm.completedPrefillHelp")}>
+                  {t("llm.completedDecodeRate", { rate: fmtTps(llm.lastCompletedPrefillTps) })}
+                </span>
+              )}
               {isStrata && prefillTps > 0 && <span className="sp-avg">{t("llm.lastReportedMean")}</span>}
               {(isTensorFold || isPico) && !completedPrefill && prefillTps <= 0 && !llm?.prefillActive && (
                 <span className="sp-avg">{t("llm.notMeasuredLive")}</span>

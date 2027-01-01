@@ -1328,7 +1328,10 @@ export class SparkMonitor {
         case "llm":
           // Probe all ports in parallel
           result = await Promise.all(
-            Array.from(this.llmProbes.values()).map((probe) => probe.probe())
+            Array.from(this.llmProbes.values()).map((probe) => {
+              probe.pollIntervalMs = this.pollIntervalMs("llm");
+              return probe.probe();
+            })
           );
           break;
         case "comfy":

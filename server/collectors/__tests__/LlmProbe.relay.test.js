@@ -21,7 +21,7 @@ function metrics(overrides = {}) {
     .map(([name, value]) => `relay_${name} ${value}`).join("\n");
 }
 
-function server(body, owner = "ferrite") {
+function server(body, owner = "ferrite", healthStatus = 200) {
   return async (url) => {
     if (String(url).endsWith("/v1/models")) {
       return { ok: true, status: 200, json: async () => ({
@@ -30,6 +30,11 @@ function server(body, owner = "ferrite") {
     }
     if (String(url).endsWith("/metrics")) {
       return { ok: body != null, status: body == null ? 404 : 200, text: async () => body };
+    }
+    if (String(url).endsWith("/health")) {
+      return { ok: healthStatus === 200, status: healthStatus, json: async () => ({
+        engine: "relay", engine_state: healthStatus === 200 ? "running" : "dead",
+      }) };
     }
     return { ok: false, status: 404, json: async () => ({}), text: async () => "" };
   };
@@ -73,7 +78,9 @@ test("Relay reports aggregate live prefill then decode without waiting for compl
   }), 2);
   assert.equal(probe.generationTps, 0);
   assert.equal(probe.totalOutputTokens, 300);
-  assert.equal(probe.perStreamTps, 90);
+  assert.equal(probe.perStreamTps, null);
+  assert.equal(probe.lastCompletedDecodeTps, 90);
+  assert.equal(probe.completedDecodeTps, null);
 });
 
 test("Relay live counter resets, engine restarts and missing phases never create rate spikes", () => {
@@ -93,12 +100,12 @@ test("Relay live counter resets, engine restarts and missing phases never create
   assert.equal(probe.generationTps, 0);
 });
 
-test("Relay is identified by metrics on legacy Ferrite cards, not generic ownership", async () => {
+test("Relay is identified by health on Ferrite cards even with metrics disabled", async () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
   probe._fetch = server(metrics());
   assert.equal(await probe._classifyOpenAIBackend("ferrite"), "relay");
   probe._fetch = server(null);
-  assert.notEqual(await probe._classifyOpenAIBackend("ferrite"), "relay");
+  assert.equal(await probe._classifyOpenAIBackend("ferrite"), "relay");
   assert.equal(await probe._classifyOpenAIBackend("relay"), "relay");
 });
 
@@ -139,7 +146,7 @@ test("Relay normalizes totals, slots and queue without fabricating cache occupan
   assert.equal(probe._getSnapshot().contextLength, 1048576);
 });
 
-test("Relay reports completed-window throughput and timed stream rates separately", () => {
+test("Relay without live counters holds timed completed subtitles, never polling-window throughput", () => {
   const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
   probe._applyRelayMetrics(metrics(), 2);
   probe._applyRelayMetrics(metrics({
@@ -147,12 +154,15 @@ test("Relay reports completed-window throughput and timed stream rates separatel
     cached_prompt_tokens_total: 400, prefill_tokens_total: 1600,
     decode_tokens_total: 270, prefill_seconds_total: 2.2, decode_seconds_total: 5,
   }), 2);
-  assert.equal(probe.generationTps, 100);
-  assert.ok(Math.abs(probe.prefillTps - 4000) < 1e-8);
-  assert.equal(probe.completedDecodeTps, 90);
-  assert.ok(Math.abs(probe.completedPrefillTps - 4000) < 1e-8);
-  assert.ok(Math.abs(probe.cachedPrefillTps - 1000) < 1e-8);
-  assert.equal(probe.prefillTpsSource, "completed-split");
+  assert.equal(probe.generationTps, 0);
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.counterMeasurementValid, true);
+  assert.equal(probe.prefillTps, 0);
+  assert.equal(probe.lastCompletedDecodeTps, 90);
+  assert.ok(Math.abs(probe.lastCompletedPrefillTps - 4000) < 1e-8);
+  assert.equal(probe.completedDecodeTps, null);
+  assert.equal(probe.completedPrefillTps, null);
+  assert.equal(probe.prefillTpsSource, null);
   assert.equal(probe.prefillActive, false);
 });
 
@@ -167,7 +177,8 @@ test("Relay re-seeds on restart even when new counters are larger", () => {
   probe._applyRelayMetrics(metrics({
     process_start_time_seconds: 200, generation_tokens_total: 1100,
   }), 2);
-  assert.equal(probe.generationTps, 50);
+  assert.equal(probe.generationTps, 0);
+  assert.equal(probe.measurementValid, false);
 });
 
 test("Relay missing or failed metrics clear measurements and reseed recovery", async () => {
@@ -180,7 +191,8 @@ test("Relay missing or failed metrics clear measurements and reseed recovery", a
   assert.equal(probe.totalOutputTokens, null);
   assert.equal(probe.requestsRunning, null);
   probe._applyRelayMetrics(metrics({ generation_tokens_total: 300 }), 2);
-  assert.equal(probe.measurementValid, true);
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.counterMeasurementValid, true);
   assert.equal(probe.generationTps, 0);
   probe._applyRelayMetrics(metrics({ generation_tokens_total: null }), 2);
   assert.equal(probe.measurementValid, false);
@@ -208,10 +220,105 @@ test("Relay completed rates survive idle polls briefly and expire without new co
   now += 2000;
   probe._applyRelayMetrics(completed, 2);
   assert.equal(probe.generationTps, 0);
-  assert.equal(probe.perStreamTps, 90);
-  assert.ok(Math.abs(probe.prefillTps - 4000) < 1e-8);
+  assert.equal(probe.perStreamTps, null);
+  assert.equal(probe.lastCompletedDecodeTps, 90);
+  assert.ok(Math.abs(probe.lastCompletedPrefillTps - 4000) < 1e-8);
   now += 20_000;
   probe._applyRelayMetrics(completed, 2);
   assert.equal(probe.perStreamTps, null);
+  assert.equal(probe.lastCompletedDecodeTps, null);
   assert.equal(probe.prefillTpsSource, null);
+});
+
+test("Relay live windows are unmeasured on seeding, restart, interruption and reset", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+  const sample = (overrides = {}) => probe._applyRelayMetrics(liveMetrics({
+    requests_decoding: 4, ...overrides,
+  }), 2);
+  sample();
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.counterMeasurementValid, true);
+  sample({ live_generation_tokens_total: 300 });
+  assert.equal(probe.measurementValid, true);
+  assert.equal(probe.generationTps, 100);
+  sample({ live_generation_tokens_total: 10 });
+  assert.equal(probe.measurementValid, false);
+  sample({ process_start_time_seconds: 200, live_generation_tokens_total: 500 });
+  assert.equal(probe.measurementValid, false);
+  probe._clearRelayMetrics("failed scrape");
+  sample({ process_start_time_seconds: 200, live_generation_tokens_total: 700 });
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.counterMeasurementValid, true);
+});
+
+test("Relay allows configured 10 and 60 second polls but reseeds a genuine gap", () => {
+  for (const interval of [10, 60]) {
+    const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+    probe.pollIntervalMs = interval * 1000;
+    probe._applyRelayMetrics(liveMetrics(), interval);
+    probe._applyRelayMetrics(liveMetrics({
+      live_generation_tokens_total: 500,
+      generation_tokens_total: 300, decode_tokens_total: 270, decode_seconds_total: 5,
+    }), interval + 0.1);
+    assert.equal(probe.measurementValid, true);
+    assert.equal(probe.generationTps, 400 / (interval + 0.1));
+    assert.equal(probe.lastCompletedDecodeTps, 90);
+    probe._applyRelayMetrics(liveMetrics({ live_generation_tokens_total: 900 }), interval * 3);
+    assert.equal(probe.measurementValid, false);
+  }
+});
+
+test("a dead Relay worker is unavailable even when models and metrics answer 200", async () => {
+  for (const backend of ["relay", "vllm"]) {
+    const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+    probe.serverIsOpenAI = true;
+    probe.backendType = backend;
+    probe._fetch = server(liveMetrics(), "ferrite", 503);
+    const snapshot = await probe._probeOpenAICompatible();
+    assert.equal(snapshot.backend, "relay");
+    assert.equal(snapshot.available, false);
+    assert.equal(snapshot.measurementValid, false);
+    assert.equal(snapshot.counterMeasurementValid, false);
+    assert.equal(snapshot.totalOutputTokens, null);
+    assert.equal(probe._relayWindow, null);
+  }
+});
+
+test("failed rediscovery preserves known Relay and recovered metrics re-seed", async () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+  probe.backendType = "relay";
+  probe._fetch = async () => { throw new Error("connection unavailable"); };
+  assert.equal(await probe._classifyOpenAIBackend("ferrite"), "relay");
+  probe._applyRelayMetrics(liveMetrics(), 2);
+  await probe._probeRelayMetrics(2);
+  assert.equal(probe.counterMeasurementValid, false);
+  probe._fetch = server(liveMetrics({ live_generation_tokens_total: 1000 }));
+  await probe._probeRelayMetrics(2);
+  assert.equal(probe.measurementValid, false);
+  assert.equal(probe.counterMeasurementValid, true);
+});
+
+test("Relay clears another backend's unsupported latencies and history overrides", () => {
+  const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+  Object.assign(probe, {
+    ttftP95Seconds: 1, e2eP95Seconds: 2, itlP95Seconds: 3, preemptionsTotal: 10,
+    latencySecondsTotal: 20, completedDecodeTps: 90, completedPrefillTps: 3000,
+  });
+  probe._applyRelayMetrics(liveMetrics(), 2);
+  probe._applyRelayMetrics(liveMetrics({
+    live_generation_tokens_total: 900, generation_tokens_total: 300,
+    decode_tokens_total: 270, decode_seconds_total: 5,
+  }), 2);
+  assert.equal(probe.generationTps, 400);
+  assert.equal(probe.lastCompletedDecodeTps, 90);
+  for (const field of [
+    "ttftP95Seconds", "e2eP95Seconds", "itlP95Seconds", "preemptionsTotal",
+    "latencySecondsTotal", "completedDecodeTps", "completedPrefillTps", "perStreamTps",
+  ]) assert.equal(probe[field], null, field);
+  probe._applyRelayMetrics(liveMetrics({
+    live_generation_tokens_total: 900, generation_tokens_total: 300,
+    decode_tokens_total: 270, decode_seconds_total: 5,
+  }), 2);
+  assert.equal(probe.generationTps, 0);
+  assert.equal(probe.completedDecodeTps, null);
 });

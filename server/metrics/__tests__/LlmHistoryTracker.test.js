@@ -142,3 +142,52 @@ test("an endpoint whose stats could not be read is a gap, not zeros", () => {
   const values = tracker.record(snap({}, { measurementValid: false }), 1_000, () => true);
   assert.deepEqual(values, {});
 });
+
+test("identity appearance, change and disappearance re-seed every cumulative history field", () => {
+  const tracker = createLlmHistoryTracker();
+  const sample = (identity, count) => snap({}, {
+    engineInstanceId: identity, totalOutputTokens: count,
+    totalPromptTokens: count * 2, decodeSecondsTotal: count / 10,
+  });
+  tracker.record(sample("A", 100), 1000);
+  const next = tracker.record(sample("A", 150), 3000);
+  assert.equal(next[llmKey(8888, "genTokens")], 50);
+  for (const [identity, count, at] of [["B", 1000, 5000], [null, 2000, 7000], ["C", 3000, 9000]]) {
+    const reset = tracker.record(sample(identity, count), at);
+    for (const field of ["genTokens", "promptTokens", "decodeSeconds"]) {
+      assert.equal(reset[llmKey(8888, field)], undefined);
+    }
+  }
+  assert.equal(tracker.record(sample("C", 3010), 11000)[llmKey(8888, "genTokens")], 10);
+});
+
+test("fresh counters remain usable while the rate is unmeasured", () => {
+  const tracker = createLlmHistoryTracker();
+  tracker.record(snap({}, { measurementValid: false, counterMeasurementValid: true }), 1000);
+  const values = tracker.record(snap({}, {
+    measurementValid: false, counterMeasurementValid: true, totalOutputTokens: 150,
+  }), 3000);
+  assert.equal(values[llmKey(8888, "genTokens")], 50);
+  assert.equal(values[llmKey(8888, "decodeActive")], undefined);
+});
+
+test("Relay history allows the configured 60 second cadence with polling jitter", () => {
+  const tracker = createLlmHistoryTracker();
+  const sample = (count) => snap({}, {
+    backend: "relay", pollIntervalMs: 60000, totalOutputTokens: count,
+  });
+
+  test("valid gauges survive a failed counter read, which re-seeds counter history", () => {
+    const tracker = createLlmHistoryTracker();
+    tracker.record(snap(), 1000);
+    const gauges = tracker.record(snap({}, {
+      counterMeasurementValid: false, totalOutputTokens: 10000,
+    }), 3000);
+    assert.equal(gauges[llmKey(8888, "requestsRunning")], 2);
+    assert.equal(gauges[llmKey(8888, "genTokens")], undefined);
+    assert.equal(tracker.record(snap({}, { totalOutputTokens: 1000 }), 5000)[llmKey(8888, "genTokens")], undefined);
+  });
+  tracker.record(sample(100), 1000);
+  assert.equal(tracker.record(sample(150), 61100)[llmKey(8888, "genTokens")], 50);
+  assert.equal(tracker.record(sample(500), 300000)[llmKey(8888, "genTokens")], undefined);
+});

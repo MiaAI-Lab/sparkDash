@@ -985,6 +985,21 @@ test("Relay identity changes rebase energy token accounting even when counters g
   assert.equal(tracker.snapshot(6_000).outputTokens24h, 60);
 });
 
+test("energy token accounting accepts fresh counters with unknown rates, not failed reads", () => {
+  const tracker = new FleetEnergyTracker(noTimerOptions());
+  const snapshots = (outputTokens, valid) => {
+    const rows = fleetSnapshots(100, { outputTokens });
+    rows[0].metrics.llm[0].measurementValid = false;
+    rows[0].metrics.llm[0].counterMeasurementValid = valid;
+    return rows;
+  };
+  tracker.record(snapshots(100, true), 0);
+  tracker.record(snapshots(150, true), 2000);
+  tracker.record(snapshots(10000, false), 4000);
+  tracker.record(snapshots(550, true), 6000);
+  assert.equal(tracker.snapshot(6000).outputTokens24h, 450);
+});
+
 test("Wh per output token excludes token intervals without full-fleet power coverage", () => {
   const tracker = new FleetEnergyTracker(noTimerOptions());
   tracker.record(fleetSnapshots(100, { outputTokens: 100 }), 0);

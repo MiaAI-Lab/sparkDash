@@ -312,6 +312,9 @@ function SparkCardImpl({
   const showTps = role !== "worker" && !!llm;
   const isStrata = llm?.backend === "strata";
   const isTensorFold = llm?.backend === "tensorfold";
+  const isRelay = llm?.backend === "relay";
+  const completedStreamRate = isTensorFold || isRelay;
+  const streamRate = isRelay ? llm?.lastCompletedDecodeTps : llm?.perStreamTps;
   // Pico publishes counters only on a front end that serves /metrics; without them a 0 is not a
   // measurement, so the card shows no figure rather than a measured-looking zero.
   const isPico = llm?.backend === "pico";
@@ -685,7 +688,7 @@ function SparkCardImpl({
                     : undefined
                 }
               >
-                <div className="eyebrow" title={isTensorFold ? t("card.decodeAggregateHelp") : undefined}>{isTensorFold ? t("card.decodeAggregate") : t("card.decode")}</div>
+                <div className="eyebrow" title={completedStreamRate ? t("card.decodeAggregateHelp") : undefined}>{completedStreamRate ? t("card.decodeAggregate") : t("card.decode")}</div>
                 {llm.measurementValid === false ? (
                   <div className="big-num ov-tps__num" title={llm.measurementError ?? t("card.statsCouldNotBeRead")}>—</div>
                 ) : isStrata && llm.decodeActive && llm.generationTps <= 0 ? (
@@ -699,14 +702,14 @@ function SparkCardImpl({
                   <div className="big-num ov-tps__num">{llm.generationTps.toFixed(1)}<small>{t("card.tokPerSecond")}</small></div>
                 )}
                 {isStrata && llm.generationTpsSource === "slot-mean" && <small className="text-muted">{t("card.activeSlotMean")}</small>}
-                {llm.measurementValid !== false && llm.perStreamTps != null && (
+                {(llm.measurementValid !== false || (isRelay && llm.counterMeasurementValid === true)) && streamRate != null && (
                   <small
                     className="text-muted"
-                    title={isTensorFold
+                    title={completedStreamRate
                       ? t("card.completedDecodeHelp")
                       : t("card.perStreamDecodeHelp")}
                   >
-                    {isTensorFold ? t("card.completedDecodeRate", { value: llm.perStreamTps.toFixed(1) }) : t("card.tokPerSecondPerStream", { value: llm.perStreamTps.toFixed(1) })}
+                    {completedStreamRate ? t("card.completedDecodeRate", { value: streamRate.toFixed(1) }) : t("card.tokPerSecondPerStream", { value: streamRate.toFixed(1) })}
                   </small>
                 )}
               </div>
@@ -731,6 +734,11 @@ function SparkCardImpl({
                   <div className="big-num ov-tps__num">{Math.round(llm.prefillTps).toLocaleString()}<small>{t("card.tokPerSecond")}</small></div>
                 )}
                 {isTensorFold && !completedPrefill && llm.prefillTps <= 0 && <small className="text-muted">{t("card.notMeasuredLive")}</small>}
+                {isRelay && llm.counterMeasurementValid === true && llm.lastCompletedPrefillTps != null && (
+                  <small className="text-muted" title={t("card.completedPrefillHelp")}>
+                    {t("card.completedDecodeRate", { value: llm.lastCompletedPrefillTps.toFixed(1) })}
+                  </small>
+                )}
                 {llm.measurementValid !== false && completedPrefill && (
                   <small className="text-muted" title={t("card.completedPrefillHelp")}>
                     {llm.prefillTpsSource === "completed-split"

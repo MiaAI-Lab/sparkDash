@@ -307,7 +307,8 @@ function tokenObservations(snapshots, atMs, nodeIdSet) {
       const port = ports[index];
       if (
         entry?.available !== true ||
-        entry.measurementValid === false ||
+        entry.counterMeasurementValid === false ||
+        (entry.measurementValid === false && entry.counterMeasurementValid !== true) ||
         !validNonnegativeSafeInteger(port) ||
         !validNonnegativeSafeInteger(entry.totalOutputTokens)
       ) {

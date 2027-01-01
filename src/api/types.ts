@@ -685,6 +685,10 @@ export interface LlmMetrics {
   available: boolean;
   /** False when the endpoint answered but this poll's stats could not be read: its rates are unknown, not zero. */
   measurementValid?: boolean;
+  /** Fresh cumulative counters can be valid even when the rate window is unseeded. */
+  counterMeasurementValid?: boolean;
+  /** Configured collector cadence, used to bound Relay counter history gaps. */
+  pollIntervalMs?: number;
   /** Why the last poll's stats could not be read; null while they can. */
   measurementError?: string | null;
   backend: "vllm" | "llama.cpp" | "sglang" | "lmstudio" | "ollama" | "ds4" | "exl3" | "rexl3" | "q27" | "tensorfold" | "freetoken" | "radiance" | "strata" | "flare" | "locals" | "splash" | "pico" | "ignis" | "infernix" | "basalt" | "relay" | "lemonade" | "dgpp" | "llama-swap" | null;
@@ -710,6 +714,9 @@ export interface LlmMetrics {
   generationTps: number;
   /** History-only output tokens per second of completed request decode time. */
   completedDecodeTps?: number;
+  /** Held completed rates for subtitles only; never override live history. */
+  lastCompletedDecodeTps?: number | null;
+  lastCompletedPrefillTps?: number | null;
   /** How generationTps was measured when a backend exposes a fallback. */
   generationTpsSource?: "window" | "slot-mean" | "probe-sample" | "dashboard-stream" | null;
   /**

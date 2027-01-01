@@ -15,7 +15,7 @@ function delta(current, previous) {
 
 /** Live gauges plus per-sample counter deltas for each configured LLM port. */
 export function createLlmHistoryTracker() {
-  /** @type {Map<string, Map<number, { prev: Record<string, number|null>, at: number }>>} */
+  /** @type {Map<string, Map<number, { prev: Record<string, number|null>, at: number, identity: string|null }>>} */
   const units = new Map();
 
   return {
@@ -42,43 +42,54 @@ export function createLlmHistoryTracker() {
           !Number.isInteger(port) ||
           !configured.includes(port) ||
           entry?.available !== true ||
-          entry?.measurementValid === false
+          (entry?.measurementValid === false && entry?.counterMeasurementValid !== true)
         ) {
           return;
         }
+        const identity = typeof entry.engineInstanceId === "string" ? entry.engineInstanceId : null;
         let state = ports.get(port);
         if (!state) {
-          state = { prev: {}, at: atMs };
+          state = { prev: {}, at: atMs, identity };
           ports.set(port, state);
         }
         // Seed after a gap instead of reporting it as one interval.
-        const gap = !finite(state.at) || atMs - state.at > MAX_GAP_MS;
+        const maxGapMs = entry.backend === "relay" && finite(entry.pollIntervalMs) && entry.pollIntervalMs > 0
+          ? Math.max(MAX_GAP_MS, 2 * entry.pollIntervalMs + 10_000) : MAX_GAP_MS;
+        const gap = !finite(state.at) || atMs - state.at > maxGapMs ||
+          state.identity !== identity;
+        state.identity = identity;
         state.at = atMs;
 
         const set = (name, value) => {
           if (finite(value)) out[llmKey(port, name)] = value;
         };
 
-        set("perStreamTps", entry.perStreamTps);
-        const running = entry.slots?.running ?? entry.requestsRunning;
-        const waiting = entry.slots?.waiting ?? entry.requestsWaiting;
-        set("requestsRunning", running);
-        set("requestsWaiting", waiting);
-        set("slotsTotal", entry.slots?.total ?? entry.slotsTotal);
-        // A positive rate means decoding even when the backend has no flag.
-        const generating =
-          entry.decodeActive === true ||
-          (Number.isFinite(entry.generationTps) && entry.generationTps > 0);
-        set("prefillActive", entry.prefillActive === true ? 1 : 0);
-        set("decodeActive", generating ? 1 : 0);
-        set("cacheHitRate", entry.prefixCacheHitRate);
-        set("mtpAcceptance", entry.mtpAcceptanceRate);
-        set("prefillProgress", entry.prefillProgressTokens);
-        set("generationProgress", entry.generationProgressTokens);
-        if (finite(entry.deviceMemoryBytes)) {
-          set("deviceMemory", entry.deviceMemoryBytes / 1024 ** 3);
+        if (entry.measurementValid !== false) {
+          set("perStreamTps", entry.perStreamTps);
+          const running = entry.slots?.running ?? entry.requestsRunning;
+          const waiting = entry.slots?.waiting ?? entry.requestsWaiting;
+          set("requestsRunning", running);
+          set("requestsWaiting", waiting);
+          set("slotsTotal", entry.slots?.total ?? entry.slotsTotal);
+          // A positive rate means decoding even when the backend has no flag.
+          const generating =
+            entry.decodeActive === true ||
+            (Number.isFinite(entry.generationTps) && entry.generationTps > 0);
+          set("prefillActive", entry.prefillActive === true ? 1 : 0);
+          set("decodeActive", generating ? 1 : 0);
+          set("cacheHitRate", entry.prefixCacheHitRate);
+          set("mtpAcceptance", entry.mtpAcceptanceRate);
+          set("prefillProgress", entry.prefillProgressTokens);
+          set("generationProgress", entry.generationProgressTokens);
+          if (finite(entry.deviceMemoryBytes)) {
+            set("deviceMemory", entry.deviceMemoryBytes / 1024 ** 3);
+          }
         }
 
+        if (entry.counterMeasurementValid === false) {
+          state.prev = {};
+          return;
+        }
         const counters = [
           ["prefillSeconds", entry.prefillSecondsTotal],
           ["prefillCount", entry.prefillCountTotal],

@@ -239,7 +239,8 @@ export function extractTokenObservations(snapshots) {
       const port = ports[i];
       if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
       if (entry?.available !== true) continue;
-      if (entry.measurementValid === false) continue;
+      if (entry.counterMeasurementValid === false ||
+          (entry.measurementValid === false && entry.counterMeasurementValid !== true)) continue;
       const output = finiteCount(entry.totalOutputTokens);
       if (output == null) continue;
       const prompt = entry.totalPromptTokens == null ? null : finiteCount(entry.totalPromptTokens);
@@ -419,12 +420,12 @@ export class LlmTokenLedger {
 
       // First observation after start/reload only seeds the baseline.
       if (series.counters.output == null ||
-          (obs.engineInstanceId != null && obs.engineInstanceId !== series.counters.engineInstanceId)) {
+          ((obs.engineInstanceId ?? null) !== (series.counters.engineInstanceId ?? null))) {
         series.counters.output = obs.output;
         series.counters.prompt = obs.prompt;
         series.counters.cached = obs.cached;
         series.counters.cachedSource = obs.cachedSource ?? null;
-        if (obs.engineInstanceId != null) series.counters.engineInstanceId = obs.engineInstanceId;
+        series.counters.engineInstanceId = obs.engineInstanceId ?? null;
         series.updatedAt = now;
         changed = true;
         continue;

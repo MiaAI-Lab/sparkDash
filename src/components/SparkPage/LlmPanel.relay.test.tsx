@@ -36,6 +36,8 @@ describe("Relay telemetry", () => {
       requestsRunning: 4,
       requestsWaiting: 3,
       perStreamTps: 100,
+      lastCompletedDecodeTps: 100,
+      counterMeasurementValid: true,
       prefillTpsSource: "completed-split" as const,
       kvCacheUsage: null,
       prefixCacheHitRate: 0.5,
