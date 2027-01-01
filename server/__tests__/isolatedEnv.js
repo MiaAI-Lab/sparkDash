@@ -43,8 +43,8 @@ export const CONFIG_PATH_VARS = [
   "POWER_METERS_CONFIG_PATH",
 ];
 
-/** Variables that point at a directory the server writes into. */
-export const CONFIG_DIR_VARS = ["TOOL_EVAL_RESULTS_DIR", "QUALITY_FIDELITY_DIR"];
+/** Variables that point at a directory the server reads or writes. */
+export const CONFIG_DIR_VARS = ["TOOL_EVAL_RESULTS_DIR", "QUALITY_FIDELITY_DIR", "PLUGINS_DIR"];
 
 /** Env entries mapping each config path variable to a file (or directory) inside `dir`. */
 export function isolatedConfigEnv(dir) {
@@ -52,6 +52,7 @@ export function isolatedConfigEnv(dir) {
     TRAINING_PROGRESS_ENABLED: "0",
     TRAINING_PROGRESS_ROOTS: "[]",
     TRAINING_PROGRESS_ROOTS_BY_UNIT: "{}",
+    PLUGINS_ENABLED: "0",
     SPARKDASH_INFERENCE_ACTIVITY_URL: "",
     SPARKDASH_INFERENCE_ACTIVITY_LABELS: "",
     ...Object.fromEntries(

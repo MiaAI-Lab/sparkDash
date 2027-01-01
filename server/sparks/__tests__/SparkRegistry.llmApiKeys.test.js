@@ -245,3 +245,11 @@ test("loading tightens a secrets file left world-readable by an older version", 
   assert.equal(passwords.get(SPARK_ID), "synthetic-test-password");
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
+
+test("publicSparks, which GET /api/sparks and plugins receive, holds no password or API key", () => {
+  const r = loadRegistry([8888], { "8888": TEST_KEY }, { reset: true });
+  r.setPassword(SPARK_ID, "pw-test");
+  const text = JSON.stringify(r.publicSparks);
+  assert.ok(!text.includes(TEST_KEY) && !text.includes("pw-test"), text);
+  assert.match(text, /"hasPassword":true/);
+});

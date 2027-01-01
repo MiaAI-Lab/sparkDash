@@ -75,4 +75,6 @@ services:
       # Cost compare opt-in: fetch the hosted-model price catalog (README: MODEL_PRICES_FETCH).
       - MODEL_PRICES_FETCH=${MODEL_PRICES_FETCH:-0}
       - MODEL_PRICES_JSON_PATH=${MODEL_PRICES_JSON_PATH:-}
+      # Opt-in plugins from config/plugins; they run with sparkDash's full rights (README: Plugins).
+      - PLUGINS_ENABLED=${PLUGINS_ENABLED:-0}
       - SSH_IDENTITY_FILE=${SSH_IDENTITY_FILE:-}

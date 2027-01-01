@@ -35,3 +35,10 @@ test("production compose files forward poll interval overrides with empty defaul
     }
   }
 });
+
+test("docker-compose.yml and docker-compose.image.yml forward PLUGINS_ENABLED, off by default", () => {
+  for (const file of ["docker-compose.yml", "docker-compose.image.yml"]) {
+    const compose = fs.readFileSync(path.join(ROOT, file), "utf8");
+    assert.match(compose, /PLUGINS_ENABLED=\$\{PLUGINS_ENABLED:-0\}/, `${file}: PLUGINS_ENABLED passthrough`);
+  }
+});
