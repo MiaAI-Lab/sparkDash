@@ -12,6 +12,8 @@ import { VramBreakdownBar } from "../ui/VramBreakdownBar";
 import { shortProcessName } from "../../shared/processName";
 import { useMetricsHistoryTail } from "../../hooks/metricsStore";
 import { formatMb } from "../../shared/formatBytes";
+import { formatPeakWatts } from "../../shared/powerPeak";
+import { usePowerPeak } from "../../hooks/usePowerPeak";
 import { shortGpuName } from "../../shared/gpuName";
 import { formatFan, pcieLinkText, throttleReasons } from "../../shared/gpuCard";
 import { GpuHistoryChart, GPU_CHART_WINDOWS } from "./GpuHistoryChart";
@@ -266,6 +268,8 @@ export function GpuPanel({
   const usage = gpu?.usage ?? 0;
   const powerDraw = gpu?.power?.draw ?? 0;
   const powerLimit = metrics?.powerLimit === false ? 0 : gpu?.power?.limit ?? 0;
+  const powerPeakScale = !mac && metrics?.powerLimit === false;
+  const gpuPeak = usePowerPeak(sparkId, "gpu", powerPeakScale ? powerDraw : 0);
   const systemDraw = gpu?.power?.systemDraw;
 
   const vramUsed = gpu?.vram?.used ?? 0;
@@ -410,6 +414,11 @@ export function GpuPanel({
           </div>
           {systemDraw != null && systemDraw > 0 ? (
             <span className="sp-stat__sub mono">{tr("gpu.systemPower", { watts: systemDraw })}</span>
+          ) : null}
+          {powerPeakScale && gpuPeak > 0 ? (
+            <span className="sp-stat__sub mono" title={tr("gpu.powerPeakScale", { peak: formatPeakWatts(gpuPeak) })}>
+              {tr("gpu.peakHold", { watts: formatPeakWatts(gpuPeak) })}
+            </span>
           ) : null}
         </div>
         <div className="sp-stat" title={throttleDetail}>

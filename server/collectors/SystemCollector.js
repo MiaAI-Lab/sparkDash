@@ -830,6 +830,7 @@ export class SystemCollector {
     const devices = [...nvidiaDevices, ...otherDevices];
     const gpu = this._aggregateGpuDevices(devices);
     if (!nvidiaDevices.length) this.nvidiaComputeAppsCache.clear();
+    const hasAmdApu = otherDevices.some((device) => device.vendor === "amd" && device.vramSource === "gtt");
     const vram = this._combineVram(nvidiaVram, otherVram);
     if (this.spark.kind === "apu" && amdDevices.length) {
       // AMD APU hosts share one memory pool with the CPU, exactly like a Spark:
@@ -853,6 +854,21 @@ export class SystemCollector {
             available,
           };
         }
+      }
+    } else if (hasAmdApu && this.spark.kind === "host") {
+      // An AMD APU added as a plain GPU host still shares system RAM: keep the
+      // driver's carve-out + GTT capacity as the pool total, but take headroom
+      // from OS MemAvailable instead of the unused GTT allowance.
+      const usedMB = Math.round(otherVram.used || 0);
+      const { totalMB: memTotalMB, availMB } = await this._readMeminfoMB();
+      this._apuGpuUsedMB = usedMB;
+      const available = availMB > 0 ? availMB : memTotalMB > 0 ? Math.max(0, memTotalMB - usedMB) : Math.max(0, (vram.total || 0) - usedMB);
+      vram.used = usedMB;
+      vram.available = available;
+      vram.percentage = vram.total > 0 ? Math.round((usedMB / vram.total) * 100) : 0;
+      for (const device of otherDevices) {
+        if (device.vendor !== "amd" || device.vramSource !== "gtt") continue;
+        device.vram = { ...device.vram, used: Math.round(device.vram?.used || 0), available };
       }
     } else if (this.spark.kind === "apu") {
       this._apuGpuUsedMB = 0;
@@ -2085,7 +2101,9 @@ export class SystemCollector {
     // GPU-allocated memory: prefer live compute-apps cache (filled by GPU poll),
     // then host cron file as backup when the container cannot see host PIDs.
     let gpuUsedMB = 0;
-    if (this.spark.kind === "apu") {
+    const isAmdApu = this.spark.kind === "apu" ||
+      (this.spark.kind === "host" && this._amdLocalDevices().some((device) => device.vendor === "amd" && device.vramSource === "gtt"));
+    if (isAmdApu) {
       // The AMD APU's GPU share comes from its amdgpu sysfs pool reading (carve-out
       // plus GTT), cached by the GPU poll; read sysfs directly if that poll has not run yet.
       gpuUsedMB = Number.isFinite(this._apuGpuUsedMB)
@@ -2224,6 +2242,7 @@ export class SystemCollector {
       // from that pool only; never fold AMD memory or host RAM into an unknown
       // discrete GPU capacity.
       let resolvedCliVram = cliVram;
+      const hasAmdApu = otherDevices.some((device) => device.vendor === "amd" && device.vramSource === "gtt");
       if (this.spark.kind !== "host" && cliDevices.length) {
         const resolvedTotal = memTotalMB || cliTotal || DGX_SPARK.MEMORY_HBM_SIZE_GB * 1024;
         resolvedCliVram = {
@@ -2252,6 +2271,16 @@ export class SystemCollector {
             percentage: totalMB > 0 ? Math.round((dUsed / totalMB) * 100) : 0,
             available: availableMB,
           };
+        }
+      } else if (this.spark.kind === "host" && hasAmdApu) {
+        // A plain host with an AMD APU keeps the driver pool as capacity, but its
+        // headroom is OS MemAvailable, never unused GTT allowance.
+        const usedApu = Math.round(otherVram.used || 0);
+        availableMB = availMatch ? memAvailableMB : Math.max(0, totalMB - usedApu);
+        this._apuGpuUsedMB = usedApu;
+        for (const device of otherDevices) {
+          if (device.vendor !== "amd" || device.vramSource !== "gtt") continue;
+          device.vram = { ...device.vram, used: Math.round(device.vram?.used || 0), available: availableMB };
         }
       } else if (this.spark.kind === "host") {
         // Discrete GPU VRAM: trust vendor-reported memory. Unknown capacity
@@ -2972,7 +3001,7 @@ export class SystemCollector {
         "grep -E 'MemTotal|MemAvailable' /proc/meminfo 2>/dev/null",
         "echo '---'",
         "nvidia-smi --query-compute-apps=pid,process_name,used_gpu_memory --format=csv,noheader,nounits 2>/dev/null || true",
-        ...(this.spark.kind === "apu" ? ["echo '---'", AMD_PROBE_SCRIPT] : []),
+        ...(this.spark.kind === "apu" || this.spark.kind === "host" ? ["echo '---'", AMD_PROBE_SCRIPT] : []),
       ].join("; ");
 
       const output = await this._sshExec(this.spark, cmd);
@@ -2995,11 +3024,11 @@ export class SystemCollector {
         gpuUsedMB += vramMB;
       }
       gpuUsedMB = Math.round(gpuUsedMB);
-      if (this.spark.kind === "apu") {
+      if (this.spark.kind === "apu" || this.spark.kind === "host") {
         const amdDevices = amdDevicesFromCards(parseAmdProbe(sections[2] || ""));
-        if (amdDevices.length) {
+        if (amdDevices.some((device) => device.vendor === "amd" && device.vramSource === "gtt")) {
           gpuUsedMB = Math.round(amdDevices.reduce((sum, device) => sum + (device.vram?.used || 0), 0));
-        } else if (Number.isFinite(this._apuGpuUsedMB)) {
+        } else if (this.spark.kind === "apu" && Number.isFinite(this._apuGpuUsedMB)) {
           gpuUsedMB = this._apuGpuUsedMB;
         }
       }

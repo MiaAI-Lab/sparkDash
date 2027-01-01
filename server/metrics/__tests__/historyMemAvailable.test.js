@@ -19,6 +19,19 @@ test("Linux availability provenance distinguishes measured zero from absent MemA
   assert.equal(absent.availableSource, null);
 });
 
+test("a host AMD APU stamped unified in history uses its OS MemAvailable headroom", () => {
+  const snapshot = { kind: "host", platform: "linux", online: true, metrics: {
+    unifiedMemory: { total: 128000, available: 1024, gpuUsed: 28007, cpuUsed: 5000, availableSource: "linux-memavailable", memoryModel: "unified" },
+    gpu: { vram: { total: 117700, used: 28007, available: 89693 } },
+    ram: { total: 128000, used: 33007 }, ramAvailable: true,
+  } };
+  const sample = extractSample(snapshot);
+  assert.equal(sample.memFreeMB, 1024);
+  assert.equal(sample.memUsedMB, 33007);
+  assert.equal(sample.memGpuMB, 28007);
+  assert.equal(sample.memSysMB, 5000);
+});
+
 test("strict MemAvailable history has no free-memory fallback and respects freshness", () => {
   const snapshot = { kind: "spark", online: true, metrics: {
     unifiedMemory: { total: 128000, available: 20000, gpuUsed: 90000, cpuUsed: 10000 },

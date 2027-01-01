@@ -194,9 +194,11 @@ function SparkCardImpl({
   const cpuPower = cpuMetrics && (cpuMetrics.draw > 0 || cpuMetrics.tdp > 0) ? { draw: cpuMetrics.draw, tdp: cpuMetrics.tdp } : null;
   const cpuPowerPct = cpuPower && cpuPower.tdp > 0 ? (cpuPower.draw / cpuPower.tdp) * 100 : 0;
   const power = gpu?.power;
-  // Apple publishes no power limits, so a Mac's bars scale to the highest draw
-  // seen instead (see shared/powerPeak.ts). NVIDIA hosts keep draw / limit.
-  const macGpuPower = spark.kind === "mac" ? (power?.draw ?? 0) : 0;
+  // Apple and AMD APU platforms publish no GPU power limit, so their bars scale
+  // to the highest draw seen instead (see shared/powerPeak.ts). NVIDIA hosts keep draw / limit.
+  const gpuNoPowerLimit = gpu?.metricAvailability?.powerLimit === false;
+  const gpuPeakScale = spark.kind === "mac" || gpuNoPowerLimit;
+  const macGpuPower = gpuPeakScale ? (power?.draw ?? 0) : 0;
   const gpuPeak = usePowerPeak(spark.id, "gpu", macGpuPower);
   const cpuPeak = usePowerPeak(spark.id, "cpu", cpuMetrics?.draw ?? 0);
   // Mac units: a metric the node cannot measure (powermetrics needs root) is a
@@ -211,12 +213,11 @@ function SparkCardImpl({
     spark.kind === "mac" && (gpu?.temperature == null || gpu.temperature <= 0)
       ? honestValue(spark, "gpu.temperature", "", { fallbackForNonDgx: true })
       : null;
-  const macPower =
-    spark.kind === "mac"
-      ? honestValue(spark, "gpu.power", `${power?.draw ?? 0} W`, {
-          fallbackForNonDgx: macNoPowermetrics,
-        })
-      : null;
+  const macPower = gpuPeakScale
+    ? honestValue(spark, "gpu.power", `${power?.draw ?? 0} W`, {
+        fallbackForNonDgx: macNoPowermetrics,
+      })
+    : null;
   const macSystemPower = spark.kind === "mac" ? power?.systemDraw ?? 0 : 0;
   const powerPct = power && power.limit > 0 ? (power.draw / power.limit) * 100 : 0;
   // A multi-card host gets one bar per card (its VRAM, with load, temperature and power under it) in place of
@@ -571,8 +572,8 @@ function SparkCardImpl({
                     pct={gpuTempGap || gpu.metricAvailability?.temperature === false || gpu.temperature == null ? 0 : (tempVal / tempMax) * 100}
                     color={tempColor}
                   />
-                  {spark.kind === "mac" ? (
-                    // No power limit exists on a Mac: fill against the highest
+                  {gpuPeakScale ? (
+                    // No power limit exists on Mac / AMD APU: fill against the highest
                     // draw seen, and keep system power as its own line rather
                     // than glued to the GPU figure.
                     <Bar

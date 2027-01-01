@@ -84,6 +84,8 @@
     "temperature": "온도",
     "power": "전력",
     "powerDraw": "소비 전력",
+    "peakHold": "피크 {{watts}} W (피크 유지, 한도 아님)",
+    "powerPeakScale": "이 플랫폼은 GPU 전력 한도를 제공하지 않으므로 대시보드를 연 이후 관측된 최고 전력 기준으로 값을 표시합니다({{peak}} W 피크 유지).",
     "allCardsPower": "전력 (모든 카드)",
     "systemPower": "시스템 ≈ {{watts}} W",
     "smClock": "SM 클록",

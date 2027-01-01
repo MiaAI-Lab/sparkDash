@@ -914,8 +914,15 @@ export class SparkMonitor {
     if (kind !== "host" || platform === "darwin") return "unified";
     const gpu = this._metrics.gpu;
     const vendors = Array.isArray(gpu?.vendors) ? gpu.vendors : [];
+    const gpus = Array.isArray(gpu?.gpus) ? gpu.gpus : [];
     const vramTotal = Number(gpu?.vram?.total) || 0;
     const ramTotal = Number(this._metrics.ram?.total ?? this._metrics.unifiedMemory?.total) || 0;
+    // The amdgpu sysfs reader marks an integrated card's combined carve-out + GTT
+    // pool as vramSource "gtt": that is an APU sharing system RAM, whatever its
+    // capacity is relative to RAM.
+    if (vendors.length === 1 && vendors[0] === "amd" && gpus.some((device) => device?.vendor === "amd" && device?.vramSource === "gtt")) {
+      return "unified";
+    }
     if (vendors.length === 1 && vendors[0] === "amd" && vramTotal > 0 && ramTotal > 0 && vramTotal <= ramTotal * 0.25) {
       return "unified";
     }

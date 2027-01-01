@@ -817,7 +817,7 @@ export function EditSparkDialog({
               {sparkId && config.kind !== "host" && config.kind !== "apu" && config.kind !== "nas" && config.platform !== "windows" && config.platform !== "darwin" && (
                 <GpuClockSection sparkId={sparkId} />
               )}
-              {sparkId && (config.kind === "host" || config.kind === "apu") && config.platform !== "windows" && config.platform !== "darwin" && (
+              {sparkId && config.kind === "host" && config.platform !== "windows" && config.platform !== "darwin" && (
                 <GpuPowerSection sparkId={sparkId} />
               )}
             </div>

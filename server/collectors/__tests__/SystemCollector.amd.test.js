@@ -86,6 +86,17 @@ test("an AMD APU host uses the Spark-like unified pool instead of the carve-out 
   assert.equal(gpu.metricAvailability.vramTotal, true);
 });
 
+test("an AMD APU added as a host uses MemAvailable for headroom, not unused GTT allowance", async () => {
+  const collector = new SystemCollector({ id: "host-apu", kind: "host", isLocal: false });
+  collector._nvErrNoMemory = async () => 0;
+  collector._kernelErrors = async () => null;
+  const lowMem = "MemTotal: 131072000 kB\nMemAvailable: 1048576 kB";
+  const gpu = await collector._getRemoteGpu(async () => ["__AMD__", AMD_CARD, "__MEMINFO__", lowMem].join("\n"));
+  assert.equal(gpu.vram.total, Math.round((536870912 + 122880000000) / 1048576));
+  assert.equal(gpu.vram.available, 1024);
+  assert.equal(gpu.gpus[0].vram.available, 1024);
+});
+
 test("a host with no detected GPU returns the safe empty shape", async () => {
   const collector = new SystemCollector({ id: "cpu-only", kind: "host", isLocal: false });
   const gpu = await collector._getRemoteGpu(async () => `__MEMINFO__\n${MEMINFO}`);
