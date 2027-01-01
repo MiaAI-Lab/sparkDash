@@ -903,9 +903,10 @@ export class SparkMonitor {
   }
 
   /**
-   * Whether this unit's memory is one pool shared by CPU and GPU. Sparks and Macs
-   * always are. A Linux host is discrete unless its only GPU is an AMD APU, whose
-   * small "VRAM" figure is a BIOS carve-out from the same system pool.
+   * Whether this unit's memory is one pool shared by CPU and GPU. Sparks, AMD APU
+   * GPU hosts and Macs always are. A plain Linux host is discrete unless its only
+   * GPU is an AMD APU, whose small "VRAM" figure is a BIOS carve-out from the same
+   * system pool.
    */
   _memoryModel() {
     const kind = this.spark.kind || "spark";
@@ -1369,6 +1370,12 @@ export class SparkMonitor {
         case "gpu":
           this._metrics.gpu = result;
           this._metricCollectionSuccessful.gpu = collectionWasSuccessful(result);
+          if ((this.spark.kind === "host" || this.spark.kind === "apu") && Array.isArray(result?.gpus) && result.gpus.length) {
+            const first = result.gpus[0];
+            if (first?.name && this._hardwareSummary?.gpuChip !== first.name) {
+              this._hardwareSummary = { ...this._hardwareSummary, gpuChip: first.name, gpuCount: result.gpus.length };
+            }
+          }
           this._noteThrottle(result);
           this._updateHealth("gpu");
           break;
@@ -1635,7 +1642,7 @@ export class SparkMonitor {
    * kind "mac" likewise starts from a generic Apple Silicon summary.
    */
   _detectHardwareInBackground() {
-    if (this.spark?.kind !== "host" && this.spark?.kind !== "mac" && this.spark?.kind !== "nas") return;
+    if (this.spark?.kind !== "host" && this.spark?.kind !== "apu" && this.spark?.kind !== "mac" && this.spark?.kind !== "nas") return;
     const collector = this.collector;
     const detectPromise =
       this.spark?.kind === "host" && this.spark?.platform === "windows"
@@ -1645,12 +1652,15 @@ export class SparkMonitor {
       .then((detected) => {
         if (this._stopped || !detected || collector !== this.collector) return;
         // The Linux detector labels every box a "Linux GPU host"; a NAS keeps
-        // its own label (refined by the NAS probe's platform identity).
+        // its own label (refined by the NAS probe's platform identity), and an
+        // AMD APU keeps its own GPU-host label while sharing Spark's pipeline.
         const { device, ...rest } = detected;
         this._hardwareSummary =
           this.spark?.kind === "nas"
             ? { ...this._hardwareSummary, ...rest, gpuChip: null, gpuCount: undefined, cudaDriver: null }
-            : { ...this._hardwareSummary, ...detected };
+            : this.spark?.kind === "apu"
+              ? { ...this._hardwareSummary, ...rest, device: "AMD APU host" }
+              : { ...this._hardwareSummary, ...detected };
       })
       .catch(() => {});
   }
@@ -1681,6 +1691,17 @@ export class SparkMonitor {
     if (spark?.kind === "nas") {
       return {
         device: "Linux NAS",
+        cpuModel: null,
+        cpuCores: null,
+        totalMemoryGB: null,
+        gpuChip: null,
+        cudaDriver: null,
+        storageModel: null,
+      };
+    }
+    if (spark?.kind === "apu") {
+      return {
+        device: "AMD APU host",
         cpuModel: null,
         cpuCores: null,
         totalMemoryGB: null,

@@ -635,6 +635,10 @@
       "label": "主機",
       "title": "Linux GPU 主機"
     },
+    "apu": {
+      "label": "APU",
+      "title": "AMD APU 主機（統一記憶體）"
+    },
     "nas": {
       "label": "NAS",
       "title": "NAS（Linux，唯讀，無 GPU）"

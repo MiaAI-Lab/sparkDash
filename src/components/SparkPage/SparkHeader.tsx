@@ -45,7 +45,7 @@ export function SparkHeader({ spark, onEdit, onNavigate }: SparkHeaderProps) {
     role === "worker" ? spark.workerLabel?.trim() || spark.workerDerivedLabel?.trim() || null : null;
   const backend = backendLabel(spark.metrics.llm?.find((l) => l.available)?.backend ?? null);
   const tailscaleIp = spark.metrics.tailscale?.tailscaleIp ?? null;
-  const device = hardware.device === "Linux GPU host" ? t("platform.host.title") : hardware.device;
+  const device = hardware.device === "Linux GPU host" ? t("platform.host.title") : hardware.device === "AMD APU host" ? t("platform.apu.title") : hardware.device;
   const hw = [
     hardware.gpuChip ? `${device} · ${hardware.gpuChip}` : device,
     spark.kind === "nas" && hardware.osVersion ? hardware.osVersion : null,

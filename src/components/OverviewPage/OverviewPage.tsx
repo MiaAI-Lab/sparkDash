@@ -295,7 +295,7 @@ export function OverviewPage({
                   )}
                 </button>
               )}
-              {sparks.some((spark) => spark.kind === "host") && (
+              {sparks.some((spark) => spark.kind === "host" || spark.kind === "apu") && (
                 <button
                   type="button"
                   onClick={() => void handleWakeAll()}

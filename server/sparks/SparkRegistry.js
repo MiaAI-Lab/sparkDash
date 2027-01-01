@@ -670,9 +670,10 @@ export class SparkRegistry {
       name: config.name || config.id,
       /**
        * Unit type: spark (DGX Spark), host (dedicated GPU Linux box),
-       * mac (Apple Silicon) or nas (GPU-less Linux NAS, read-only).
+       * apu (AMD APU GPU host with unified memory), mac (Apple Silicon) or
+       * nas (GPU-less Linux NAS, read-only).
        */
-      kind: config.kind === "mac" ? "mac" : config.kind === "nas" ? "nas" : config.kind === "host" || config.platform === "windows" ? "host" : "spark",
+      kind: config.kind === "mac" ? "mac" : config.kind === "nas" ? "nas" : config.kind === "apu" ? "apu" : config.kind === "host" || config.platform === "windows" ? "host" : "spark",
       agent: config.kind === "mac" ? normalizeMacAgent(config.agent) : null,
       /** NAS units only: survey cadence, smartctl/UPS switches and alert thresholds. */
       nas: config.kind === "nas" ? normalizeNasOptions(config.nas) : null,
@@ -746,6 +747,7 @@ export class SparkRegistry {
         config.kind !== "host" &&
         config.kind !== "mac" &&
         config.kind !== "nas" &&
+        config.kind !== "apu" &&
         config.platform !== "windows" &&
         config.platform !== "darwin" &&
         Boolean(config.atticMonitoring),

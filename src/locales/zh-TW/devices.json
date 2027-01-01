@@ -287,6 +287,7 @@
   "unitTypes": {
     "spark": "NVIDIA DGX Spark",
     "host": "專用 GPU 主機（Linux、nvidia-smi，不是 Spark）",
+    "apu": "AMD APU（GPU 主機、統一記憶體，不是 Spark）",
     "windows": "Windows PC（NVIDIA GPU 或 AMD Strix Halo）",
     "mac": "Apple Silicon Mac（透過 SSH 連線 macOS，或經由 Mac 節點代理程式）",
     "nas": "NAS（Linux — Synology DSM、UGOS Pro 或通用發行版；唯讀，無 GPU）"
@@ -294,10 +295,13 @@
   "deviceLabels": {
     "addSpark": "新增 Spark",
     "addHost": "新增 GPU 主機",
+    "addApu": "新增 AMD APU",
     "editSpark": "編輯 Spark",
     "editHost": "編輯 GPU 主機",
+    "editApu": "編輯 AMD APU",
     "sparkNoun": "Spark",
     "hostNoun": "GPU 主機",
+    "apuNoun": "AMD APU",
     "addNas": "新增 NAS",
     "editNas": "編輯 NAS",
     "nasNoun": "NAS"

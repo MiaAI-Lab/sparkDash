@@ -13,17 +13,18 @@ import { useTranslation } from "react-i18next";
  * node agent) and the UI renders the declared reason instead of a zero.
  */
 
-type PlatformKey = "spark" | "host" | "mac" | "nas";
+type PlatformKey = "spark" | "host" | "apu" | "mac" | "nas";
 
 const PLATFORM_CLASSES: Record<PlatformKey, string> = {
   spark: "bg-accent/10 text-accent",
   mac: "bg-warning/15 text-warning",
   host: "bg-border/60 text-muted",
+  apu: "bg-accent/10 text-accent",
   nas: "bg-border/60 text-muted",
 };
 
 export function platformKey(spark: Pick<SparkSnapshot, "kind"> | null | undefined): PlatformKey {
-  return spark?.kind === "mac" || spark?.kind === "host" || spark?.kind === "nas" ? spark.kind : "spark";
+  return spark?.kind === "mac" || spark?.kind === "host" || spark?.kind === "apu" || spark?.kind === "nas" ? spark.kind : "spark";
 }
 
 /** True for any unit that is not a DGX Spark — DGX-only tiles must not read 0. */
@@ -49,6 +50,7 @@ export function PlatformBadge({
     spark: [t("platform.spark.label"), t("platform.spark.title")],
     mac: [t("platform.mac.label"), t("platform.mac.title")],
     host: [t("platform.host.label"), t("platform.host.title")],
+    apu: [t("platform.apu.label"), t("platform.apu.title")],
     nas: [t("platform.nas.label"), t("platform.nas.title")],
   }[key];
   return (

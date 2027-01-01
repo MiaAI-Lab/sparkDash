@@ -508,7 +508,7 @@ function SparkCardImpl({
       {!online || (!gpu && !isNas) ? (
         <div className="ov-sc__off">
           <span>{online ? t("card.waitingForMetrics") : t("card.hostUnreachable")}</span>
-          {!online && spark.kind === "host" ? (
+          {!online && (spark.kind === "host" || spark.kind === "apu") ? (
             <button
               type="button"
               className="btn btn--primary btn--sm"

@@ -695,7 +695,7 @@ app.post("/api/sparks/test", async (req, res) => {
       llmHost: body.llmHost,
       cx7Ip: body.cx7Ip || null,
       platform: body.kind === "nas" ? "linux" : body.platform === "windows" ? "windows" : body.platform === "darwin" ? "darwin" : "linux",
-      kind: body.platform === "windows" && body.kind !== "nas" ? "host" : body.kind,
+      kind: body.kind === "apu" && body.platform === "windows" ? "host" : body.platform === "windows" && body.kind !== "nas" ? "host" : body.kind,
       // Test what saving would keep: a NAS is always a remote, standalone unit with LLM monitoring opt-in.
       isLocal: body.kind === "nas" ? false : Boolean(body.isLocal),
       role: body.kind === "nas" ? "standalone" : body.role,
@@ -2560,7 +2560,7 @@ app.post("/api/sparks/shutdown-all", async (_req, res) => {
 app.post("/api/sparks/wake-all", async (_req, res) => {
   const results = [];
   for (const spark of registry.sparks) {
-    if (spark.kind !== "host") {
+    if (spark.kind !== "host" && spark.kind !== "apu") {
       results.push({
         id: spark.id,
         ok: false,
@@ -2692,7 +2692,7 @@ app.post("/api/sparks/:id/wake", async (req, res) => {
   try {
     const spark = registry.getSpark(req.params.id);
     if (!spark) return res.status(404).json({ error: "Spark not found" });
-    if (spark.kind !== "host") {
+    if (spark.kind !== "host" && spark.kind !== "apu") {
       return res.status(400).json({
         error: "DGX Spark does not support Wake-on-LAN. The onboard NIC does not wake from a magic packet.",
       });

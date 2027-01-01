@@ -14,7 +14,7 @@ const APP_LINES = "4242, /usr/bin/python3, 2048, GPU-abc";
 function localCollector(t, { hostProc = true } = {}) {
   const collector = new SystemCollector({ id: "stream-test", kind: "spark", isLocal: true });
   collector._hasHostProc = () => hostProc;
-  collector._probeLocalAmd = async () => ({ devices: [] });
+  collector._amdLocalDevices = () => [];
   collector._readLocalClockCap = async () => null;
   collector._probeIntelLocal = async () => null;
   collector._getCPUPower = async () => ({ draw: 10 });

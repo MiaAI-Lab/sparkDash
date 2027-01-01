@@ -12,6 +12,11 @@ describe("deviceKind labels", () => {
     expect(addDeviceLabel("host")).toBe("Add GPU Host");
     expect(editDeviceTitle("host")).toBe("Edit GPU Host");
   });
+  it("names an AMD APU GPU host", () => {
+    expect(deviceKindNoun("apu")).toBe("AMD APU");
+    expect(addDeviceLabel("apu")).toBe("Add AMD APU");
+    expect(editDeviceTitle("apu")).toBe("Edit AMD APU");
+  });
   it("names a NAS", () => {
     expect(deviceKindNoun("nas")).toBe("NAS");
     expect(addDeviceLabel("nas")).toBe("Add NAS");
@@ -26,6 +31,7 @@ describe("unit type", () => {
   it("reads the type from kind and platform", () => {
     expect(unitTypeOf({})).toBe("spark");
     expect(unitTypeOf({ kind: "host" })).toBe("host");
+    expect(unitTypeOf({ kind: "apu" })).toBe("apu");
     expect(unitTypeOf({ kind: "host", platform: "windows" })).toBe("windows");
     expect(unitTypeOf({ kind: "nas" })).toBe("nas");
   });
@@ -38,6 +44,12 @@ describe("unit type", () => {
     expect(unitTypePatch("spark", { platform: "windows" })).toEqual({ kind: "spark", platform: "linux" });
     expect(unitTypePatch("host", { platform: "windows" })).toEqual({ kind: "host", platform: "linux" });
     expect(unitTypePatch("host", { platform: "darwin" })).toEqual({ kind: "host", platform: "darwin" });
+  });
+
+  it("an AMD APU unit is a Linux GPU host using unified memory", () => {
+    expect(unitTypePatch("apu", { platform: "windows" })).toEqual({ kind: "apu", platform: "linux" });
+    const converted = { kind: "host" as const, platform: "windows" as const, ...unitTypePatch("apu", { platform: "windows" as const }) };
+    expect(unitTypeOf(converted)).toBe("apu");
   });
 });
 
