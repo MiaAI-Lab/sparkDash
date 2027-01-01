@@ -433,6 +433,8 @@ export function LlmPanel({
   const prefillTps = llm?.prefillTps ?? 0;
   const isStrata = llm?.backend === "strata";
   const isTensorFold = llm?.backend === "tensorfold";
+  const isRelay = llm?.backend === "relay";
+  const completedStreamRate = isTensorFold || (isRelay && !llm?.decodeActive);
   const isPico = llm?.backend === "pico";
   const sampledDecode = llm?.generationTpsSource === "probe-sample";
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
@@ -514,7 +516,7 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "relay" || llm.backend === "rexl3" || llm.backend === "dgpp");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
@@ -817,7 +819,7 @@ export function LlmPanel({
                   : undefined
               }
             >
-              <span className="eyebrow">{isTensorFold ? t("llm.decodeAggregate") : t("llm.decode")}</span>
+              <span className="eyebrow">{isTensorFold || isRelay ? t("llm.decodeAggregate") : t("llm.decode")}</span>
               <div className="big-num sp-big-lg">
                 {!measured ? (
                   <span title={llm?.measurementError ?? undefined}>—</span>
@@ -851,11 +853,11 @@ export function LlmPanel({
               {measured && llm?.perStreamTps != null && (
                 <span
                   className="sp-avg mono"
-                  title={isTensorFold
+                  title={completedStreamRate
                     ? t("llm.completedDecodeHelp")
                     : t("llm.perStreamHelp")}
                 >
-                  {isTensorFold ? t("llm.completedDecodeRate", { rate: fmtTps(llm.perStreamTps) }) : t("llm.perStream", { rate: fmtTps(llm.perStreamTps) })}
+                  {completedStreamRate ? t("llm.completedDecodeRate", { rate: fmtTps(llm.perStreamTps) }) : t("llm.perStream", { rate: fmtTps(llm.perStreamTps) })}
                 </span>
               )}
               {!measured && (

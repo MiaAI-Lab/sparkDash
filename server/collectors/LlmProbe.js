@@ -73,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade", "relay"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -208,7 +208,10 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'relay' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this._relayWindow = null;
+    this._relayCompletedRates = null;
+    this.engineInstanceId = null;
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -739,6 +742,9 @@ export class LlmProbe {
     this._dropEngineProbe();
     this.serverIsOpenAI = null;
     this.backendType = null;
+    this._relayWindow = null;
+    this.engineInstanceId = null;
+    this._relayCompletedRates = null;
     this.authOpen = null;
     this.modelId = null;
     this.modelPath = null;
@@ -964,6 +970,7 @@ export class LlmProbe {
       this.backendType !== "pico" &&
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
+      this.backendType !== "relay" &&
       this.backendType !== "basalt" &&
       this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
@@ -1053,6 +1060,14 @@ export class LlmProbe {
     // re-runs every minute and a Pico would log a 404 each time. The match is exact — a
     // substring would reach into other engines' namespaces.
     if (typeof ownedBy === "string" && /^dsgb10$/i.test(ownedBy)) return "pico";
+    if (typeof ownedBy === "string" && /^ferrite$/i.test(ownedBy)) {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        if (res.ok && LlmProbe._metricsLookLikeRelay(await res.text())) return "relay";
+      } catch {
+        // Older Ferrite servers have no telemetry; the model owner alone is ambiguous.
+      }
+    }
     // LM Studio first: it answers 200 + JSON on every path, so the heuristic
     // probes below (notably SGLang's /server_info) would misfire on it.
     if (await this._probeIsLmStudio()) return "lmstudio";
@@ -1442,6 +1457,8 @@ export class LlmProbe {
         this.backendType = "ignis";
       } else if (/^infernix$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "infernix";
+      } else if (/^relay$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "relay";
       } else if (/^basalt$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "basalt";
       } else if (/^strata$/i.test(owned) && this.backendType !== "ds4") {
@@ -1491,6 +1508,18 @@ export class LlmProbe {
 
     // Re-read engine pool sizes every poll so a size never outlives its payload.
     this._clearEngineMemory();
+
+    if (this.backendType === "relay") {
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        this._noteAuthStatus(res.status);
+        if (res.ok) this._applyRelayMetrics(await res.text(), dtSec);
+        else this._clearRelayMetrics(`metrics endpoint answered ${res.status}`);
+      } catch {
+        this._clearRelayMetrics("metrics request failed");
+      }
+      return this._getSnapshot();
+    }
 
     // ninfer: Prometheus-only engine. /metrics carries cumulative generation tokens,
     // per-pool KV-cache ratios and spec-decode draft/accepted counters per position.
@@ -1842,7 +1871,10 @@ export class LlmProbe {
         const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
         if (metricsRes.ok) {
           const txt = await metricsRes.text();
-          if (
+          if (LlmProbe._metricsLookLikeRelay(txt)) {
+            this.backendType = "relay";
+            this._applyRelayMetrics(txt, dtSec);
+          } else if (
             this.backendType === "ds4" ||
             LlmProbe._metricsLookLikeDs4(txt)
           ) {
@@ -2606,6 +2638,140 @@ export class LlmProbe {
     const e2eHist = this._parseHistogram(txt, "ignis_request_duration_seconds", "ignis_request_duration_seconds_count");
     const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+  }
+
+  static _metricsLookLikeRelay(txt) {
+    return /(?:^|\n)relay_(?:generation_tokens_total|prompt_tokens_total|requests_running)(?:\{|\s)/m.test(txt);
+  }
+
+  _clearRelayMetrics(reason) {
+    this._relayWindow = null;
+    this._relayCompletedRates = null;
+    this.engineInstanceId = null;
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
+    this.perStreamTps = null;
+    this.prefillSecondsTotal = null;
+    this.decodeSecondsTotal = null;
+    this.totalOutputTokens = null;
+    this.totalPromptTokens = null;
+    this.totalCachedTokens = null;
+    this.cachedPrefillTps = null;
+    this.uncachedPrefillTps = null;
+    this.mtpDraftedTotal = null;
+    this.mtpAcceptedTotal = null;
+    this.mtpAcceptanceRate = null;
+    this.prefixCacheHitRate = null;
+    this.slotsActive = null;
+    this.slotsTotal = 0;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this._markUnmeasured(reason);
+  }
+
+  _applyRelayMetrics(txt, dtSec) {
+    const read = (name) => {
+      const value = this._getPromMetric(txt, `relay_${name}`);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const prompt = read("prompt_tokens_total");
+    const output = read("generation_tokens_total");
+    const started = read("process_start_time_seconds");
+    const instance = txt.match(/^relay_engine_info\{[^\n]*\binstance_id="([^"]+)"/m)?.[1];
+    const identity = instance ?? (started == null ? null : String(started));
+    if (prompt == null || output == null || identity == null) {
+      this._clearRelayMetrics("metrics missing Relay token counters or process identity");
+      return;
+    }
+    const current = {
+      prompt, output, identity,
+      cached: read("cached_prompt_tokens_total"),
+      computed: read("prefill_tokens_total"),
+      prefillSeconds: read("prefill_seconds_total"),
+      decodeSeconds: read("decode_seconds_total"),
+      decodeTokens: read("decode_tokens_total"),
+      liveGenerated: read("live_generation_tokens_total"),
+      liveComputed: read("live_prefill_tokens_total"),
+    };
+    const prefilling = read("requests_prefilling");
+    const decoding = read("requests_decoding");
+    const liveFields = [current.liveGenerated, current.liveComputed, prefilling, decoding];
+    const hasLive = liveFields.every((value) => value != null);
+    if (!hasLive && liveFields.some((value) => value != null)) {
+      this._clearRelayMetrics("metrics missing Relay live counters or phase gauges");
+      return;
+    }
+    const previous = this._relayWindow;
+    const validWindow = previous != null && previous.identity === identity &&
+      !this._seedNext && dtSec > 0 && dtSec < 10 &&
+      output >= previous.output && prompt >= previous.prompt;
+    this._seedNext = false;
+    this._relayWindow = current;
+    this.engineInstanceId = identity;
+    this.totalOutputTokens = output;
+    this.totalPromptTokens = prompt;
+    this.totalCachedTokens = current.cached;
+    this.requestsRunning = read("requests_running");
+    this.requestsWaiting = read("requests_waiting");
+    this.slotsActive = this.requestsRunning;
+    this.slotsTotal = read("slots_total") ?? 0;
+    this.contextLength = read("context_tokens") ?? this.contextLength;
+    this.prefillSecondsTotal = current.prefillSeconds;
+    this.decodeSecondsTotal = current.decodeSeconds;
+    this.mtpDraftedTotal = read("drafted_tokens_total");
+    this.mtpAcceptedTotal = read("accepted_tokens_total");
+    this.mtpAcceptanceRate = this.mtpDraftedTotal > 0 && this.mtpAcceptedTotal != null
+      ? this.mtpAcceptedTotal / this.mtpDraftedTotal : null;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this.prefixCacheHitRate = current.cached != null && prompt > 0
+      ? current.cached / prompt : null;
+    const delta = (key) => validWindow && current[key] != null &&
+      previous[key] != null && current[key] >= previous[key]
+      ? current[key] - previous[key] : null;
+    const generated = delta("output");
+    const computed = delta("computed");
+    const cached = delta("cached");
+    const prefillSeconds = delta("prefillSeconds");
+    const decodeSeconds = delta("decodeSeconds");
+    const decodeTokens = delta("decodeTokens");
+    this.generationTps = generated == null ? 0 : generated / dtSec;
+    this.generationTpsSource = "window";
+    if (!validWindow) this._relayCompletedRates = null;
+    const rates = this._relayCompletedRates ??= {};
+    const now = Date.now();
+    if (computed != null && prefillSeconds > 0) {
+      rates.prefill = {
+        at: now, computed: computed / prefillSeconds,
+        cached: cached == null ? null : cached / prefillSeconds,
+      };
+    }
+    if (decodeTokens != null && decodeSeconds > 0) {
+      rates.decode = { at: now, rate: decodeTokens / decodeSeconds };
+    }
+    const prefill = rates.prefill && now - rates.prefill.at < 20_000 ? rates.prefill : null;
+    const decode = rates.decode && now - rates.decode.at < 20_000 ? rates.decode : null;
+    this.completedPrefillTps = prefill?.computed ?? null;
+    this.completedDecodeTps = decode?.rate ?? null;
+    this.prefillTps = this.completedPrefillTps ?? 0;
+    this.prefillTpsSource = prefill == null ? null : "completed-split";
+    this.cachedPrefillTps = prefill?.cached ?? null;
+    this.uncachedPrefillTps = this.completedPrefillTps;
+    this.perStreamTps = this.completedDecodeTps;
+    this.prefillActive = hasLive && prefilling > 0;
+    this.decodeActive = hasLive && decoding > 0;
+    if (hasLive) {
+      const liveGenerated = delta("liveGenerated");
+      const liveComputed = delta("liveComputed");
+      this.generationTps = liveGenerated == null ? 0 : liveGenerated / dtSec;
+      this.prefillTps = liveComputed == null ? 0 : liveComputed / dtSec;
+      this.prefillTpsSource = "live";
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+      this.perStreamTps = this.decodeActive ? null : this.completedDecodeTps;
+    }
+    this.measurementValid = true;
+    this.measurementError = null;
   }
 
   // ─── infernix (the infernix engine) ────────────────────────────
@@ -6296,7 +6462,7 @@ export class LlmProbe {
       ...(metricsLive && Array.isArray(this.installedModels) ? { installedModels: [...this.installedModels] } : {}),
       // Strata advertises aliases for one loaded engine, sharing its native
       // context limit. Genuine multi-model routers still have no shared limit.
-      contextLength: this.models.length > 1 && this.backendType !== "strata" ? null : this.contextLength,
+      contextLength: this.models.length > 1 && this.backendType !== "strata" && this.backendType !== "relay" ? null : this.contextLength,
       gpuMemoryUtilization: this.gpuMemoryUtilization,
       slotsActive: this.slotsActive,
       slotsTotal: this.slotsTotal,
@@ -6325,6 +6491,7 @@ export class LlmProbe {
       totalPromptTokens: this.totalPromptTokens ?? null,
       totalCachedTokens: this.totalCachedTokens ?? null,
       totalCachedTokensSource: this.totalCachedTokensSource ?? null,
+      ...(this.backendType === "relay" ? { engineInstanceId: this.engineInstanceId ?? null } : {}),
       prefillProgressTokens:
         this.backendType === "tensorfold" || this.backendType === "vllm"
           ? this.prefillProgressTokens ?? null

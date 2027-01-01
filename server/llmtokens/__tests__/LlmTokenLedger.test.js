@@ -22,6 +22,33 @@ function obs(sparkId, port, modelId, output, prompt, cached) {
   return { sparkId, port, modelId, output, prompt, cached: cached ?? null };
 }
 
+test("Relay process identity survives reload and prevents phantom restart credit", () => {
+  const ledger = tmpLedger();
+  const sample = (instance, output) => ({
+    ...obs("spark-a", 8888, "nemochonk-nano", output, output * 2),
+    engineInstanceId: instance,
+  });
+  ledger.record([sample("first", 100)], 1000);
+  ledger.record([sample("first", 150)], 2000);
+  ledger.close();
+  const reloaded = new LlmTokenLedger(ledger.filePath);
+  reloaded.record([sample("second", 1000)], 3000);
+  reloaded.record([sample("second", 1010)], 4000);
+  assert.equal(reloaded.snapshot().series[0].totals.completionTokens, 60);
+  reloaded.close();
+});
+
+test("Token observations preserve engine identity and skip failed measurements", () => {
+  const entry = {
+    available: true, modelId: "nemochonk-nano", engineInstanceId: "relay-instance",
+    totalOutputTokens: 10, totalPromptTokens: 20,
+  };
+  const snapshot = { id: "spark-a", llmPorts: [8888], metrics: { llm: [entry] } };
+  assert.equal(extractTokenObservations([snapshot])[0].engineInstanceId, "relay-instance");
+  entry.measurementValid = false;
+  assert.deepEqual(extractTokenObservations([snapshot]), []);
+});
+
 test("extractTokenObservations: aligns metrics.llm with llmPorts and skips invalid rows", () => {
   const snapshots = [
     {

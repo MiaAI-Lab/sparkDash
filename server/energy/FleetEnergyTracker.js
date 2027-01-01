@@ -307,6 +307,7 @@ function tokenObservations(snapshots, atMs, nodeIdSet) {
       const port = ports[index];
       if (
         entry?.available !== true ||
+        entry.measurementValid === false ||
         !validNonnegativeSafeInteger(port) ||
         !validNonnegativeSafeInteger(entry.totalOutputTokens)
       ) {
@@ -314,6 +315,7 @@ function tokenObservations(snapshots, atMs, nodeIdSet) {
       }
       observations.set(`${snapshot.id}:${port}`, {
         totalOutputTokens: entry.totalOutputTokens,
+        engineInstanceId: typeof entry.engineInstanceId === "string" ? entry.engineInstanceId : null,
         observedAtMs: atMs,
       });
     }
@@ -828,6 +830,7 @@ export class FleetEnergyTracker {
       const gapMs = previous ? atMs - previous.observedAtMs : null;
       if (
         previous &&
+        observation.engineInstanceId === previous.engineInstanceId &&
         gapMs >= 0 &&
         gapMs <= MAX_GAP_MS &&
         observation.totalOutputTokens > previous.totalOutputTokens

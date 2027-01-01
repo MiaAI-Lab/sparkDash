@@ -971,6 +971,20 @@ test("head output-token deltas accumulate while counter resets establish a new b
   almostEqual(snapshot.whPerOutputToken24h, observedWh / 65);
 });
 
+test("Relay identity changes rebase energy token accounting even when counters grow", () => {
+  const tracker = new FleetEnergyTracker(noTimerOptions());
+  const snapshots = (identity, outputTokens) => {
+    const rows = fleetSnapshots(100, { outputTokens });
+    rows[0].metrics.llm[0].engineInstanceId = identity;
+    return rows;
+  };
+  tracker.record(snapshots("first", 100), 0);
+  tracker.record(snapshots("first", 150), 2_000);
+  tracker.record(snapshots("second", 1000), 4_000);
+  tracker.record(snapshots("second", 1010), 6_000);
+  assert.equal(tracker.snapshot(6_000).outputTokens24h, 60);
+});
+
 test("Wh per output token excludes token intervals without full-fleet power coverage", () => {
   const tracker = new FleetEnergyTracker(noTimerOptions());
   tracker.record(fleetSnapshots(100, { outputTokens: 100 }), 0);
