@@ -279,6 +279,15 @@ export function LlmTokenFlowChart({
   );
 }
 
+/** Per-stream decode for history points: recorded value, or aggregate/active slots fallback. */
+export function llmPerStreamTps(point: HistoryLlmPoint): number | null {
+  const direct = avg(point, "perStreamTps");
+  if (direct != null) return direct;
+  const gen = avg(point, "genTps");
+  const running = avg(point, "requestsRunning");
+  return gen != null && running != null && running > 0 ? gen / running : null;
+}
+
 /** Queue depth (bars) versus per-stream decode (line) on one bucket grid. */
 export function LlmQueueChart({
   points,
@@ -290,7 +299,7 @@ export function LlmQueueChart({
   const { t } = useTranslation("spark");
   const waiting = points.map((p) => avg(p, "requestsWaiting"));
   const running = points.map((p) => avg(p, "requestsRunning"));
-  const perStream = points.map((p) => avg(p, "perStreamTps"));
+  const perStream = points.map(llmPerStreamTps);
   const hasData =
     waiting.some((v) => num(v) != null) ||
     running.some((v) => num(v) != null) ||

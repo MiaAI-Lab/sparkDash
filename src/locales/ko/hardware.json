@@ -98,6 +98,7 @@
   "page.ollama": "Ollama 기본 포트",
   "page.tensorFold": "TensorFold 기본 포트",
   "page.infernix": "infernix 기본 포트",
+  "page.ds41": "ds41-fast 기본 포트",
   "page.add": "추가",
   "page.cancel": "취소",
   "page.presetLabel": "프리셋:",

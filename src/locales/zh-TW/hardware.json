@@ -504,6 +504,7 @@
   "history.memAvailableTitle": "Linux MemAvailable · 僅限本節點",
   "history.memAvailableValidation": "先前驗證閾值 16 GiB",
   "page.infernix": "infernix 預設連接埠",
+  "page.ds41": "ds41-fast 預設連接埠",
   "roce.counters.rnrExceeded": "RNR 重試次數超限",
   "roce.counters.symbol": "符號錯誤",
   "roce.counters.hostRxBuffer": "主機 RX 緩衝區不足",

@@ -23,6 +23,7 @@ import {
   LlmQueueDecodeChart,
   LlmStateChart,
   LlmTokenFlowChart,
+  llmPerStreamTps,
   fmtNum,
   fmtPct,
   fmtSeconds,
@@ -432,7 +433,7 @@ export function LlmServerDetailPage({
                 {
                   id: "perStream",
                   label: t("llmServer.charts.perStreamDecode"),
-                  values: points.map((p) => p.perStreamTps?.avg ?? null),
+                  values: points.map(llmPerStreamTps),
                   color: "var(--color-success)",
                   format: (n) => `${fmtNum(n)} tok/s`,
                 },

@@ -198,7 +198,8 @@
       "invalidPort": "連接埠必須是 1–65535 的整數",
       "duplicatePort": "連接埠 {{port}} 已設定",
       "saveFailed": "無法儲存 LLM 設定",
-      "infernixPreset": "填入 infernix 的預設連接埠（8080）"
+      "infernixPreset": "填入 infernix 的預設連接埠（8080）",
+      "ds41Preset": "填入 ds41-fast 的預設連接埠（8199）"
     },
     "cancel": "取消",
     "model": "模型",

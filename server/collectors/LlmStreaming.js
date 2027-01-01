@@ -184,6 +184,11 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
         /^infernix_generation_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
       if (infernix != null) return infernix;
+      // ds41-fast — committed output tokens, counted from server start on every engine step.
+      const ds41 = fromSeries(
+        /^ds41_emitted_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
+      );
+      if (ds41 != null) return ds41;
     }
   } catch {
     /* try next */

@@ -12,6 +12,7 @@ export const BACKEND_LABELS = Object.freeze({
   lmstudio: "LM Studio",
   ollama: "Ollama",
   ds4: "ds4",
+  ds41: "ds41-fast",
   exl3: "EXL3",
   rexl3: "REXL3",
   q27: "q27",

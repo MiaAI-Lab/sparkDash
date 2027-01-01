@@ -89,11 +89,15 @@ export function computeLlmInsights({ points, stepMs = null, live = null }) {
   for (const point of buckets) {
     const waiting = avg(point, "requestsWaiting");
     if (waiting == null) continue;
+    const running = avg(point, "requestsRunning");
+    const gen = avg(point, "genTps");
+    const perStreamFallback =
+      running != null && running > 0 && gen != null && gen > 0 ? gen / running : null;
     binRows.get(binFor(Math.round(waiting)).id)?.push({
       waiting,
-      running: avg(point, "requestsRunning"),
-      perStream: avg(point, "perStreamTps"),
-      gen: avg(point, "genTps"),
+      running,
+      perStream: avg(point, "perStreamTps") ?? perStreamFallback,
+      gen,
       ttft: perRequest(point, "ttftTime", "ttftCount"),
       prefill: perRequest(point, "prefillSeconds", "prefillCount"),
       decode: perRequest(point, "decodeSeconds", "decodeCount"),
@@ -279,6 +283,11 @@ export function computeLlmInsights({ points, stepMs = null, live = null }) {
   let genSeen = false;
   let roundsTotal = 0;
   let roundsSeen = false;
+  // Only sum tokens and rounds from buckets that have both: older history samples may
+  // predate the rounds counter, and mixing them would inflate tokens/round.
+  let pairedGen = 0;
+  let pairedRounds = 0;
+  let pairedSeen = false;
   for (const point of buckets) {
     const gen = total(point, "genTokens");
     if (gen != null) {
@@ -290,11 +299,22 @@ export function computeLlmInsights({ points, stepMs = null, live = null }) {
       roundsTotal += rounds;
       roundsSeen = true;
     }
+    if (gen != null && rounds != null) {
+      // A tier bucket that straddles the first sample with a rounds counter would mix old
+      // genTokens with new rounds; require the same sample count when counts are present.
+      const genN = num(point.genTokens?.n);
+      const roundsN = num(point.decodeRounds?.n);
+      if (genN == null || roundsN == null || genN === roundsN) {
+        pairedGen += gen;
+        pairedRounds += rounds;
+        pairedSeen = true;
+      }
+    }
   }
   const acceptanceGauge = mean(buckets.map((p) => avg(p, "mtpAcceptance")));
   const acceptanceLive = num(live?.mtpAcceptanceRate);
   const tokensPerRound =
-    roundsSeen && roundsTotal > 0 && genSeen ? genTotal / roundsTotal : null;
+    pairedSeen && pairedRounds > 0 ? pairedGen / pairedRounds : null;
   const decodeTps = decodeTotal > 0 && genSeen ? genTotal / decodeTotal : null;
   const mtp = {
     acceptance: round(acceptanceLive ?? acceptanceGauge, 3),

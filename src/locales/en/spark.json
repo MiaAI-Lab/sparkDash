@@ -192,6 +192,7 @@
       "ollamaPreset": "Fill Ollama's default port (11434)",
       "tensorfoldPreset": "Fill TensorFold's default port (8888)",
       "infernixPreset": "Fill infernix's default port (8080)",
+      "ds41Preset": "Fill ds41-fast's default port (8199)",
       "title": "LLM settings",
       "open": "Settings",
       "savedKey": "•••••••• (saved — leave blank to keep)",
