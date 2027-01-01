@@ -4,7 +4,7 @@
  *
  * Ported from legacy `probeLlamaServerType` and `_getLlamaMetricsFor`.
  */
-import { LLM_PROBE_TIMEOUT_MS } from "../config.js";
+import { LLM_PROBE_TIMEOUT_MS, POLL_INTERVAL_LLM } from "../config.js";
 import { classifyHostScope } from "../validate.js";
 import { llmProbeHost } from "./llmHost.js";
 import { openSshLlmTunnel } from "./llmTunnel.js";
@@ -73,7 +73,7 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade", "relay"]);
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -208,7 +208,10 @@ export class LlmProbe {
     this._nestedEngine = options.nestedEngine === true;
 
     // State
-    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this.backendType = null; // 'vllm' | 'llama.cpp' | 'sglang' | 'lmstudio' | 'ollama' | 'ds4' | 'exl3' | 'rexl3' | 'q27' | 'tensorfold' | 'relay' | 'ninfer' | 'freetoken' | 'radiance' | 'strata' | 'flare' | 'pico' | 'basalt' | 'llama-swap' | null
+    this._relayWindow = null;
+    this._relayCompletedRates = null;
+    this.engineInstanceId = null;
     this.serverIsOpenAI = null; // true = OpenAI-compatible
     /** Whether /v1/models (or /slots) answered without credentials. null = unknown. */
     this.authOpen = null;
@@ -332,6 +335,7 @@ export class LlmProbe {
     this.lastIterSum = null;
     this.lastRadianceSteps = null;
     this.lastProbeTime = 0;
+    this.pollIntervalMs = POLL_INTERVAL_LLM;
 
     // Cumulative total output tokens (generation) as reported by the LLM server
     this.totalOutputTokens = 0;
@@ -571,6 +575,7 @@ export class LlmProbe {
   async _probeOnce() {
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
+    this.counterMeasurementValid = undefined;
     this.measurementValid = true;
     this.measurementError = null;
     this.decodeActive = false;
@@ -739,6 +744,9 @@ export class LlmProbe {
     this._dropEngineProbe();
     this.serverIsOpenAI = null;
     this.backendType = null;
+    this._relayWindow = null;
+    this.engineInstanceId = null;
+    this._relayCompletedRates = null;
     this.authOpen = null;
     this.modelId = null;
     this.modelPath = null;
@@ -964,6 +972,7 @@ export class LlmProbe {
       this.backendType !== "pico" &&
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
+      this.backendType !== "relay" &&
       this.backendType !== "basalt" &&
       this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
@@ -1053,6 +1062,25 @@ export class LlmProbe {
     // re-runs every minute and a Pico would log a 404 each time. The match is exact — a
     // substring would reach into other engines' namespaces.
     if (typeof ownedBy === "string" && /^dsgb10$/i.test(ownedBy)) return "pico";
+    if (typeof ownedBy === "string" && /^ferrite$/i.test(ownedBy)) {
+      try {
+        const health = await this._readRelayHealth();
+        if (health.isRelay) return "relay";
+      } catch {
+        // Older Ferrite servers may have metrics but no Relay health endpoint.
+      }
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        if (res.ok) {
+          const text = await res.text();
+          if (LlmProbe._metricsLookLikeRelay(text)) return "relay";
+          if (this._getVllmMetric(text, "generation_tokens_total") != null) return "vllm";
+        }
+      } catch {
+        // Older Ferrite servers have no telemetry; the model owner alone is ambiguous.
+      }
+      if (this.backendType === "relay") return "relay";
+    }
     // LM Studio first: it answers 200 + JSON on every path, so the heuristic
     // probes below (notably SGLang's /server_info) would misfire on it.
     if (await this._probeIsLmStudio()) return "lmstudio";
@@ -1442,6 +1470,8 @@ export class LlmProbe {
         this.backendType = "ignis";
       } else if (/^infernix$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "infernix";
+      } else if (/^relay$/i.test(owned) && this.backendType !== "ds4") {
+        this.backendType = "relay";
       } else if (/^basalt$/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "basalt";
       } else if (/^strata$/i.test(owned) && this.backendType !== "ds4") {
@@ -1491,6 +1521,11 @@ export class LlmProbe {
 
     // Re-read engine pool sizes every poll so a size never outlives its payload.
     this._clearEngineMemory();
+
+    if (this.backendType === "relay") {
+      await this._probeRelayMetrics(dtSec);
+      return this._getSnapshot();
+    }
 
     // ninfer: Prometheus-only engine. /metrics carries cumulative generation tokens,
     // per-pool KV-cache ratios and spec-decode draft/accepted counters per position.
@@ -1842,7 +1877,11 @@ export class LlmProbe {
         const metricsRes = await this._fetch(`${this.baseUrl}/metrics`);
         if (metricsRes.ok) {
           const txt = await metricsRes.text();
-          if (
+          if (LlmProbe._metricsLookLikeRelay(txt)) {
+            this.backendType = "relay";
+            await this._probeRelayMetrics(dtSec, txt);
+            return this._getSnapshot();
+          } else if (
             this.backendType === "ds4" ||
             LlmProbe._metricsLookLikeDs4(txt)
           ) {
@@ -2365,7 +2404,7 @@ export class LlmProbe {
    * stats were unreadable are not read as one interval's rate.
    * @param {string} reason
    */
-  _markUnmeasured(reason, { reseed = true } = {}) {
+  _markUnmeasured(reason, { reseed = true, countersValid = false } = {}) {
     if (this.backendType === "basalt") {
       this._basaltWindows.clear();
       this.completedDecodeTps = null;
@@ -2382,6 +2421,7 @@ export class LlmProbe {
     this.prefillProgressTokens = null;
     this.generationProgressTokens = null;
     this.measurementValid = false;
+    this.counterMeasurementValid = countersValid;
     this.measurementError = reason;
     this.generationTps = 0;
     this.prefillTps = 0;
@@ -2444,7 +2484,7 @@ export class LlmProbe {
     // Engines with a batched-prefill counter, in both this sample and the last one.
     const pairs = why ? [] : names.filter((n) => now[n].prefill != null && before[n].prefill != null);
     if (why) {
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
@@ -2457,6 +2497,7 @@ export class LlmProbe {
       }
     }
     this.totalOutputTokens = names.reduce((a, n) => a + now[n].out, 0);
+    this.counterMeasurementValid = true;
 
     const total = (key, list = names) => {
       const vals = list.map((n) => now[n][key]);
@@ -2506,7 +2547,7 @@ export class LlmProbe {
     this._splashBase = { out: decoded, in: computed };
     if (why) {
       // No rate on this poll, and it says so; the next one measures against these counters.
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
@@ -2514,6 +2555,7 @@ export class LlmProbe {
       if (computed != null && before.in != null) this.prefillTps = Math.round(((computed - before.in) / dtSec) * 100) / 100;
     }
     this.totalOutputTokens = decoded;
+    this.counterMeasurementValid = true;
 
     const reused = this._getPromMetric(txt, "splash_cache_reused_tokens_total");
     // The token ledger wants the full prompt: computed plus cache-served.
@@ -2572,13 +2614,14 @@ export class LlmProbe {
     this._ignisBase = { out: decoded };
     if (why) {
       // No rate on this poll, and it says so; the next one measures against these counters.
-      this._markUnmeasured(why, { reseed: false });
+      this._markUnmeasured(why, { reseed: false, countersValid: true });
     } else {
       this.measurementValid = true;
       this.measurementError = null;
       this.generationTps = Math.round(((decoded - before.out) / dtSec) * 100) / 100;
     }
     this.totalOutputTokens = decoded;
+    this.counterMeasurementValid = true;
 
     // Scheduler gauges are labelled by state.
     const running = this._getPromMetricLabeled(txt, "ignis_scheduler_requests", "state", "running");
@@ -2606,6 +2649,194 @@ export class LlmProbe {
     const e2eHist = this._parseHistogram(txt, "ignis_request_duration_seconds", "ignis_request_duration_seconds_count");
     const e2eP95 = this._histogramQuantile(e2eHist.buckets, e2eHist.total, 0.95);
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
+  }
+
+  static _metricsLookLikeRelay(txt) {
+    return /(?:^|\n)relay_(?:generation_tokens_total|prompt_tokens_total|requests_running)(?:\{|\s)/m.test(txt);
+  }
+
+  async _readRelayHealth() {
+    const res = await this._fetch(`${this.baseUrl}/health`);
+    this._noteAuthStatus(res.status);
+    const data = await res.json();
+    const isRelay = data?.engine === "relay";
+    return {
+      isRelay,
+      healthy: res.ok && isRelay && data.engine_state === "running",
+      status: res.status,
+    };
+  }
+
+  async _probeRelayMetrics(dtSec, text = null) {
+    try {
+      const health = await this._readRelayHealth();
+      this._relayHealthy = health.healthy;
+      if (!health.healthy) {
+        this._clearRelayMetrics(`Relay worker health failed (${health.status})`);
+        return;
+      }
+    } catch {
+      this._relayHealthy = false;
+      this._clearRelayMetrics("Relay health request failed");
+      return;
+    }
+    try {
+      if (text == null) {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        this._noteAuthStatus(res.status);
+        if (!res.ok) {
+          this._clearRelayMetrics(`metrics endpoint answered ${res.status}`);
+          return;
+        }
+        text = await res.text();
+      }
+      this._applyRelayMetrics(text, dtSec);
+    } catch {
+      this._clearRelayMetrics("Relay metrics request failed");
+    }
+  }
+
+  _clearRelayMetrics(reason) {
+    this._relayWindow = null;
+    this._relayCompletedRates = null;
+    this.engineInstanceId = null;
+    this.completedDecodeTps = null;
+    this.completedPrefillTps = null;
+    this.lastCompletedDecodeTps = null;
+    this.lastCompletedPrefillTps = null;
+    this.perStreamTps = null;
+    this.prefillSecondsTotal = null;
+    this.decodeSecondsTotal = null;
+    this.totalOutputTokens = null;
+    this.totalPromptTokens = null;
+    this.totalCachedTokens = null;
+    this.cachedPrefillTps = null;
+    this.uncachedPrefillTps = null;
+    this.mtpDraftedTotal = null;
+    this.mtpAcceptedTotal = null;
+    this.mtpAcceptanceRate = null;
+    this.prefixCacheHitRate = null;
+    this.slotsActive = null;
+    this.slotsTotal = 0;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    this.perStreamPrefillTps = null;
+    this._markUnmeasured(reason);
+  }
+
+  _applyRelayMetrics(txt, dtSec) {
+    const read = (name) => {
+      const value = this._getPromMetric(txt, `relay_${name}`);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    };
+    const prompt = read("prompt_tokens_total");
+    const output = read("generation_tokens_total");
+    const started = read("process_start_time_seconds");
+    const instance = txt.match(/^relay_engine_info\{[^\n]*\binstance_id="([^"]+)"/m)?.[1];
+    const identity = instance ?? (started == null ? null : String(started));
+    if (prompt == null || output == null || identity == null) {
+      this._clearRelayMetrics("metrics missing Relay token counters or process identity");
+      return;
+    }
+    const current = {
+      prompt, output, identity,
+      cached: read("cached_prompt_tokens_total"),
+      computed: read("prefill_tokens_total"),
+      prefillSeconds: read("prefill_seconds_total"),
+      decodeSeconds: read("decode_seconds_total"),
+      decodeTokens: read("decode_tokens_total"),
+      liveGenerated: read("live_generation_tokens_total"),
+      liveComputed: read("live_prefill_tokens_total"),
+    };
+    const prefilling = read("requests_prefilling");
+    const decoding = read("requests_decoding");
+    const liveFields = [current.liveGenerated, current.liveComputed, prefilling, decoding];
+    const hasLive = liveFields.every((value) => value != null);
+    const previous = this._relayWindow;
+    const maxGapSec = Math.max(10, 2 * this.pollIntervalMs / 1000 + LLM_PROBE_TIMEOUT_MS / 1000);
+    const validWindow = previous != null && previous.identity === identity &&
+      !this._seedNext && dtSec > 0 && dtSec <= maxGapSec &&
+      output >= previous.output && prompt >= previous.prompt &&
+      (!hasLive || (previous.liveGenerated != null && previous.liveComputed != null &&
+        current.liveGenerated >= previous.liveGenerated && current.liveComputed >= previous.liveComputed));
+    this._seedNext = false;
+    this._relayWindow = current;
+    this.engineInstanceId = identity;
+    this.totalOutputTokens = output;
+    this.totalPromptTokens = prompt;
+    this.counterMeasurementValid = true;
+    this.totalCachedTokens = current.cached;
+    this.requestsRunning = read("requests_running");
+    this.requestsWaiting = read("requests_waiting");
+    this.slotsActive = this.requestsRunning;
+    this.slotsTotal = read("slots_total") ?? 0;
+    this.contextLength = read("context_tokens") ?? this.contextLength;
+    this.prefillSecondsTotal = current.prefillSeconds;
+    this.decodeSecondsTotal = current.decodeSeconds;
+    this.mtpDraftedTotal = read("drafted_tokens_total");
+    this.mtpAcceptedTotal = read("accepted_tokens_total");
+    this.mtpAcceptanceRate = this.mtpDraftedTotal > 0 && this.mtpAcceptedTotal != null
+      ? this.mtpAcceptedTotal / this.mtpDraftedTotal : null;
+    this.kvCacheUsage = null;
+    this._clearKvPool();
+    for (const field of [
+      "ttftP95Seconds", "itlP95Seconds", "e2eP95Seconds", "preemptionsTotal",
+      "ttftSeconds", "ttftSecondsTotal", "ttftCountTotal", "latencySecondsTotal",
+      "latencyCountTotal", "tpotSecondsTotal", "tpotCountTotal", "prefillCountTotal",
+      "decodeCountTotal", "decodeRoundsTotal",
+      "requestLatencySeconds", "prefillP95Seconds", "decodeP95Seconds",
+      "clientDisconnectionsTotal", "inFlightSeconds",
+    ]) this[field] = null;
+    this.prefixCacheHitRate = current.cached != null && prompt > 0
+      ? current.cached / prompt : null;
+    const delta = (key) => validWindow && current[key] != null &&
+      previous[key] != null && current[key] >= previous[key]
+      ? current[key] - previous[key] : null;
+    const computed = delta("computed");
+    const cached = delta("cached");
+    const prefillSeconds = delta("prefillSeconds");
+    const decodeSeconds = delta("decodeSeconds");
+    const decodeTokens = delta("decodeTokens");
+    this.generationTps = 0;
+    this.generationTpsSource = "window";
+    if (!validWindow) this._relayCompletedRates = null;
+    const rates = this._relayCompletedRates ??= {};
+    const now = Date.now();
+    if (computed != null && prefillSeconds > 0) {
+      rates.prefill = {
+        at: now, computed: computed / prefillSeconds,
+        cached: cached == null ? null : cached / prefillSeconds,
+      };
+    }
+    if (decodeTokens != null && decodeSeconds > 0) {
+      rates.decode = { at: now, rate: decodeTokens / decodeSeconds };
+    }
+    const prefill = rates.prefill && now - rates.prefill.at < 20_000 ? rates.prefill : null;
+    const decode = rates.decode && now - rates.decode.at < 20_000 ? rates.decode : null;
+    this.lastCompletedPrefillTps = prefill?.computed ?? null;
+    this.lastCompletedDecodeTps = decode?.rate ?? null;
+    this.completedPrefillTps = null;
+    this.completedDecodeTps = null;
+    this.prefillTps = 0;
+    this.prefillTpsSource = null;
+    this.cachedPrefillTps = null;
+    this.uncachedPrefillTps = null;
+    this.perStreamTps = null;
+    this.prefillActive = hasLive && prefilling > 0;
+    this.perStreamPrefillTps = null;
+    this.decodeActive = hasLive && decoding > 0;
+    if (hasLive) {
+      const liveGenerated = delta("liveGenerated");
+      const liveComputed = delta("liveComputed");
+      this.generationTps = liveGenerated == null ? 0 : liveGenerated / dtSec;
+      this.prefillTps = liveComputed == null ? 0 : liveComputed / dtSec;
+      this.prefillTpsSource = "live";
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+    }
+    this.measurementValid = hasLive && validWindow;
+    this.measurementError = this.measurementValid ? null :
+      hasLive ? "No valid Relay live counter window" : "Relay live counters or phase gauges unavailable";
   }
 
   // ─── infernix (the infernix engine) ────────────────────────────
@@ -4758,21 +4989,26 @@ export class LlmProbe {
     }
     const prev = this._mlxServeLive;
     const cur = { gen, prefill: prefillDone + prefillLive };
+    const output = this._getVllmMetric(txt, "generation_tokens_total");
+    const prompt = this._getVllmMetric(txt, "prompt_tokens_total");
+    const countersValid = Number.isFinite(output) && output >= 0 &&
+      Number.isFinite(prompt) && prompt >= 0;
+    this.counterMeasurementValid = countersValid;
     // Three states look the same arithmetically and are all "we do not know this interval's
     // rate" — not an engine that produced nothing. Reporting 0 would also overwrite the rates
     // _applyVllmMetrics just computed, so an unmeasured poll has to say so, as the Locals and
     // Splash readers do, and the cards, the rail and Prometheus then show "—" with the reason.
     if (!prev) {
-      this._markUnmeasured("first mlx-serve sample; no earlier one to measure against", { reseed: false });
+      this._markUnmeasured("first mlx-serve sample; no earlier one to measure against", { reseed: false, countersValid });
       this._mlxServeLive = cur;
       return;
     }
     if (cur.gen < prev.gen || cur.prefill < prev.prefill) {
-      this._markUnmeasured("mlx-serve counters went backwards; the engine restarted");
+      this._markUnmeasured("mlx-serve counters went backwards; the engine restarted", { countersValid });
       return; // _markUnmeasured cleared the baseline: the next poll re-seeds it.
     }
     if (!(dtSec > 0 && dtSec < 10)) {
-      this._markUnmeasured("no mlx-serve sample within 10 s to measure against", { reseed: false });
+      this._markUnmeasured("no mlx-serve sample within 10 s to measure against", { reseed: false, countersValid });
       this._mlxServeLive = cur;
       return;
     }
@@ -6270,7 +6506,7 @@ export class LlmProbe {
     const metricsLive = this.serverIsOpenAI !== null && this.authOpen !== false;
     return {
       port: this.port,
-      available: metricsLive,
+      available: metricsLive && (this.backendType !== "relay" || this._relayHealthy !== false),
       via: this._tunnel ? "ssh-tunnel" : "direct",
       backend: this.backendType,
       modelId: this.modelId || (this.models.length > 0 ? this.models[0] : null),
@@ -6296,7 +6532,7 @@ export class LlmProbe {
       ...(metricsLive && Array.isArray(this.installedModels) ? { installedModels: [...this.installedModels] } : {}),
       // Strata advertises aliases for one loaded engine, sharing its native
       // context limit. Genuine multi-model routers still have no shared limit.
-      contextLength: this.models.length > 1 && this.backendType !== "strata" ? null : this.contextLength,
+      contextLength: this.models.length > 1 && this.backendType !== "strata" && this.backendType !== "relay" ? null : this.contextLength,
       gpuMemoryUtilization: this.gpuMemoryUtilization,
       slotsActive: this.slotsActive,
       slotsTotal: this.slotsTotal,
@@ -6316,6 +6552,11 @@ export class LlmProbe {
       prefillTps: this.prefillTps,
       ...(this.completedDecodeTps != null ? { completedDecodeTps: this.completedDecodeTps } : {}),
       ...(this.completedPrefillTps != null ? { completedPrefillTps: this.completedPrefillTps } : {}),
+      ...(this.backendType === "relay" ? {
+        pollIntervalMs: this.pollIntervalMs,
+        lastCompletedDecodeTps: this.lastCompletedDecodeTps ?? null,
+        lastCompletedPrefillTps: this.lastCompletedPrefillTps ?? null,
+      } : {}),
       decodeActive: this.decodeActive === true,
       generationTpsSource: this.generationTpsSource,
       prefillActive: this.prefillActive === true,
@@ -6325,6 +6566,7 @@ export class LlmProbe {
       totalPromptTokens: this.totalPromptTokens ?? null,
       totalCachedTokens: this.totalCachedTokens ?? null,
       totalCachedTokensSource: this.totalCachedTokensSource ?? null,
+      ...(this.backendType === "relay" ? { engineInstanceId: this.engineInstanceId ?? null } : {}),
       prefillProgressTokens:
         this.backendType === "tensorfold" || this.backendType === "vllm"
           ? this.prefillProgressTokens ?? null
@@ -6380,6 +6622,7 @@ export class LlmProbe {
       prefillP95Seconds: this.prefillP95Seconds,
       decodeP95Seconds: this.decodeP95Seconds,
       measurementValid: this.measurementValid,
+      counterMeasurementValid: this.counterMeasurementValid,
       measurementError: this.measurementError,
       posture: this._buildPosture(),
       error: this.error,

@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { LlmProbe } from "../../collectors/LlmProbe.js";
 import {
   LlmTokenLedger,
   extractTokenObservations,
@@ -21,6 +22,83 @@ function tmpLedger() {
 function obs(sparkId, port, modelId, output, prompt, cached) {
   return { sparkId, port, modelId, output, prompt, cached: cached ?? null };
 }
+
+test("Relay process identity survives reload and prevents phantom restart credit", () => {
+  const ledger = tmpLedger();
+  const sample = (instance, output) => ({
+    ...obs("spark-a", 8888, "nemochonk-nano", output, output * 2),
+    engineInstanceId: instance,
+  });
+  ledger.record([sample("first", 100)], 1000);
+  ledger.record([sample("first", 150)], 2000);
+  ledger.close();
+  const reloaded = new LlmTokenLedger(ledger.filePath);
+  reloaded.record([sample("second", 1000)], 3000);
+  reloaded.record([sample("second", 1010)], 4000);
+  assert.equal(reloaded.snapshot().series[0].totals.completionTokens, 60);
+  reloaded.close();
+});
+
+test("Token observations preserve engine identity and skip failed measurements", () => {
+  const entry = {
+    available: true, modelId: "nemochonk-nano", engineInstanceId: "relay-instance",
+    totalOutputTokens: 10, totalPromptTokens: 20,
+  };
+  const snapshot = { id: "spark-a", llmPorts: [8888], metrics: { llm: [entry] } };
+  assert.equal(extractTokenObservations([snapshot])[0].engineInstanceId, "relay-instance");
+  entry.measurementValid = false;
+  assert.deepEqual(extractTokenObservations([snapshot]), []);
+  entry.counterMeasurementValid = true;
+  assert.equal(extractTokenObservations([snapshot]).length, 1);
+  entry.counterMeasurementValid = false;
+  assert.deepEqual(extractTokenObservations([snapshot]), []);
+});
+
+test("identity disappearance re-seeds the ledger instead of crediting another backend", () => {
+  const ledger = tmpLedger();
+  ledger.record([{ ...obs("spark-a", 8888, "relay", 100, 200), engineInstanceId: "A" }], 1000);
+  ledger.record([{ ...obs("spark-a", 8888, "relay", 150, 300), engineInstanceId: "A" }], 2000);
+  ledger.record([obs("spark-a", 8888, "locals", 1000, 2000)], 3000);
+  ledger.record([obs("spark-a", 8888, "locals", 1010, 2020)], 4000);
+  assert.equal(ledger.snapshot().series[0].totals.completionTokens, 60);
+  ledger.close();
+});
+
+test("fresh backend counters account for usage at slow unmeasured polls", () => {
+  const readers = [
+    ["locals", (probe, count) => probe._applyLocalsStats({ engines: { fixture: { tokens_out: count } } }, 60)],
+    ["splash", (probe, count) => probe._applySplashMetrics(`splash_decode_output_tokens_total ${count}`, 60)],
+    ["ignis", (probe, count) => probe._applyIgnisMetrics(`ignis_decoded_tokens_total ${count}`, 60)],
+    ["vllm", (probe, count) => {
+      const text = `vllm:prompt_tokens_total ${count * 2}\nvllm:generation_tokens_total ${count}\nmlx_serve:generation_tokens_live ${count}\nmlx_serve:prefill_tokens_total 0\nmlx_serve:prefill_tokens_live 0`;
+      probe._applyVllmMetrics(text, 60);
+      probe._applyMlxServeLiveRates(text, 60);
+    }],
+  ];
+  for (const [backend, read] of readers) {
+    const ledger = tmpLedger();
+    const probe = new LlmProbe({ lanIp: "127.0.0.1" }, 8888);
+    probe.backendType = backend;
+    probe.serverIsOpenAI = true;
+    probe.modelId = "fixture";
+    const record = (at) => ledger.record(extractTokenObservations([{
+      id: "spark-a", llmPorts: [8888], metrics: { llm: [probe._getSnapshot()] },
+    }]), at);
+    read(probe, 100);
+    assert.equal(probe.measurementValid, false, backend);
+    record(1000);
+    read(probe, 150);
+    record(61000);
+    probe._markUnmeasured("failed counter read");
+    assert.deepEqual(extractTokenObservations([{
+      id: "spark-a", llmPorts: [8888], metrics: { llm: [probe._getSnapshot()] },
+    }]), []);
+    read(probe, 250);
+    record(121000);
+    assert.equal(ledger.snapshot().series[0].totals.completionTokens, 150, backend);
+    ledger.close();
+  }
+});
 
 test("extractTokenObservations: aligns metrics.llm with llmPorts and skips invalid rows", () => {
   const snapshots = [

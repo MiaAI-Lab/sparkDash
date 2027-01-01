@@ -433,6 +433,9 @@ export function LlmPanel({
   const prefillTps = llm?.prefillTps ?? 0;
   const isStrata = llm?.backend === "strata";
   const isTensorFold = llm?.backend === "tensorfold";
+  const isRelay = llm?.backend === "relay";
+  const completedStreamRate = isTensorFold || isRelay;
+  const streamRate = isRelay ? llm?.lastCompletedDecodeTps : llm?.perStreamTps;
   const isPico = llm?.backend === "pico";
   const sampledDecode = llm?.generationTpsSource === "probe-sample";
   const completedPrefill = llm?.prefillTpsSource?.startsWith("completed-") === true;
@@ -514,7 +517,7 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "rexl3" || llm.backend === "dgpp");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix" || llm.backend === "relay" || llm.backend === "rexl3" || llm.backend === "dgpp");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
@@ -817,7 +820,7 @@ export function LlmPanel({
                   : undefined
               }
             >
-              <span className="eyebrow">{isTensorFold ? t("llm.decodeAggregate") : t("llm.decode")}</span>
+              <span className="eyebrow">{isTensorFold || isRelay ? t("llm.decodeAggregate") : t("llm.decode")}</span>
               <div className="big-num sp-big-lg">
                 {!measured ? (
                   <span title={llm?.measurementError ?? undefined}>—</span>
@@ -848,14 +851,14 @@ export function LlmPanel({
                   {t("llm.sampled")}
                 </span>
               )}
-              {measured && llm?.perStreamTps != null && (
+              {(measured || (isRelay && llm?.counterMeasurementValid === true)) && streamRate != null && (
                 <span
                   className="sp-avg mono"
-                  title={isTensorFold
+                  title={completedStreamRate
                     ? t("llm.completedDecodeHelp")
                     : t("llm.perStreamHelp")}
                 >
-                  {isTensorFold ? t("llm.completedDecodeRate", { rate: fmtTps(llm.perStreamTps) }) : t("llm.perStream", { rate: fmtTps(llm.perStreamTps) })}
+                  {completedStreamRate ? t("llm.completedDecodeRate", { rate: fmtTps(streamRate) }) : t("llm.perStream", { rate: fmtTps(streamRate) })}
                 </span>
               )}
               {!measured && (
@@ -899,6 +902,11 @@ export function LlmPanel({
               </div>
               <TrendLine data={prefillHistory} height={44} color="var(--color-info)" />
               {prefillAvg != null && <span className="sp-avg mono">{t("llm.average", { value: fmtAvg(prefillAvg) })}</span>}
+              {isRelay && llm?.counterMeasurementValid === true && llm.lastCompletedPrefillTps != null && (
+                <span className="sp-avg mono" title={t("llm.completedPrefillHelp")}>
+                  {t("llm.completedDecodeRate", { rate: fmtTps(llm.lastCompletedPrefillTps) })}
+                </span>
+              )}
               {isStrata && prefillTps > 0 && <span className="sp-avg">{t("llm.lastReportedMean")}</span>}
               {(isTensorFold || isPico) && !completedPrefill && prefillTps <= 0 && !llm?.prefillActive && (
                 <span className="sp-avg">{t("llm.notMeasuredLive")}</span>

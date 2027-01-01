@@ -239,6 +239,8 @@ export function extractTokenObservations(snapshots) {
       const port = ports[i];
       if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
       if (entry?.available !== true) continue;
+      if (entry.counterMeasurementValid === false ||
+          (entry.measurementValid === false && entry.counterMeasurementValid !== true)) continue;
       const output = finiteCount(entry.totalOutputTokens);
       if (output == null) continue;
       const prompt = entry.totalPromptTokens == null ? null : finiteCount(entry.totalPromptTokens);
@@ -246,7 +248,9 @@ export function extractTokenObservations(snapshots) {
       const cachedSource = typeof entry.totalCachedTokensSource === "string" ? entry.totalCachedTokensSource : null;
       const rawModel = typeof entry.modelId === "string" ? entry.modelId.trim() : "";
       const modelId = rawModel ? rawModel.slice(0, MODEL_ID_MAX_LEN) : null;
-      rows.push({ sparkId, port, modelId, output, prompt, cached, cachedSource });
+      const engineInstanceId = typeof entry.engineInstanceId === "string" ? entry.engineInstanceId.slice(0, 256) : null;
+      rows.push({ sparkId, port, modelId, output, prompt, cached, cachedSource,
+        ...(engineInstanceId ? { engineInstanceId } : {}) });
     }
   }
   return rows;
@@ -313,6 +317,8 @@ export class LlmTokenLedger {
           prompt: value.counters?.prompt == null ? null : finiteCount(value.counters.prompt),
           cached: value.counters?.cached == null ? null : finiteCount(value.counters.cached),
           cachedSource: typeof value.counters?.cachedSource === "string" ? value.counters.cachedSource : null,
+          ...(typeof value.counters?.engineInstanceId === "string"
+            ? { engineInstanceId: value.counters.engineInstanceId.slice(0, 256) } : {}),
         },
         models,
       };
@@ -413,11 +419,13 @@ export class LlmTokenLedger {
       }
 
       // First observation after start/reload only seeds the baseline.
-      if (series.counters.output == null) {
+      if (series.counters.output == null ||
+          ((obs.engineInstanceId ?? null) !== (series.counters.engineInstanceId ?? null))) {
         series.counters.output = obs.output;
         series.counters.prompt = obs.prompt;
         series.counters.cached = obs.cached;
         series.counters.cachedSource = obs.cachedSource ?? null;
+        series.counters.engineInstanceId = obs.engineInstanceId ?? null;
         series.updatedAt = now;
         changed = true;
         continue;

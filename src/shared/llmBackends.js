@@ -26,6 +26,7 @@ export const BACKEND_LABELS = Object.freeze({
   ignis: "ignis",
   infernix: "infernix",
   basalt: "Basalt",
+  relay: "Relay",
   lemonade: "Lemonade",
   dgpp: "DGPP",
   "llama-swap": "llama-swap",
