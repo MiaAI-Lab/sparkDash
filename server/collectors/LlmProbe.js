@@ -73,7 +73,9 @@ const TENSORFOLD_CACHED_PROMPT_COUNTERS = [
   "prefix_cache_hits_total",
 ];
 /** owned_by values that are exactly an engine's own name (each is also its backend type). */
-const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+const OWNED_BY_ENGINES = new Set(["locals", "splash", "tensorfold", "ds4", "dsophen", "sglang", "exl3", "rexl3", "q27", "freetoken", "radiance", "ninfer", "ignis", "infernix", "basalt", "dgpp", "llama-swap", "strata", "lemonade"]);
+/** dsophen main.c ANSWERS: up to 128 answers at once; /metrics publishes no slot gauge. */
+const DSOPHEN_SLOTS = 128;
 /** Current SGLang names first. Deprecated aliases still work but log a warning per hit. */
 const SGLANG_SERVER_INFO_PATHS = ["/server_info", "/get_server_info"];
 const SGLANG_MODEL_INFO_PATHS = ["/model_info", "/get_model_info"];
@@ -272,6 +274,8 @@ export class LlmProbe {
     this.completedDecodeTps = null;
     this.completedPrefillTps = null;
     /** Previous rexl3 /metrics `rexl3_completion_tokens_total` (cumulative output tokens). */
+    /** Previous dsophen /metrics counters; null until a scrape seeds them. */
+    this._dsophenBase = null;
     this._rexl3PrevGen = null;
     /** Previous rexl3 prefill-window counters: cached and computed prefill tokens. */
     this._rexl3PrevCached = null;
@@ -805,6 +809,7 @@ export class LlmProbe {
     this._localsBase = null;
     this._splashBase = null;
     this._ignisBase = null;
+    this._dsophenBase = null;
     /** Previous `infernix_prefill_tokens_total`, the baseline for the windowed prefill rate. */
     this.lastComputedPrefill = null;
     this.slotState.clear();
@@ -965,6 +970,7 @@ export class LlmProbe {
       this.backendType !== "ignis" &&
       this.backendType !== "infernix" &&
       this.backendType !== "basalt" &&
+      this.backendType !== "dsophen" &&
       this.backendType !== "dgpp" &&
       this.backendType !== "llama-swap" &&
       this.backendType !== "lemonade"
@@ -1053,6 +1059,12 @@ export class LlmProbe {
     // re-runs every minute and a Pico would log a 404 each time. The match is exact — a
     // substring would reach into other engines' namespaces.
     if (typeof ownedBy === "string" && /^dsgb10$/i.test(ownedBy)) return "pico";
+    // dsophen reports the generic owned_by "local" on /v1/models but unique dsophen_* series
+    // on /metrics; check its metrics before the generic probes so its /api/v0/models and
+    // /api/tags requests do not fire every detection cycle.
+    if (typeof ownedBy === "string" && /^local$/i.test(ownedBy) && !flareCard) {
+      if (await this._probeIsDsophen()) return "dsophen";
+    }
     // LM Studio first: it answers 200 + JSON on every path, so the heuristic
     // probes below (notably SGLang's /server_info) would misfire on it.
     if (await this._probeIsLmStudio()) return "lmstudio";
@@ -1234,6 +1246,22 @@ export class LlmProbe {
   /** @param {string} body */
   static _metricsLookLikeDs4(body) {
     return /(?:^|\n)ds4_tokens_decoded_total(?:\{|\s)/m.test(String(body || ""));
+  }
+
+  /** True when Prometheus /metrics exposes dsophen series (ImOphen/dsophen). */
+  async _probeIsDsophen() {
+    try {
+      const res = await this._fetch(`${this.baseUrl}/metrics`);
+      if (!res.ok) return false;
+      return LlmProbe._metricsLookLikeDsophen(await res.text());
+    } catch {
+      return false;
+    }
+  }
+
+  /** @param {string} body */
+  static _metricsLookLikeDsophen(body) {
+    return /(?:^|\n)dsophen_(?:written_tokens_total|answers_writing)(?:\{|\s)/m.test(String(body || ""));
   }
 
   /** True when Prometheus /metrics exposes q27-series (signalnine/q27 engine). */
@@ -1455,6 +1483,27 @@ export class LlmProbe {
       } else if (/radiance/i.test(owned) && this.backendType !== "ds4") {
         this.backendType = "radiance";
       }
+    }
+
+    // dsophen (ImOphen/dsophen): owned_by "local", Prometheus dsophen_* counters on /metrics,
+    // no /slots, /version or request-latency histograms. Map the published counters only.
+    if (this.backendType === "dsophen") {
+      this._clearEngineMemory();
+      try {
+        const res = await this._fetch(`${this.baseUrl}/metrics`);
+        const auth = this._noteAuthStatus(res.status);
+        if (auth === "auth") return this._getSnapshot();
+        if (res.ok) {
+          if (!this._applyDsophenMetrics(await res.text(), dtSec)) {
+            this._markUnmeasured("metrics had no dsophen token counters");
+          }
+        } else {
+          this._markUnmeasured(`metrics endpoint answered ${res.status}`);
+        }
+      } catch {
+        this._markUnmeasured("metrics request failed");
+      }
+      return this._getSnapshot();
     }
 
     if (this.backendType === "strata") {
@@ -1830,6 +1879,7 @@ export class LlmProbe {
       this.backendType == null ||
       this.backendType === "vllm" ||
       this.backendType === "radiance" ||
+      this.backendType === "dsophen" ||
       this.backendType === "ds4" ||
       this.backendType === "q27" ||
       this.backendType === "splash" ||
@@ -1843,6 +1893,14 @@ export class LlmProbe {
         if (metricsRes.ok) {
           const txt = await metricsRes.text();
           if (
+            this.backendType === "dsophen" ||
+            LlmProbe._metricsLookLikeDsophen(txt)
+          ) {
+            this.backendType = "dsophen";
+            if (!this._applyDsophenMetrics(txt, dtSec)) {
+              this._markUnmeasured("metrics had no dsophen token counters");
+            }
+          } else if (
             this.backendType === "ds4" ||
             LlmProbe._metricsLookLikeDs4(txt)
           ) {
@@ -2759,6 +2817,192 @@ export class LlmProbe {
     this.e2eP95Seconds = e2eP95 == null ? null : Math.round(e2eP95 * 1000) / 1000;
     // infernix publishes no per-token latency series: ITL stays unreported, not 0.
     this.itlP95Seconds = null;
+  }
+
+  // ─── dsophen (ImOphen/dsophen) ─────────────────────────────────
+  /**
+   * Apply dsophen's Prometheus /metrics text (dsophen_* counters/gauges).
+   *
+   * dsophen publishes cumulative written/prompt/reused tokens, active answers and
+   * waiting requests, model steps, guess totals and request/refusal/failure counters.
+   * It does not publish request-latency histograms, KV occupancy, device memory or
+   * preemptions, so those stay null (unmeasured) rather than fabricated.
+   * @param {string} txt
+   * @param {number} dtSec
+   * @returns {boolean} whether the dsophen token counters were present
+   */
+  _applyDsophenMetrics(txt, dtSec) {
+    if (typeof txt !== "string" || !txt.includes("dsophen_")) return false;
+    const valid = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+    const counter = (name) => valid(this._getPromMetric(txt, name));
+    const written = counter("dsophen_written_tokens_total");
+    if (written == null) {
+      this._markUnmeasured("metrics had no dsophen written-token counter");
+      return false;
+    }
+    const prompt = counter("dsophen_prompt_tokens_total");
+    const reused = counter("dsophen_prompt_tokens_reused_total");
+    const steps = counter("dsophen_steps_total");
+    const guessed = counter("dsophen_guesses_total");
+    const right = counter("dsophen_guesses_right_total");
+    const totalReq = counter("dsophen_requests_total");
+    const refused = counter("dsophen_requests_refused_total");
+    const failed = counter("dsophen_answers_failed_total");
+    const running = counter("dsophen_answers_writing");
+    const waiting = counter("dsophen_requests_waiting");
+    const slotsGauge = counter("dsophen_slots_total");
+
+    // dsophen has no request-latency, KV-occupancy, device-memory or preemption series:
+    // clear anything another backend on this port may have left behind.
+    this.ttftP95Seconds = null;
+    this.ttftSeconds = null;
+    this.itlP95Seconds = null;
+    this.e2eP95Seconds = null;
+    this.prefillP95Seconds = null;
+    this.decodeP95Seconds = null;
+    this.requestLatencySeconds = null;
+    this.preemptionsTotal = null;
+    this.deviceMemoryBytes = null;
+    this.deviceMemoryPeakBytes = null;
+    this.clientDisconnectionsTotal = null;
+    this.kvCacheUsage = null;
+    this._clearEngineMemory();
+    this.prefillSecondsTotal = null;
+    this.prefillCountTotal = null;
+    this.decodeSecondsTotal = null;
+    this.decodeCountTotal = null;
+    this.ttftSecondsTotal = null;
+    this.ttftCountTotal = null;
+    this.latencySecondsTotal = null;
+    this.latencyCountTotal = null;
+    this.tpotSecondsTotal = null;
+    this.tpotCountTotal = null;
+
+    const cur = { out: written, prompt, reused, steps, guessed, right, totalReq, refused, failed };
+    const before = this._dsophenBase;
+    let reseed = this._seedNext === true;
+    this._seedNext = false;
+    if (!before) reseed = true;
+    else if (!(dtSec > 0 && dtSec < 10)) reseed = true;
+    else if (Object.keys(cur).some((k) => cur[k] != null && before[k] != null && cur[k] < before[k])) reseed = true;
+    this._dsophenBase = cur;
+
+    this.requestsRunning = running;
+    this.requestsWaiting = waiting;
+    this.slotsActive = running != null ? Math.round(running) : null;
+    this.slotsTotal = slotsGauge != null && slotsGauge > 0 ? Math.round(slotsGauge) : DSOPHEN_SLOTS;
+    this.totalOutputTokens = written;
+    if (prompt != null) this.totalPromptTokens = prompt;
+    if (reused != null) this.totalCachedTokens = prompt != null ? Math.min(reused, prompt) : reused;
+    this.totalCachedTokensSource = null;
+    if (prompt != null && reused != null && prompt > 0) {
+      this.prefixCacheQueriesTotal = prompt;
+      this.prefixCacheHitsTotal = reused;
+      this.prefixCacheHitRate = Math.min(1, Math.max(0, reused / prompt));
+    } else {
+      this.prefixCacheQueriesTotal = prompt;
+      this.prefixCacheHitsTotal = reused;
+      this.prefixCacheHitRate = null;
+    }
+    if (guessed != null) this.mtpDraftedTotal = guessed;
+    if (right != null) this.mtpAcceptedTotal = right;
+    this.mtpAcceptanceRate =
+      guessed != null && guessed > 0 && right != null
+        ? Math.min(1, Math.max(0, right / guessed))
+        : null;
+    if (steps != null) this.decodeRoundsTotal = steps;
+
+    const okTotal =
+      totalReq != null && refused != null && failed != null
+        ? Math.max(0, totalReq - refused - failed)
+        : null;
+    this.requestStats = this._requestWindow.record(okTotal, failed, Date.now());
+
+    const version = /^dsophen_build_info\{[^}]*\bversion="([^"]+)"[^}]*\}/m.exec(txt);
+    if (version) this.engineVersion = version[1].trim() || this.engineVersion;
+
+    const active = running != null && running > 0;
+    const perSec = (n) => Math.max(0, Math.round((n / dtSec) * 100) / 100);
+    const dPrompt = prompt != null && before && before.prompt != null ? prompt - before.prompt : null;
+    const dReused = reused != null && before && before.reused != null ? reused - before.reused : null;
+    const decodeGauge = counter("dsophen_decode_tokens_per_second");
+    const prefillGauge = counter("dsophen_prefill_tokens_per_second");
+    this.measurementValid = true;
+    this.measurementError = null;
+
+    if (decodeGauge != null || prefillGauge != null) {
+      // dsophen 1.0.4 publishes its own 10-second step-timed rates. They are already live
+      // averages over steps that actually wrote/read, so use them directly (no seeding).
+      if (decodeGauge != null) {
+        this.generationTps = Math.max(0, Math.round(decodeGauge * 100) / 100);
+        this.generationTpsSource = "window";
+      } else {
+        this.generationTps = !reseed ? perSec(Math.max(0, written - before.out)) : 0;
+        this.generationTpsSource = reseed ? null : "window";
+      }
+      if (prefillGauge != null) {
+        this.prefillTps = Math.max(0, Math.round(prefillGauge * 100) / 100);
+        this.prefillTpsSource = "live";
+        this.uncachedPrefillTps = this.prefillTps;
+      } else if (!reseed && dPrompt != null && dReused != null) {
+        const prefRate = perSec(Math.max(0, dPrompt - dReused));
+        this.prefillTps = prefRate;
+        this.prefillTpsSource = null;
+        this.uncachedPrefillTps = prefRate;
+      } else {
+        this.prefillTps = 0;
+        this.prefillTpsSource = null;
+        this.uncachedPrefillTps = null;
+      }
+      this.cachedPrefillTps = !reseed && dReused != null ? perSec(Math.max(0, dReused)) : null;
+      if (active && this.generationTps > 0) {
+        this.perStreamTps = Math.max(0, Math.round((this.generationTps / running) * 100) / 100);
+      } else if (!active && this.generationTps <= 0) {
+        this.perStreamTps = null;
+      }
+      this.prefillActive = active && this.generationTps <= 0;
+      this.decodeActive = active && this.generationTps > 0;
+      return true;
+    }
+
+    if (reseed) {
+      this.generationTps = 0;
+      this.generationTpsSource = null;
+      this.prefillTps = 0;
+      this.cachedPrefillTps = null;
+      this.uncachedPrefillTps = null;
+      this.prefillTpsSource = null;
+      this.perStreamTps = null;
+      this.decodeActive = false;
+      this.prefillActive = false;
+      return true;
+    }
+
+    // Older dsophen builds (before 1.0.4) publish only counters.
+    const deltaOut = Math.max(0, written - before.out);
+    this.generationTps = perSec(deltaOut);
+    this.generationTpsSource = "window";
+    const prefilling = active && deltaOut <= 0;
+    if (dPrompt != null && dReused != null) {
+      const prefRate = perSec(Math.max(0, dPrompt - dReused));
+      this._setPrefillTps(prefRate, prefilling);
+      this.uncachedPrefillTps = prefRate;
+      this.cachedPrefillTps = perSec(Math.max(0, dReused));
+      this.prefillTpsSource = null;
+    } else {
+      this._setPrefillTps(0, prefilling);
+      this.uncachedPrefillTps = null;
+      this.cachedPrefillTps = null;
+      this.prefillTpsSource = null;
+    }
+    if (active && this.generationTps > 0) {
+      this.perStreamTps = Math.max(0, Math.round((this.generationTps / running) * 100) / 100);
+    } else if (!active && this.generationTps <= 0) {
+      this.perStreamTps = null;
+    }
+    this.prefillActive = prefilling;
+    this.decodeActive = active && deltaOut > 0;
+    return true;
   }
 
   // ─── DGPP (HawkBearPig/dgpp) ───────────────────────────────────
@@ -6289,6 +6533,7 @@ export class LlmProbe {
           this.backendType === "llama.cpp" ||
           this.backendType === "basalt" ||
           this.backendType === "rexl3" ||
+          this.backendType === "dsophen" ||
           this.backendType === "dgpp")
           ? this.engineVersion
           : null,

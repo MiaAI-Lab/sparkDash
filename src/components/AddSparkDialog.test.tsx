@@ -169,8 +169,10 @@ describe("AddSparkDialog keyboard contract", () => {
     expect(ports()).toBe("1234, 11434");
     await click(/^Infernix :8080/);
     expect(ports()).toBe("1234, 11434, 8080");
+    await click(/^dsophen :8000/);
+    expect(ports()).toBe("1234, 11434, 8080, 8000");
 
     await click(/^Add Spark/);
-    expect(addSpark).toHaveBeenCalledWith(expect.objectContaining({ llmPorts: [1234, 11434, 8080] }));
+    expect(addSpark).toHaveBeenCalledWith(expect.objectContaining({ llmPorts: [1234, 11434, 8080, 8000] }));
   });
 });
