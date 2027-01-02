@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **dsophen (`dsophen`) LLM engine monitoring** from its Prometheus `/metrics` (`dsophen_*` detection behind the generic `owned_by: "local"` card, live decode and cached/uncached prompt rates, per-stream decode, prefix-cache hit share, speculative guess acceptance, tokens/round and request rate/24 h counts; latency, KV occupancy and device-memory tiles stay null because dsophen does not publish them yet).
+
 ## [2.95.0] — 2026-12-22
 
 ### Added

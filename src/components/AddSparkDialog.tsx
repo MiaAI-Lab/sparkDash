@@ -86,6 +86,7 @@ const SERVER_PRESETS = [
   { name: "Ollama", port: 11434 },
   { name: "TensorFold", port: 8888 },
   { name: "Infernix", port: 8080 },
+  { name: "dsophen", port: 8000 },
 ] as const;
 
 export function AddSparkDialog({ open, onClose, onAdded, defaultLlmPort = 8888 }: AddSparkDialogProps) {
