@@ -21,4 +21,8 @@ describe("backendLabel", () => {
   it("names the DGPP engine", () => {
     expect(backendLabel("dgpp")).toBe("DGPP");
   });
+
+  it("names the dsophen engine", () => {
+    expect(backendLabel("dsophen")).toBe("dsophen");
+  });
 });

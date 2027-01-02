@@ -143,6 +143,10 @@ export async function readServerGenerationTokens(baseUrl, opts = {}) {
         }
         return found ? sum : null;
       };
+      const dsophen = fromSeries(
+        /^dsophen_written_tokens_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
+      );
+      if (dsophen != null) return dsophen;
       const ds4 = fromSeries(
         /^ds4_tokens_decoded_total(?:\{[^}]*\})?\s+([\d.eE+-]+)\s*$/gm
       );
