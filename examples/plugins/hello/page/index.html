@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello</title>
+    <script src="/plugin-files/sparkdash.js"></script>
+    <style>
+      body { margin: 0; font: 14px/1.5 system-ui, sans-serif; color: var(--color-text); background: var(--color-base); }
+      h1 { margin: 0 0 16px; font-size: 24px; color: var(--color-text-strong); }
+      section { padding: 20px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); }
+      p { margin: 0; }
+      #machines { color: var(--color-muted); }
+    </style>
+  </head>
+  <body>
+    <h1>Hello</h1>
+    <section>
+      <p id="text">…</p>
+      <p id="machines"></p>
+    </section>
+    <script type="module">
+      const response = await sparkdash.fetch("/api/plugins/hello/greeting");
+      const body = await response.json();
+      document.querySelector("#text").textContent = response.ok ? body.text : body.error;
+      document.querySelector("#machines").textContent = (body.machines ?? []).join(", ");
+    </script>
+  </body>
+</html>

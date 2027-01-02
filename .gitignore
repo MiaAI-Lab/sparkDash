@@ -61,6 +61,7 @@ config/gpu-history-long.json
 config/metrics-history.json
 config/metrics-history.json.corrupt-*
 config/fleet-energy.scope-*.json
+config/plugins/
 config/*.tmp
 config/*.json.*.tmp
 __pycache__/

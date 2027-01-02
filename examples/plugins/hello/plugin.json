@@ -1,0 +1,7 @@
+{
+  "name": "hello",
+  "title": "Hello",
+  "icon": "bolt",
+  "order": 10,
+  "apiVersion": 1
+}

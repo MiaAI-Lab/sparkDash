@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { benchId, benchTypeOf, ENERGY_ID, idToPath, initialActiveId, isPageId, isStaleSparkId, KIOSK_ID, LLM_SERVERS_ID, llmServerId, llmServerIdOf, OVERVIEW_ID, pathToId, STORAGE_ID, TEMPS_ID, TRAINING_ID } from "./constants";
+import { benchId, benchTypeOf, ENERGY_ID, idToPath, initialActiveId, isPageId, isStaleSparkId, KIOSK_ID, LLM_SERVERS_ID, llmServerId, llmServerIdOf, OVERVIEW_ID, pathToId, pluginId, pluginNameOf, STORAGE_ID, TEMPS_ID, TRAINING_ID } from "./constants";
 
 describe("route helpers", () => {
   it("round-trips ids and paths", () => {
@@ -12,6 +12,13 @@ describe("route helpers", () => {
     expect(pathToId("/training")).toBe(TRAINING_ID);
     expect(idToPath(TRAINING_ID)).toBe("/training");
     expect(isPageId(TRAINING_ID)).toBe(true);
+    expect(pathToId("/plugins/hello")).toBe(pluginId("hello"));
+    expect(pathToId("/plugins/hello/")).toBe(pluginId("hello"));
+    expect(idToPath(pluginId("hello"))).toBe("/plugins/hello");
+    expect(pluginNameOf(pluginId("hello"))).toBe("hello");
+    expect(pluginNameOf("hello")).toBeNull();
+    expect(isPageId(pluginId("hello"))).toBe(true);
+    for (const path of ["/plugins", "/plugins/", "/plugins/a/b", "/plugins/Not%20a%20name"]) expect(pathToId(path)).toBe(OVERVIEW_ID);
     expect(pathToId("/spark/a%20b")).toBe("a b");
     expect(idToPath("a b")).toBe("/spark/a%20b");
     expect(pathToId(idToPath(benchId("decode")))).toBe(benchId("decode"));

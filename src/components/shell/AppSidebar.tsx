@@ -21,7 +21,9 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { AuthMode, SparkSnapshot } from "../../api/types";
 import { isWorkerSpark } from "../../api/sparkRole";
-import { ACTIVITY_ID, API_KEYS_ID, benchId, COST_ID, ENERGY_ID, idToPath, KIOSK_ID, LLM_SERVERS_ID, llmServerIdOf, OVERVIEW_ID, SHOWCASE_ID, STORAGE_ID, TEMPS_ID, TOKENS_ID, TRAINING_ID } from "../../constants";
+import { ACTIVITY_ID, API_KEYS_ID, benchId, COST_ID, ENERGY_ID, idToPath, KIOSK_ID, LLM_SERVERS_ID, llmServerIdOf, OVERVIEW_ID, pluginId, SHOWCASE_ID, STORAGE_ID, TEMPS_ID, TOKENS_ID, TRAINING_ID } from "../../constants";
+import type { PluginInfo } from "../../api/pluginsClient";
+import { PluginIcon } from "../PluginPage/PluginIcon";
 import { NAV_BENCH_TYPES, benchNavActive } from "../bench/benchCatalog";
 import { BoltIcon, BotIcon, ChevronDownIcon, CoinsIcon, DiskIcon, ExpandIcon, GearIcon, GithubIcon, GlobeIcon, GridIcon, KeyIcon, ListIcon, PanelLeftIcon, PlusIcon, SearchIcon, TerminalIcon, ThermometerIcon, TokensIcon, XLogoIcon } from "../ui/icons";
 import { OpenAccessChip } from "../OpenAccessChip";
@@ -51,6 +53,8 @@ interface AppSidebarProps {
   showApiKeys?: boolean;
   /** Server-controlled training progress capability. */
   showTraining?: boolean;
+  /** Running plugins that have a page, in menu order. */
+  plugins?: PluginInfo[];
   /** Upstream version to offer when it is newer than the running one. */
   updateVersion?: string | null;
   /** Reopens the update notice. */
@@ -191,6 +195,7 @@ export function AppSidebar({
   onCollapse,
   showApiKeys = false,
   showTraining = false,
+  plugins = [],
   updateVersion = null,
   onOpenUpdate,
 }: AppSidebarProps) {
@@ -459,6 +464,18 @@ export function AppSidebar({
             <ExpandIcon className="h-4 w-4" />
             <span className="rail-item__name">{t("nav.kiosk")}</span>
           </a>
+          {plugins.map(({ name, title, icon }) => (
+            <a
+              key={name}
+              href={idToPath(pluginId(name))}
+              className={`rail-item ${activeId === pluginId(name) ? "is-active" : ""}`}
+              onClick={inApp(() => onSelect(pluginId(name)))}
+              aria-current={activeId === pluginId(name) ? "page" : undefined}
+            >
+              <PluginIcon name={icon} className="h-4 w-4" />
+              <span className="rail-item__name">{title}</span>
+            </a>
+          ))}
         </nav>
       </div>
 

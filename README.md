@@ -71,6 +71,7 @@ A **NAS** (Synology DSM, UGOS Pro, or any Linux box without a GPU) can be added 
 - [Scripts](#scripts)
 - [How it works](#how-it-works)
 - [JSON training progress](#json-training-progress)
+- [Plugins](#plugins)
 - [Contributing](#contributing)
 - [License](#license)
 - [Acknowledgements](#acknowledgements)
@@ -1123,6 +1124,7 @@ sparkDash/
 │   ├── powermeter/      Opt-in wall-power meters: providers, polling, history reconciliation (recorded by energy/)
 │   ├── llmtokens/       Token ledger · events/ Activity log · metrics/ Unit history (GPU chart, Temps week, 48 h / 30 d tiers)
 │   ├── llmlaunch/       Model launchers · tooleval/ Tool Eval Bench
+│   ├── plugins/         Opt-in plugins from config/plugins: loading, routes, page helper
 │   ├── secretsStore.js  Encrypted password persistence
 │   └── validate.js      Host/user validation (SSRF-minded)
 ├── homeassistant/       Home Assistant custom integration
@@ -1189,6 +1191,8 @@ sparkDash/
 | GET | `/api/settings` | Global settings |
 | PUT | `/api/settings` | Update global settings |
 | GET | `/api/apikeys/status` · `/api/apikeys/keys` · `/api/apikeys/keys/:id` | Read-only API keys views through the host bridge (opt-in, `404` while off; see [API Keys](#api-keys)) |
+| GET | `/api/plugins` | Plugins found at startup, each with its error or `null` (opt-in, `404` while off; see [Plugins](#plugins)) |
+| any | `/api/plugins/<name>/…` | Routes of one plugin |
 | WS | `/ws` | Real-time metrics stream |
 
 Prefill benchmark result rows include `sampleMeasurements` in request order for successful samples.
@@ -1339,6 +1343,8 @@ Copy `.env.example` to `.env` if needed:
 | `ALERTS_JSON_PATH` | `config/alerts.json` | Alert rule switches, channel settings (no URLs) and the firing set |
 | `MODEL_PRICES_FETCH` | `0` | **Cost compare**: when `1`, the server refreshes the hosted-model price catalog once a day from `raw.githubusercontent.com` (the community litellm list). Opt-in so an install never phones out unasked; while off, the Cost compare page serves the last catalog on disk and makes no requests. Docker compose passes it through; set it in `.env` |
 | `MODEL_PRICES_JSON_PATH` | `config/model-prices.json` | **Cost compare**: where the last good price catalog is persisted (the offline / opt-out fallback). Pre-seed it to use the page with `MODEL_PRICES_FETCH` off. Docker compose passes it through; set it in `.env` |
+| `PLUGINS_ENABLED` | `0` | `1` loads the [plugins](#plugins) in `config/plugins` at startup. They run with all rights of sparkDash. Docker compose passes it through; set it in `.env` |
+| `PLUGINS_DIR` | `config/plugins` | Folder the plugins are read from |
 
 For compatibility, `SSH_CONTROL_PERSIST` is accepted as a seconds-based fallback when `SSH_CONTROL_PERSIST_SECONDS` is unset. The existing `SSH_MULTIPLEX=0` switch also disables reuse. SSH tunnels always use an independent connection.
 
@@ -1509,6 +1515,7 @@ Choice is stored in `localStorage`.
 - Prefer **SSH keys** over passwords. In Docker, mount the private key into `/root/.ssh` (see Quick start); passwords are the only SSH secret the app stores itself.
 - Loopback installs remain local-trust. A remote bind (`BIND_HOST` not loopback) **without** `SPARKDASH_TOKEN` is open by default: anyone who can reach the port can read telemetry, change settings and power units off, and the header shows an **Open access** warning (dismissible per browser). Set `SPARKDASH_TOKEN` to require a bearer token for mutations and remote telemetry/WebSocket, and `SPARKDASH_ALLOW_OPEN_REMOTE=0` to refuse to start a remote bind without one. `GET /api/health` reports which applies as `authMode`: `loopback-open`, `bearer`, `open-remote`, or `required-missing`.
 - One-off remote benchmark hosts must be listed in `SPARKDASH_BENCH_HOSTS`.
+- [Plugins](#plugins) are off by default. A plugin has every right sparkDash has, including logging in to all units: only use plugins you trust.
 - Tested operator capacity for this remediation: **12 units**.
 
 
@@ -1627,6 +1634,52 @@ The source is read at most once per 5 seconds, shared between dashboard viewers.
 Opt-in, read-only reporting for training workers. Set `TRAINING_PROGRESS_ENABLED=1` and explicitly configure output folders with `TRAINING_PROGRESS_ROOTS='["/srv/training/example-run"]'`. Each folder supplies one `training-progress.json`; the collector does not search subfolders or parse framework logs. The **Training** page displays the worker's reported stages, counters, metrics and remaining time, with explicit unknown/stale/unavailable readings. Worker timestamps determine freshness and bounded retention; successful polling does not make an abandoned report current.
 
 The module defaults off with no roots. It does not launch jobs, infer ETA, compare checkpoints or allocate resources. See [the document contract and limits](server/training/README.md) and [the synthetic worker example](examples/training-json/). Python 3 is required for the local/SSH reader; container roots are paths visible to the collection process. Windows collection is unsupported in this first slice.
+
+## Plugins
+
+A plugin adds its own page, its own server routes, or both, without changing sparkDash. It is a folder on the server; there is no store and no installation from the browser.
+
+> **Only use plugins you trust.** The server part runs inside sparkDash with all of its rights: it can read the stored passwords and log in to every unit. The page shares the dashboard's origin, so it can use your login too. The frame around it is not a protection.
+
+1. Copy the plugin to `config/plugins/<name>/`. Git ignores this folder, so updates do not touch it.
+2. Set `PLUGINS_ENABLED=1` in the server's environment (`.env` for Docker compose).
+3. Restart sparkDash (Docker reads a changed `.env` only with `docker compose up -d`). **Settings → Plugins** lists every plugin as running or with its error.
+
+Plugins are read once, at startup. A plugin that is broken or does not start within 10 seconds is skipped; sparkDash and the other plugins keep running. That cannot hold for code that blocks or ends the whole process.
+
+[`examples/plugins/hello/`](examples/plugins/hello/) is a small working plugin:
+
+```txt
+config/plugins/hello/
+├── plugin.json        required
+├── page/index.html    optional: the page, with its other files beside it
+└── index.js           optional: the server part
+```
+
+**`plugin.json`**
+
+| Field | Value |
+|-------|-------|
+| `name` | The folder name: 1–40 characters, `a-z`, `0-9` and `-`, not starting with `-` |
+| `title` | Menu text, 1–40 characters |
+| `apiVersion` | `1` |
+| `icon` | Optional: `activity`, `bolt`, `bot`, `box`, `chart`, `disk`, `gauge`, `globe`, `key`, `list`, `network`, `server`, `terminal`, `thermometer` or `wrench`. Any other name shows the box |
+| `order` | Optional whole number, default `0`. Plugins are listed after the built-in pages, lowest first |
+
+**`index.js`** is an ES module that exports `register({ router, getSparks, log })`; it may be async. There is no `npm install`: use Node's own modules and files in the plugin's folder.
+
+- `router`: an Express router for `/api/plugins/<name>/…`, behind the same login as the rest of the API. On a loopback bind `GET` never asks for the token, so use `POST`, `PUT` or `DELETE` for anything that changes something.
+- `getSparks()`: a copy of the unit list from `GET /api/sparks`, without passwords and keys. Live readings are at `GET /api/sparks/:id/metrics`.
+- `log(...)`: writes to the server log.
+
+**`page/index.html`** opens at `/plugins/<name>`. Its files are served from `/plugin-files/<name>/`, so link them relatively. They can be read **without a login**: never put secrets in them, and load private data through the plugin's routes. Hidden files and links that lead out of `page/` are not served.
+
+Include `<script src="/plugin-files/sparkdash.js"></script>` in the page's `<head>` for two things:
+
+- `sparkdash.fetch(url, options)` is `fetch()` with the dashboard's login. It only calls the dashboard itself.
+- The current theme: `data-theme` and `lang` on `<html>`, and the dashboard's colours as CSS variables, such as `--color-base`, `--color-surface`, `--color-border`, `--color-text`, `--color-muted`, `--color-accent`, `--color-success`, `--color-warning` and `--color-danger`. They follow every change.
+
+Not supported: loading without a restart, settings pages for plugins, and changes to existing pages.
 
 ## Contributing
 

@@ -16,6 +16,8 @@ export const KIOSK_ID = "__kiosk__";
 export const API_KEYS_ID = "__apikeys__";
 /** Read-only JSON training progress; present only when the server capability is enabled. */
 export const TRAINING_ID = "__training__:json";
+/** Plugin pages: this prefix + the plugin name; only running plugins with a page have one. */
+export const PLUGIN_PREFIX = "__plugin__:";
 /** Benchmark pages: the active id is this prefix + the benchmark type (decode, tool-eval, …). */
 export const BENCH_PREFIX = "__bench__:";
 /** LLM Servers: the list page, and a detail page per Spark via this prefix. */
@@ -56,11 +58,20 @@ export function benchTypeOf(id: string | null | undefined): string | null {
   return id && id.startsWith(BENCH_PREFIX) ? id.slice(BENCH_PREFIX.length) : null;
 }
 
+export function pluginId(name: string): string {
+  return `${PLUGIN_PREFIX}${name}`;
+}
+
+/** Plugin name when `id` is a plugin page id, otherwise null. */
+export function pluginNameOf(id: string | null | undefined): string | null {
+  return id && id.startsWith(PLUGIN_PREFIX) ? id.slice(PLUGIN_PREFIX.length) : null;
+}
+
 /** True for every id that is a page rather than a Spark. */
 export function isPageId(id: string | null | undefined): boolean {
   return (
     Boolean(id) &&
-    (id! in FIXED_PATHS || id!.startsWith(BENCH_PREFIX) || id!.startsWith(LLM_PREFIX))
+    (id! in FIXED_PATHS || id!.startsWith(BENCH_PREFIX) || id!.startsWith(LLM_PREFIX) || id!.startsWith(PLUGIN_PREFIX))
   );
 }
 
@@ -72,6 +83,8 @@ export function idToPath(id: string | null): string {
   if (llmSpark) return `/llm/${encodeURIComponent(llmSpark)}`;
   const bench = benchTypeOf(id);
   if (bench) return `/bench/${encodeURIComponent(bench)}`;
+  const plugin = pluginNameOf(id);
+  if (plugin) return `/plugins/${encodeURIComponent(plugin)}`;
   return `/spark/${encodeURIComponent(id)}`;
 }
 
@@ -85,6 +98,8 @@ export function pathToId(pathname: string): string | null {
   }
   const bench = pathname.match(/^\/bench\/([a-z0-9-]+)\/?$/);
   if (bench) return benchId(bench[1]);
+  const plugin = pathname.match(/^\/plugins\/([a-z0-9-]+)\/?$/);
+  if (plugin) return pluginId(plugin[1]);
   const spark = pathname.match(/^\/spark\/([^/]+)/);
   if (spark) return decodeURIComponent(spark[1]);
   return OVERVIEW_ID;

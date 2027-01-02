@@ -28,9 +28,10 @@ self.addEventListener("fetch", (event) => {
   // Only handle same-origin GETs; everything else (WS upgrades, POSTs) passes through.
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
 
-  // Live data: always network, never cache.
+  // Live data and plugin pages: always network, never cache.
   if (
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/plugin-files/") ||
     url.pathname.startsWith("/ws") ||
     url.pathname === "/metrics" ||
     url.pathname === "/sw.js"

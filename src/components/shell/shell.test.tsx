@@ -1,5 +1,5 @@
 import { act } from "react";
-import { TRAINING_ID } from "../../constants";
+import { pluginId, TRAINING_ID } from "../../constants";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppSidebar, RAIL_KEYBOARD_CODES, markRailDrop } from "./AppSidebar";
 import { MobileTabBar } from "./MobileTabBar";
@@ -7,6 +7,11 @@ import { CommandPalette, filterCommands, fuzzyScore, type PaletteCommand } from 
 import { railSubLabel, showcaseTarget } from "./sparkSummary";
 import { makeSpark } from "../../testing/fixtures";
 import { render } from "../../testing/render";
+
+const PLUGINS = [
+  { name: "first", title: "First plugin", icon: "chart", order: 1, page: true, error: null },
+  { name: "second", title: "Second plugin", icon: null, order: 2, page: true, error: null },
+];
 
 const cmd = (id: string, label: string, group = "Go to", run = () => {}): PaletteCommand => ({ id, group, label, run });
 
@@ -102,6 +107,20 @@ describe("AppSidebar", () => {
     expect(link.getAttribute("aria-current")).toBe("page");
     act(() => link.click());
     expect(props.onSelect).toHaveBeenCalledWith(TRAINING_ID);
+  });
+
+  it("lists plugin pages in the given order and only when there are any", () => {
+    const props = { sparks: [], activeId: pluginId("second"), onSelect: vi.fn(), onAdd: vi.fn(), onOpenSettings: vi.fn(), onOpenSearch: vi.fn(), connected: true };
+    const off = render(<AppSidebar {...props} />);
+    expect(off.container.querySelector('a[href^="/plugins/"]')).toBeNull();
+    const on = render(<AppSidebar {...props} plugins={PLUGINS} />);
+    const links = [...on.container.querySelectorAll<HTMLAnchorElement>('a[href^="/plugins/"]')];
+    expect(links.map((link) => [link.getAttribute("href"), link.textContent, link.getAttribute("aria-current")])).toEqual([
+      ["/plugins/first", "First plugin", null],
+      ["/plugins/second", "Second plugin", "page"],
+    ]);
+    act(() => links[0].click());
+    expect(props.onSelect).toHaveBeenCalledWith(pluginId("first"));
   });
 
   it("links the Temps page with a deep-linkable href", () => {
@@ -303,6 +322,20 @@ describe("MobileTabBar sheet", () => {
     const entry = [...document.querySelectorAll<HTMLButtonElement>(".sheet .rail-item")].find((b) => b.textContent === "Training")!;
     act(() => entry.click());
     expect(props.onSelect).toHaveBeenCalledWith(TRAINING_ID);
+  });
+
+  it("lists plugin pages at the end of the mobile Stats sheet and highlights the open one", () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <MobileTabBar sparks={[]} activeId={pluginId("first")} onSelect={onSelect} onAdd={() => {}} onOpenSettings={() => {}} plugins={PLUGINS} />
+    );
+    expect(container.querySelector("nav")?.getAttribute("data-tab")).toBe("2");
+    act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Stats")!.click());
+    const entries = [...document.querySelectorAll<HTMLButtonElement>(".sheet .rail-item")].slice(-2);
+    expect(entries.map((entry) => entry.textContent)).toEqual(["First plugin", "Second plugin"]);
+    expect(entries[0].className).toContain("is-active");
+    act(() => entries[1].click());
+    expect(onSelect).toHaveBeenCalledWith(pluginId("second"));
   });
 
   it("Stats opens Token totals, Fleet energy, Temps, Activity and Storage; Sparks lists Storage under Benchs & Tools; Showcase follows Prefill", () => {
